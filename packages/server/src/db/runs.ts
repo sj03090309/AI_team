@@ -1,0 +1,91 @@
+import type { Run, RunStatus } from '@aiteam/shared';
+import { getDb } from './index.js';
+
+interface RunRow {
+  id: string;
+  preset: string;
+  task: string;
+  status: RunStatus;
+  token_budget: number;
+  cost_budget_usd: number;
+  tokens_used: number;
+  cost_used_usd: number;
+  current_stage: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+function rowToRun(row: RunRow): Run {
+  return {
+    id: row.id,
+    preset: row.preset,
+    task: row.task,
+    status: row.status,
+    tokenBudget: row.token_budget,
+    costBudgetUsd: row.cost_budget_usd,
+    tokensUsed: row.tokens_used,
+    costUsedUsd: row.cost_used_usd,
+    currentStage: row.current_stage,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export interface CreateRunInput {
+  id: string;
+  preset: string;
+  task: string;
+  tokenBudget: number;
+  costBudgetUsd: number;
+}
+
+export function insertRun(input: CreateRunInput): Run {
+  const now = new Date().toISOString();
+  getDb()
+    .prepare(
+      `INSERT INTO runs (id, preset, task, status, token_budget, cost_budget_usd, tokens_used, cost_used_usd, current_stage, created_at, updated_at)
+       VALUES (@id, @preset, @task, 'queued', @tokenBudget, @costBudgetUsd, 0, 0, NULL, @createdAt, @updatedAt)`,
+    )
+    .run({ ...input, createdAt: now, updatedAt: now });
+  return getRun(input.id)!;
+}
+
+export function getRun(id: string): Run | undefined {
+  const row = getDb().prepare('SELECT * FROM runs WHERE id = ?').get(id) as RunRow | undefined;
+  return row ? rowToRun(row) : undefined;
+}
+
+export function listRuns(): Run[] {
+  const rows = getDb().prepare('SELECT * FROM runs ORDER BY created_at DESC').all() as RunRow[];
+  return rows.map(rowToRun);
+}
+
+export function updateRunStatus(id: string, status: RunStatus): void {
+  getDb()
+    .prepare('UPDATE runs SET status = ?, updated_at = ? WHERE id = ?')
+    .run(status, new Date().toISOString(), id);
+}
+
+export function updateRunUsage(id: string, tokensUsed: number, costUsedUsd: number): void {
+  getDb()
+    .prepare('UPDATE runs SET tokens_used = ?, cost_used_usd = ?, updated_at = ? WHERE id = ?')
+    .run(tokensUsed, costUsedUsd, new Date().toISOString(), id);
+}
+
+/** Sets which stage is currently in progress/next up, for observability (see Run.currentStage doc comment). Pass null to clear it (e.g. on completion). */
+export function updateRunCurrentStage(id: string, stage: string | null): void {
+  getDb()
+    .prepare('UPDATE runs SET current_stage = ?, updated_at = ? WHERE id = ?')
+    .run(stage, new Date().toISOString(), id);
+}
+
+/**
+ * Returns the currently active run (status 'queued' or 'running'), if any.
+ * Used to enforce the MVP's "one run at a time" policy before starting a new one.
+ */
+export function findActiveRun(): Run | undefined {
+  const row = getDb()
+    .prepare("SELECT * FROM runs WHERE status IN ('queued', 'running') ORDER BY created_at DESC LIMIT 1")
+    .get() as RunRow | undefined;
+  return row ? rowToRun(row) : undefined;
+}

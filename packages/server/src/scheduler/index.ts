@@ -1,0 +1,274 @@
+import type { Task, TaskStatus, WsEvent } from '@aiteam/shared';
+import { getQuotaState, updateQuotaState } from '../db/quota.js';
+import { findActiveRun, listRuns, updateRunStatus } from '../db/runs.js';
+import { findNextTask, listTasks, updateTask } from '../db/tasks.js';
+import { createRun, runPipeline, type RunPipelineResult } from '../orchestrator/pipeline.js';
+import { resolvePreset } from '../presets/index.js';
+import { broadcast } from '../ws/hub.js';
+
+const POLL_INTERVAL_MS = 5_000;
+/** A single setTimeout is capped to this so a multi-hour sleep re-checks periodically (clock changes, boot recovery). */
+const MAX_TIMER_MS = 10 * 60_000;
+/** Never sleep longer than this in one go, guarding against a bogus `resetsAt` from the rate-limit signal. */
+const SLEEP_CAP_MS = 24 * 60 * 60_000;
+/** Exponential-backoff fallback when a rate limit gives us no usable resetsAt (see handlePause). */
+const BACKOFF_STEPS_MS = [60_000, 300_000, 900_000, 1_800_000, 3_600_000];
+
+let draining = false;
+let timer: ReturnType<typeof setTimeout> | undefined;
+let started = false;
+/**
+ * Set when a stage reports an authentication error (expired/revoked token).
+ * Unlike a rate limit, waiting won't fix it — so the scheduler stops picking
+ * up work entirely rather than failing every queued task in a loop. Cleared
+ * only by restarting the process (after the operator fixes the token).
+ */
+let haltedAuth = false;
+
+/**
+ * M8 scheduler: drains the task queue one task at a time, and — the whole
+ * point of this product — sleeps through Claude Pro rate-limit windows and
+ * resumes automatically when they reset, instead of hammering a dead quota.
+ *
+ * Started once at server boot. First runs boot recovery (re-arming any sleep
+ * that was in progress, and requeuing work orphaned by a previous crash),
+ * then polls: every 5s when idle, immediately after finishing a task, and —
+ * while rate-limited — exactly until the reset time.
+ */
+export function startScheduler(): void {
+  if (started) return;
+  started = true;
+  recoverOnBoot();
+  scheduleNextTick(0);
+}
+
+/**
+ * Restores a consistent state after a (possibly unclean) restart:
+ * - Any task/run still marked 'running' can only be a leftover from a process
+ *   that died mid-run — put it back to 'paused' so it resumes cleanly.
+ * - If we were sleeping and the wake time already passed while we were down,
+ *   clear the sleep so the first tick resumes immediately; otherwise leave it
+ *   and the normal sleep-honoring path re-arms the timer.
+ */
+function recoverOnBoot(): void {
+  for (const t of listTasks()) {
+    if (t.status === 'running') updateTask(t.id, { status: 'paused' });
+  }
+  for (const r of listRuns()) {
+    if (r.status === 'running' || r.status === 'queued') updateRunStatus(r.id, 'paused');
+  }
+
+  const q = getQuotaState();
+  if (q.sleeping && q.sleepUntil) {
+    if (new Date(q.sleepUntil).getTime() <= Date.now()) {
+      updateQuotaState({ sleeping: false, sleepUntil: null });
+      console.log('[scheduler] boot: sleep window already elapsed — resuming now');
+    } else {
+      console.log(`[scheduler] boot: still rate-limited, sleeping until ${q.sleepUntil}`);
+    }
+  }
+}
+
+function scheduleNextTick(delayMs: number): void {
+  if (timer) clearTimeout(timer);
+  timer = setTimeout(() => {
+    void tick();
+  }, delayMs);
+}
+
+async function tick(): Promise<void> {
+  if (haltedAuth) return; // hard stop until the token is fixed + process restarted
+  if (draining) return; // re-entrancy guard: never overlap two ticks
+
+  // Honor an active sleep window before touching the queue.
+  const quota = getQuotaState();
+  if (quota.sleeping) {
+    const untilMs = quota.sleepUntil ? new Date(quota.sleepUntil).getTime() : 0;
+    const remaining = untilMs - Date.now();
+    if (remaining > 0) {
+      scheduleNextTick(Math.min(remaining, MAX_TIMER_MS));
+      return;
+    }
+    // Wake up.
+    updateQuotaState({ sleeping: false, sleepUntil: null });
+    broadcast({
+      type: 'waking',
+      taskId: quota.activeTaskId,
+      runId: quota.activeRunId,
+      wokeAt: new Date().toISOString(),
+    });
+    emitQuotaUpdated();
+  }
+
+  // Same "one run at a time" invariant POST /api/runs enforces.
+  if (findActiveRun()) {
+    scheduleNextTick(POLL_INTERVAL_MS);
+    return;
+  }
+
+  const task = findNextTask();
+  if (!task) {
+    scheduleNextTick(POLL_INTERVAL_MS);
+    return;
+  }
+
+  draining = true;
+  try {
+    await runTask(task);
+  } catch (err) {
+    console.error(`[scheduler] task ${task.id} threw unexpectedly:`, err);
+    updateTask(task.id, { status: 'failed' });
+    emitTaskUpdated(task.id, 'failed');
+  } finally {
+    draining = false;
+    if (!haltedAuth) scheduleNextTick(0);
+  }
+}
+
+async function runTask(task: Task): Promise<void> {
+  const preset = resolvePreset(task.preset);
+  if (!preset) {
+    console.error(`[scheduler] task ${task.id} references unknown preset "${task.preset}"`);
+    updateTask(task.id, { status: 'failed' });
+    emitTaskUpdated(task.id, 'failed');
+    return;
+  }
+
+  // A paused task with a run already attached is a resume (rate-limited
+  // mid-pipeline); anything else is a fresh start.
+  const resuming = task.status === 'paused' && task.runId != null;
+  let runId: string;
+
+  if (resuming) {
+    runId = task.runId!;
+    updateRunStatus(runId, 'running');
+    updateTask(task.id, { status: 'running' });
+    broadcast({ type: 'resumed', taskId: task.id, runId, resumedAt: new Date().toISOString() });
+  } else {
+    updateTask(task.id, { status: 'running' });
+    emitTaskUpdated(task.id, 'running');
+    const run = createRun({ task: task.prompt, preset });
+    updateTask(task.id, { runId: run.id });
+    runId = run.id;
+    broadcast({ type: 'task-started', taskId: task.id, runId, startedAt: new Date().toISOString() });
+  }
+
+  const result = await runPipeline({
+    runId,
+    task: task.prompt,
+    preset,
+    workspacePath: task.workspacePath,
+    onEvent: broadcast,
+  });
+
+  if (result.status === 'paused') {
+    handlePause(task, runId, result);
+    return;
+  }
+
+  if (result.status === 'failed' && result.authError) {
+    haltedAuth = true;
+    updateTask(task.id, { status: 'failed' });
+    broadcast({
+      type: 'auth-error',
+      taskId: task.id,
+      runId,
+      message: result.reason ?? 'authentication failed',
+      occurredAt: new Date().toISOString(),
+    });
+    console.error(
+      `[scheduler] AUTH ERROR — scheduler halted so it doesn't fail every queued task overnight.\n` +
+        `  ${result.reason ?? ''}\n` +
+        '  Fix: run `claude setup-token`, update CLAUDE_CODE_OAUTH_TOKEN in .env, then restart the server.',
+    );
+    return;
+  }
+
+  const finalStatus: TaskStatus = result.status === 'completed' ? 'completed' : 'failed';
+  if (finalStatus === 'completed') {
+    // A clean run means the quota is flowing again — reset the backoff counter.
+    updateQuotaState({ consecutiveFailures: 0 });
+  }
+  updateTask(task.id, { status: finalStatus });
+  broadcast({
+    type: 'task-completed',
+    taskId: task.id,
+    runId,
+    status: finalStatus,
+    completedAt: new Date().toISOString(),
+  });
+  emitQuotaUpdated();
+}
+
+/**
+ * A stage hit a Claude rate limit. Compute when to wake — the real `resetsAt`
+ * if we got one, else an exponential backoff — record the sleep in
+ * quota_state, and emit the quota-exhausted/sleeping events. The next tick
+ * sees `sleeping` and waits; when the window clears it wakes and re-picks this
+ * same task (findNextTask returns 'paused' tasks), and runPipeline skips the
+ * stages it already finished (git-committed) before the limit hit.
+ */
+function handlePause(task: Task, runId: string, result: RunPipelineResult): void {
+  const now = Date.now();
+  let sleepUntilMs: number;
+  let usedFallback: boolean;
+
+  if (result.resetsAt) {
+    sleepUntilMs = result.resetsAt * 1000;
+    usedFallback = false;
+    updateQuotaState({
+      consecutiveFailures: 0,
+      windowResetAt: new Date(result.resetsAt * 1000).toISOString(),
+    });
+  } else {
+    const q = getQuotaState();
+    const n = q.consecutiveFailures + 1;
+    sleepUntilMs = now + BACKOFF_STEPS_MS[Math.min(n - 1, BACKOFF_STEPS_MS.length - 1)];
+    usedFallback = true;
+    updateQuotaState({ consecutiveFailures: n });
+  }
+
+  // Clamp: never before now (a resetsAt already in the past → wake next tick),
+  // never past the safety cap.
+  sleepUntilMs = Math.max(now, Math.min(sleepUntilMs, now + SLEEP_CAP_MS));
+  const sleepUntil = new Date(sleepUntilMs).toISOString();
+
+  updateTask(task.id, { status: 'paused' });
+  updateQuotaState({
+    sleeping: true,
+    sleepUntil,
+    lastRateLimitAt: new Date().toISOString(),
+    activeTaskId: task.id,
+    activeRunId: runId,
+  });
+
+  broadcast({
+    type: 'quota-exhausted',
+    taskId: task.id,
+    runId,
+    reason: result.reason ?? 'rate limited',
+    exhaustedAt: new Date().toISOString(),
+  });
+  broadcast({ type: 'sleeping', taskId: task.id, runId, sleepUntil, usedFallback });
+  emitQuotaUpdated();
+
+  console.log(
+    `[scheduler] rate limited — sleeping until ${sleepUntil}` +
+      (usedFallback ? ' (backoff fallback, no resetsAt)' : ' (from resetsAt)'),
+  );
+}
+
+function emitTaskUpdated(taskId: string, status: TaskStatus): void {
+  const event: WsEvent = { type: 'task-updated', taskId, status, updatedAt: new Date().toISOString() };
+  broadcast(event);
+}
+
+function emitQuotaUpdated(): void {
+  const q = getQuotaState();
+  broadcast({
+    type: 'quota-updated',
+    windowTokensUsed: q.windowTokensUsed,
+    windowResetAt: q.windowResetAt,
+    sleeping: q.sleeping,
+  });
+}

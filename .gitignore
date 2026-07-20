@@ -1,0 +1,16 @@
+node_modules/
+dist/
+*.tsbuildinfo
+data/*.db
+data/*.db-journal
+data/*.db-wal
+data/*.db-shm
+.env
+*.log
+.DS_Store
+# Agent-managed workspace(s) — real files + their own git history, created
+# by pipeline runs (see config.ts workspacePath). Never tracked by this repo.
+workspace/
+.contextos/
+data/
+scratchpad/

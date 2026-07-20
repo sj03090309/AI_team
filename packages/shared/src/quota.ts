@@ -1,0 +1,22 @@
+/**
+ * Single-row snapshot of the Claude Pro/Max rate-limit window and the
+ * scheduler's sleep state (see server/src/db/quota.ts and
+ * server/src/scheduler/index.ts). Exposed read-only via GET /api/quota,
+ * intended for the M9 dashboard UI.
+ */
+export interface QuotaState {
+  /** Tokens consumed (input+output+cache) across all stage calls in the current rate-limit window. */
+  windowTokensUsed: number;
+  windowStartedAt: string | null;
+  /** ISO timestamp of the current window's reset, if known (from a rate_limit_event's resetsAt). */
+  windowResetAt: string | null;
+  sleeping: boolean;
+  /** ISO timestamp the scheduler is sleeping until, if `sleeping` is true. */
+  sleepUntil: string | null;
+  lastRateLimitAt: string | null;
+  activeTaskId: string | null;
+  activeRunId: string | null;
+  /** Consecutive times a rate limit was hit without a usable resetsAt — drives the exponential backoff fallback. Resets to 0 on a clean stage completion. */
+  consecutiveFailures: number;
+  updatedAt: string;
+}

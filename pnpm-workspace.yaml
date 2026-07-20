@@ -1,0 +1,7 @@
+packages:
+  - packages/shared
+  - packages/server
+  - packages/web
+allowBuilds:
+  better-sqlite3: true
+  esbuild: true

@@ -1,0 +1,75 @@
+import { config as loadDotenv } from 'dotenv';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { ModelIdMap } from '@aiteam/shared';
+
+// The server runs with cwd = packages/server, but .env lives at the monorepo
+// root, so plain `dotenv/config` (which reads ./.env) never finds it. Resolve
+// the root explicitly from this file's location, then fall back to cwd.
+const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+loadDotenv({ path: join(repoRoot, '.env') });
+loadDotenv();
+
+function requireEnvNumber(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw === '') return fallback;
+  const parsed = Number(raw);
+  if (Number.isNaN(parsed)) {
+    throw new Error(`Env var ${name} must be a number, got "${raw}"`);
+  }
+  return parsed;
+}
+
+function requireEnvString(name: string): string {
+  const raw = process.env[name];
+  if (!raw) {
+    throw new Error(
+      `Env var ${name} is required. Run \`claude setup-token\` to generate a Claude Pro/Max OAuth ` +
+        `token and set it as ${name} in .env — API key billing is not used by this app.`,
+    );
+  }
+  return raw;
+}
+
+// The Claude Agent SDK authenticates via CLAUDE_CODE_OAUTH_TOKEN (Claude
+// Pro/Max subscription login, $0 marginal cost per query). Fail fast and
+// clearly at boot if it's missing, rather than failing silently mid-run.
+requireEnvString('CLAUDE_CODE_OAUTH_TOKEN');
+
+// If ANTHROPIC_API_KEY is also present in the environment, the SDK prefers
+// it over the OAuth token and silently switches to metered API billing — so
+// it must be removed before any query() call is made. Confirmed via spike:
+// deleting this is what makes Pro-subscription auth actually take effect.
+delete process.env.ANTHROPIC_API_KEY;
+
+/** Model ids are loaded from env so they can be swapped without code changes. */
+const models: ModelIdMap = {
+  haiku: process.env.MODEL_HAIKU ?? 'claude-haiku-4-5',
+  sonnet: process.env.MODEL_SONNET ?? 'claude-sonnet-4-6',
+  opus: process.env.MODEL_OPUS ?? 'claude-opus-4-8',
+};
+
+export const config = {
+  /**
+   * Deliberately not re-exporting the raw token value here (it already lives
+   * in process.env, which is what the Agent SDK subprocess reads) — this
+   * boolean-only flag avoids the secret ever flowing through a `config`
+   * object that some future code might log or serialize wholesale.
+   */
+  hasClaudeCodeOAuthToken: true,
+  port: requireEnvNumber('PORT', 8787),
+  webPort: requireEnvNumber('WEB_PORT', 5173),
+  dbPath: process.env.DB_PATH ?? './data/aiteam.db',
+  defaultTokenBudget: requireEnvNumber('DEFAULT_TOKEN_BUDGET', 200_000),
+  /**
+   * Temporary single-workspace default until M7 adds a real task queue with
+   * per-task workspace selection (see PLAN-DELTA-real-files.md section 7).
+   * Every HTTP-triggered run currently targets this one directory. It must
+   * already be an existing git repository — the pipeline scopes every
+   * agentic session's file access to it via `cwd` + `acceptEdits`.
+   */
+  workspacePath: process.env.WORKSPACE_PATH ?? join(process.cwd(), 'workspace'),
+  models,
+};
+
+export type Config = typeof config;

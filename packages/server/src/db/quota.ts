@@ -1,0 +1,123 @@
+import type { QuotaState } from '@aiteam/shared';
+import { getDb } from './index.js';
+
+const SINGLETON_ID = 'singleton';
+
+interface QuotaRow {
+  id: string;
+  window_tokens_used: number;
+  window_started_at: string | null;
+  window_reset_at: string | null;
+  sleeping: number;
+  sleep_until: string | null;
+  last_rate_limit_at: string | null;
+  active_task_id: string | null;
+  active_run_id: string | null;
+  consecutive_failures: number;
+  updated_at: string;
+}
+
+function rowToQuotaState(row: QuotaRow): QuotaState {
+  return {
+    windowTokensUsed: row.window_tokens_used,
+    windowStartedAt: row.window_started_at,
+    windowResetAt: row.window_reset_at,
+    sleeping: row.sleeping === 1,
+    sleepUntil: row.sleep_until,
+    lastRateLimitAt: row.last_rate_limit_at,
+    activeTaskId: row.active_task_id,
+    activeRunId: row.active_run_id,
+    consecutiveFailures: row.consecutive_failures,
+    updatedAt: row.updated_at,
+  };
+}
+
+/** Ensures the single `quota_state` row exists, inserting an all-zero default if missing. */
+function ensureRow(): void {
+  const now = new Date().toISOString();
+  getDb()
+    .prepare(
+      `INSERT INTO quota_state (id, window_tokens_used, window_started_at, window_reset_at, sleeping, sleep_until, last_rate_limit_at, active_task_id, active_run_id, consecutive_failures, updated_at)
+       VALUES (@id, 0, NULL, NULL, 0, NULL, NULL, NULL, NULL, 0, @updatedAt)
+       ON CONFLICT (id) DO NOTHING`,
+    )
+    .run({ id: SINGLETON_ID, updatedAt: now });
+}
+
+/** Reads the singleton quota_state row (creating the default row on first access). */
+export function getQuotaState(): QuotaState {
+  ensureRow();
+  const row = getDb()
+    .prepare('SELECT * FROM quota_state WHERE id = ?')
+    .get(SINGLETON_ID) as QuotaRow;
+  return rowToQuotaState(row);
+}
+
+export interface QuotaStatePatch {
+  windowTokensUsed?: number;
+  windowStartedAt?: string | null;
+  windowResetAt?: string | null;
+  sleeping?: boolean;
+  sleepUntil?: string | null;
+  lastRateLimitAt?: string | null;
+  activeTaskId?: string | null;
+  activeRunId?: string | null;
+  consecutiveFailures?: number;
+}
+
+/** Partial update of the singleton quota_state row — only fields present in `patch` change. */
+export function updateQuotaState(patch: QuotaStatePatch): QuotaState {
+  const current = getQuotaState();
+  const next: QuotaState = {
+    windowTokensUsed: patch.windowTokensUsed ?? current.windowTokensUsed,
+    windowStartedAt: patch.windowStartedAt !== undefined ? patch.windowStartedAt : current.windowStartedAt,
+    windowResetAt: patch.windowResetAt !== undefined ? patch.windowResetAt : current.windowResetAt,
+    sleeping: patch.sleeping ?? current.sleeping,
+    sleepUntil: patch.sleepUntil !== undefined ? patch.sleepUntil : current.sleepUntil,
+    lastRateLimitAt: patch.lastRateLimitAt !== undefined ? patch.lastRateLimitAt : current.lastRateLimitAt,
+    activeTaskId: patch.activeTaskId !== undefined ? patch.activeTaskId : current.activeTaskId,
+    activeRunId: patch.activeRunId !== undefined ? patch.activeRunId : current.activeRunId,
+    consecutiveFailures: patch.consecutiveFailures ?? current.consecutiveFailures,
+    updatedAt: new Date().toISOString(),
+  };
+
+  getDb()
+    .prepare(
+      `UPDATE quota_state SET
+         window_tokens_used = @windowTokensUsed,
+         window_started_at = @windowStartedAt,
+         window_reset_at = @windowResetAt,
+         sleeping = @sleeping,
+         sleep_until = @sleepUntil,
+         last_rate_limit_at = @lastRateLimitAt,
+         active_task_id = @activeTaskId,
+         active_run_id = @activeRunId,
+         consecutive_failures = @consecutiveFailures,
+         updated_at = @updatedAt
+       WHERE id = @id`,
+    )
+    .run({
+      id: SINGLETON_ID,
+      windowTokensUsed: next.windowTokensUsed,
+      windowStartedAt: next.windowStartedAt,
+      windowResetAt: next.windowResetAt,
+      sleeping: next.sleeping ? 1 : 0,
+      sleepUntil: next.sleepUntil,
+      lastRateLimitAt: next.lastRateLimitAt,
+      activeTaskId: next.activeTaskId,
+      activeRunId: next.activeRunId,
+      consecutiveFailures: next.consecutiveFailures,
+      updatedAt: next.updatedAt,
+    });
+
+  return next;
+}
+
+/** Increments window_tokens_used, setting window_started_at on first use. Called from wallet/index.ts on every recorded stage usage. */
+export function incrementWindowTokens(delta: number): QuotaState {
+  const current = getQuotaState();
+  return updateQuotaState({
+    windowTokensUsed: current.windowTokensUsed + delta,
+    windowStartedAt: current.windowStartedAt ?? new Date().toISOString(),
+  });
+}

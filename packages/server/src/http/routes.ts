@@ -1,0 +1,211 @@
+import { randomUUID } from 'node:crypto';
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import { taskStatusSchema, type WsEvent } from '@aiteam/shared';
+import { config } from '../config.js';
+import { listArtifactsByRun } from '../db/artifacts.js';
+import { listLedgerByRun } from '../db/ledger.js';
+import { getQuotaState } from '../db/quota.js';
+import { findActiveRun, getRun, updateRunStatus } from '../db/runs.js';
+import { deleteTask, insertTask, listTasks, updateTask } from '../db/tasks.js';
+import { createRun, runPipeline } from '../orchestrator/pipeline.js';
+import { featureDevPreset } from '../presets/feature-dev.js';
+import { listPresets, resolvePreset } from '../presets/index.js';
+import { broadcast } from '../ws/hub.js';
+
+const createRunBodySchema = z.object({
+  task: z.string().min(1, 'task is required'),
+  preset: z.string().optional(),
+  tokenBudget: z.number().positive().optional(),
+  costBudgetUsd: z.number().positive().optional(),
+});
+
+const createTaskBodySchema = z.object({
+  title: z.string().optional(),
+  prompt: z.string().min(1, 'prompt is required'),
+  preset: z.string().optional(),
+  workspacePath: z.string().min(1, 'workspacePath is required'),
+  priority: z.number().optional(),
+});
+
+const updateTaskBodySchema = z.object({
+  title: z.string().optional(),
+  priority: z.number().optional(),
+  position: z.number().optional(),
+  status: taskStatusSchema.optional(),
+});
+
+/**
+ * Registers all HTTP routes on the given fastify instance.
+ *
+ * POST /api/runs's MVP concurrency policy (only one run 'queued'/'running' at
+ * a time, 409 otherwise) is unchanged from M4 — per the M7 plan this stayed
+ * as-is rather than moving into the task queue. The scheduler
+ * (scheduler/index.ts) independently respects the same invariant via the
+ * same db/runs.findActiveRun() check before starting a queued task, so a
+ * manual POST /api/runs and the queue can never run two pipelines at once.
+ */
+export function registerHttpRoutes(app: FastifyInstance): void {
+  app.get('/api/presets', async () => {
+    return {
+      presets: listPresets().map((preset) => ({
+        name: preset.name,
+        stages: preset.stages.map((stage) => ({
+          stage: stage.stage,
+          consumes: stage.consumes,
+          produces: stage.produces,
+        })),
+      })),
+    };
+  });
+
+  app.post('/api/runs', async (request, reply) => {
+    const parsed = createRunBodySchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'Invalid request body', issues: parsed.error.issues });
+    }
+
+    const { task, tokenBudget, costBudgetUsd } = parsed.data;
+    const presetName = parsed.data.preset ?? featureDevPreset.name;
+    const preset = resolvePreset(presetName);
+    if (!preset) {
+      return reply.code(400).send({ error: `Unknown preset "${presetName}"` });
+    }
+
+    const activeRun = findActiveRun();
+    if (activeRun) {
+      return reply.code(409).send({
+        error: 'A run is already in progress',
+        runId: activeRun.id,
+        status: activeRun.status,
+      });
+    }
+
+    // Create the run row synchronously (better-sqlite3 has no async gap) so
+    // we can return its id immediately, then start the pipeline in the
+    // background — do NOT await it here.
+    const run = createRun({ task, preset, tokenBudget, costBudgetUsd });
+
+    // This direct-trigger path still targets the single configured
+    // workspace (config.workspacePath) — task-queue runs (POST /api/tasks)
+    // instead pin their own workspace_path per task, see scheduler/index.ts.
+    void runPipeline({
+      runId: run.id,
+      task,
+      preset,
+      workspacePath: config.workspacePath,
+      onEvent: broadcast,
+    }).catch((err: unknown) => {
+      // Safety net: runPipeline already handles expected failures internally
+      // (parse failure, budget halt) by updating run status and emitting an
+      // event. This only fires on a genuinely unexpected throw, so the
+      // server never crashes and the run never gets stuck in 'running'.
+      app.log.error(err, `runPipeline threw unexpectedly for run ${run.id}`);
+      updateRunStatus(run.id, 'failed');
+      const event: WsEvent = {
+        type: 'run-completed',
+        runId: run.id,
+        status: 'failed',
+        completedAt: new Date().toISOString(),
+      };
+      broadcast(event);
+    });
+
+    return reply.code(201).send({ runId: run.id });
+  });
+
+  app.get('/api/runs/:id', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const run = getRun(id);
+    if (!run) {
+      return reply.code(404).send({ error: `Run "${id}" not found` });
+    }
+    return run;
+  });
+
+  app.get('/api/runs/:id/artifacts', async (request) => {
+    const { id } = request.params as { id: string };
+    return { artifacts: listArtifactsByRun(id) };
+  });
+
+  app.get('/api/runs/:id/ledger', async (request) => {
+    const { id } = request.params as { id: string };
+    return { ledger: listLedgerByRun(id) };
+  });
+
+  // --- M7 task queue (pure CRUD — the scheduler drains it independently) ---
+
+  app.post('/api/tasks', async (request, reply) => {
+    const parsed = createTaskBodySchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'Invalid request body', issues: parsed.error.issues });
+    }
+
+    const presetName = parsed.data.preset ?? featureDevPreset.name;
+    const preset = resolvePreset(presetName);
+    if (!preset) {
+      return reply.code(400).send({ error: `Unknown preset "${presetName}"` });
+    }
+
+    const task = insertTask({
+      id: randomUUID(),
+      title: parsed.data.title,
+      prompt: parsed.data.prompt,
+      preset: preset.name,
+      workspacePath: parsed.data.workspacePath,
+      priority: parsed.data.priority,
+    });
+
+    const event: WsEvent = {
+      type: 'task-queued',
+      taskId: task.id,
+      title: task.title,
+      status: task.status,
+      createdAt: task.createdAt,
+    };
+    broadcast(event);
+
+    return reply.code(201).send(task);
+  });
+
+  app.get('/api/tasks', async () => {
+    return { tasks: listTasks() };
+  });
+
+  // --- M8: quota / sleep state (read-only snapshot for the dashboard) ---
+  app.get('/api/quota', async () => {
+    return getQuotaState();
+  });
+
+  app.patch('/api/tasks/:id', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const parsed = updateTaskBodySchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'Invalid request body', issues: parsed.error.issues });
+    }
+
+    const task = updateTask(id, parsed.data);
+    if (!task) {
+      return reply.code(404).send({ error: `Task "${id}" not found` });
+    }
+
+    const event: WsEvent = {
+      type: 'task-updated',
+      taskId: task.id,
+      status: task.status,
+      updatedAt: task.updatedAt,
+    };
+    broadcast(event);
+
+    return task;
+  });
+
+  app.delete('/api/tasks/:id', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const deleted = deleteTask(id);
+    if (!deleted) {
+      return reply.code(404).send({ error: `Task "${id}" not found` });
+    }
+    return reply.code(204).send();
+  });
+}

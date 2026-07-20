@@ -1,0 +1,102 @@
+-- Runs: one row per pipeline run.
+-- NOTE: 'paused' was added to the status CHECK in M7, and current_stage in
+-- M8. Existing databases from before those changes get migrated in
+-- db/index.ts (SQLite can't ALTER a CHECK constraint in place, though ADD
+-- COLUMN works fine for current_stage), so this definition only matters for
+-- fresh installs — keep the two in sync if this ever changes again.
+CREATE TABLE IF NOT EXISTS runs (
+  id TEXT PRIMARY KEY,
+  preset TEXT NOT NULL,
+  task TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'completed', 'failed', 'halted', 'paused')),
+  token_budget INTEGER NOT NULL,
+  cost_budget_usd REAL NOT NULL,
+  tokens_used INTEGER NOT NULL DEFAULT 0,
+  cost_used_usd REAL NOT NULL DEFAULT 0,
+  -- M8: name of the stage in progress/next up; observability only — the
+  -- actual stage-skip-on-resume decision is driven by existing artifacts.
+  current_stage TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+-- Artifacts: plan/diff/review/test-result outputs produced by agents during a run.
+CREATE TABLE IF NOT EXISTS artifacts (
+  id TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL REFERENCES runs(id),
+  type TEXT NOT NULL,
+  produced_by TEXT NOT NULL,
+  parent_ids TEXT NOT NULL DEFAULT '[]',
+  payload TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_artifacts_run ON artifacts(run_id);
+
+-- Ledger: per-model-call token/cost accounting for a run.
+CREATE TABLE IF NOT EXISTS ledger (
+  id TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL REFERENCES runs(id),
+  artifact_id TEXT,
+  agent TEXT NOT NULL,
+  model TEXT NOT NULL,
+  input_tokens INTEGER NOT NULL,
+  output_tokens INTEGER NOT NULL,
+  cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+  cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+  cost_usd REAL NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_ledger_run ON ledger(run_id);
+
+-- Memory: reserved for v0.2+. Table exists so future migrations don't need
+-- to add it, but no read/write logic uses this table in v0.1.
+CREATE TABLE IF NOT EXISTS memory (
+  id TEXT PRIMARY KEY,
+  scope TEXT NOT NULL,
+  key TEXT NOT NULL,
+  value TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+-- Tasks: the M7 work queue. Each task pins its own workspace_path (unlike
+-- M6, where every run shared the single config.workspacePath) so a queue can
+-- mix work across different project directories. The scheduler
+-- (scheduler/index.ts) picks the next 'pending'/'paused' task by priority
+-- then insertion order and drives it through orchestrator/pipeline.ts.
+CREATE TABLE IF NOT EXISTS tasks (
+  id TEXT PRIMARY KEY,
+  title TEXT,
+  prompt TEXT NOT NULL,
+  preset TEXT NOT NULL,
+  workspace_path TEXT NOT NULL,
+  priority INTEGER NOT NULL DEFAULT 0,
+  position INTEGER NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('pending', 'running', 'paused', 'completed', 'failed')),
+  run_id TEXT REFERENCES runs(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
+
+-- Quota state: single-row (id='singleton') snapshot of the current Claude
+-- Pro/Max rate-limit window and the scheduler's sleep state. See
+-- db/quota.ts and scheduler/index.ts (M8).
+CREATE TABLE IF NOT EXISTS quota_state (
+  id TEXT PRIMARY KEY,
+  window_tokens_used INTEGER NOT NULL DEFAULT 0,
+  window_started_at TEXT,
+  window_reset_at TEXT,
+  sleeping INTEGER NOT NULL DEFAULT 0,
+  sleep_until TEXT,
+  last_rate_limit_at TEXT,
+  active_task_id TEXT,
+  active_run_id TEXT,
+  -- Consecutive rate-limit hits with no usable resetsAt — drives the
+  -- exponential-backoff fallback (see scheduler/index.ts).
+  consecutive_failures INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);

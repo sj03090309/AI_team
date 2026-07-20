@@ -1,0 +1,28 @@
+import { z } from 'zod';
+
+/** Lifecycle status of a queued unattended-run task. */
+export const taskStatusSchema = z.enum(['pending', 'running', 'paused', 'completed', 'failed']);
+export type TaskStatus = z.infer<typeof taskStatusSchema>;
+
+/**
+ * A queued unit of work for the scheduler (see server/src/scheduler/index.ts).
+ * Each task pins its own workspace — unlike M6, where every run shared the
+ * single config.workspacePath, M7 lets a queue mix work across different
+ * project directories.
+ */
+export interface Task {
+  id: string;
+  title: string;
+  prompt: string;
+  preset: string;
+  workspacePath: string;
+  /** Higher runs first. */
+  priority: number;
+  /** Insertion order tiebreaker within the same priority. */
+  position: number;
+  status: TaskStatus;
+  /** The most recent run this task kicked off, if any. */
+  runId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}

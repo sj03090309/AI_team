@@ -1,0 +1,208 @@
+import { z } from 'zod';
+import { artifactTypeSchema } from './artifacts.js';
+import { runStatusSchema, stageStatusSchema } from './run.js';
+import { taskStatusSchema } from './task.js';
+
+/** Emitted once when a run begins. */
+export const runStartedEventSchema = z.object({
+  type: z.literal('run-started'),
+  runId: z.string(),
+  preset: z.string(),
+  task: z.string(),
+  tokenBudget: z.number(),
+  costBudgetUsd: z.number(),
+  createdAt: z.string(),
+});
+export type RunStartedEvent = z.infer<typeof runStartedEventSchema>;
+
+/** Emitted when a pipeline stage (agent turn) starts. */
+export const stageStartedEventSchema = z.object({
+  type: z.literal('stage-started'),
+  runId: z.string(),
+  stage: z.string(),
+  agent: z.string(),
+  status: stageStatusSchema,
+  startedAt: z.string(),
+});
+export type StageStartedEvent = z.infer<typeof stageStartedEventSchema>;
+
+/** Emitted when a pipeline stage finishes (success, failure, or skip). */
+export const stageCompletedEventSchema = z.object({
+  type: z.literal('stage-completed'),
+  runId: z.string(),
+  stage: z.string(),
+  agent: z.string(),
+  status: stageStatusSchema,
+  completedAt: z.string(),
+});
+export type StageCompletedEvent = z.infer<typeof stageCompletedEventSchema>;
+
+/** Emitted whenever a new artifact is persisted. */
+export const artifactCreatedEventSchema = z.object({
+  type: z.literal('artifact-created'),
+  runId: z.string(),
+  artifactId: z.string(),
+  artifactType: artifactTypeSchema,
+  producedBy: z.string(),
+  createdAt: z.string(),
+});
+export type ArtifactCreatedEvent = z.infer<typeof artifactCreatedEventSchema>;
+
+/** Emitted whenever token/cost usage changes for a run. */
+export const budgetUpdatedEventSchema = z.object({
+  type: z.literal('budget-updated'),
+  runId: z.string(),
+  tokensUsed: z.number(),
+  tokenBudget: z.number(),
+  costUsedUsd: z.number(),
+  costBudgetUsd: z.number(),
+});
+export type BudgetUpdatedEvent = z.infer<typeof budgetUpdatedEventSchema>;
+
+/** Emitted once when a run finishes successfully or with a failure. */
+export const runCompletedEventSchema = z.object({
+  type: z.literal('run-completed'),
+  runId: z.string(),
+  status: runStatusSchema,
+  completedAt: z.string(),
+});
+export type RunCompletedEvent = z.infer<typeof runCompletedEventSchema>;
+
+/** Emitted when a run is halted mid-flight (e.g. rate limited, budget exceeded, manual stop). */
+export const runHaltedEventSchema = z.object({
+  type: z.literal('run-halted'),
+  runId: z.string(),
+  reason: z.string(),
+  haltedAt: z.string(),
+  /**
+   * Unix seconds when the halt is expected to clear (e.g. Claude Pro rate
+   * limit reset), if known. Added in M6 for rate-limit pauses — the actual
+   * sleep/resume scheduler is M8; for now this is purely informational.
+   */
+  resetsAt: z.number().optional(),
+});
+export type RunHaltedEvent = z.infer<typeof runHaltedEventSchema>;
+
+/** Emitted once when a task is added to the queue. */
+export const taskQueuedEventSchema = z.object({
+  type: z.literal('task-queued'),
+  taskId: z.string(),
+  title: z.string(),
+  status: taskStatusSchema,
+  createdAt: z.string(),
+});
+export type TaskQueuedEvent = z.infer<typeof taskQueuedEventSchema>;
+
+/** Emitted whenever a task's status/priority/position changes (CRUD edits, not just scheduler-driven transitions). */
+export const taskUpdatedEventSchema = z.object({
+  type: z.literal('task-updated'),
+  taskId: z.string(),
+  status: taskStatusSchema,
+  updatedAt: z.string(),
+});
+export type TaskUpdatedEvent = z.infer<typeof taskUpdatedEventSchema>;
+
+/** Emitted when the scheduler picks a task off the queue and kicks off its run. */
+export const taskStartedEventSchema = z.object({
+  type: z.literal('task-started'),
+  taskId: z.string(),
+  runId: z.string(),
+  startedAt: z.string(),
+});
+export type TaskStartedEvent = z.infer<typeof taskStartedEventSchema>;
+
+/** Emitted when a task's run finishes, in any terminal-for-now state (completed/failed/paused). */
+export const taskCompletedEventSchema = z.object({
+  type: z.literal('task-completed'),
+  taskId: z.string(),
+  runId: z.string().nullable(),
+  status: taskStatusSchema,
+  completedAt: z.string(),
+});
+export type TaskCompletedEvent = z.infer<typeof taskCompletedEventSchema>;
+
+// --- M8: quota-aware scheduler (sleep/wake/resume) events ---
+
+/** Emitted whenever the rate-limit window's token usage changes — the M8 analog of budget-updated, quota-scoped rather than per-run. */
+export const quotaUpdatedEventSchema = z.object({
+  type: z.literal('quota-updated'),
+  windowTokensUsed: z.number(),
+  windowResetAt: z.string().nullable(),
+  sleeping: z.boolean(),
+});
+export type QuotaUpdatedEvent = z.infer<typeof quotaUpdatedEventSchema>;
+
+/** Emitted the moment a stage reports a rate limit (status !== 'allowed'), before the scheduler computes sleepUntil. */
+export const quotaExhaustedEventSchema = z.object({
+  type: z.literal('quota-exhausted'),
+  taskId: z.string().nullable(),
+  runId: z.string().nullable(),
+  reason: z.string(),
+  exhaustedAt: z.string(),
+});
+export type QuotaExhaustedEvent = z.infer<typeof quotaExhaustedEventSchema>;
+
+/** Emitted right after quota-exhausted, once the scheduler has computed when it'll wake (real resetsAt, or a backoff fallback). */
+export const sleepingEventSchema = z.object({
+  type: z.literal('sleeping'),
+  taskId: z.string().nullable(),
+  runId: z.string().nullable(),
+  sleepUntil: z.string(),
+  /** True if `sleepUntil` came from the exponential-backoff fallback rather than a real rate_limit_event resetsAt. */
+  usedFallback: z.boolean(),
+});
+export type SleepingEvent = z.infer<typeof sleepingEventSchema>;
+
+/** Emitted when the scheduler's sleep timer fires (or boot recovery finds an already-passed sleepUntil) and it's about to resume. */
+export const wakingEventSchema = z.object({
+  type: z.literal('waking'),
+  taskId: z.string().nullable(),
+  runId: z.string().nullable(),
+  wokeAt: z.string(),
+});
+export type WakingEvent = z.infer<typeof wakingEventSchema>;
+
+/** Emitted when the scheduler actually hands a previously-paused task/run back to runPipeline(). */
+export const resumedEventSchema = z.object({
+  type: z.literal('resumed'),
+  taskId: z.string(),
+  runId: z.string(),
+  resumedAt: z.string(),
+});
+export type ResumedEvent = z.infer<typeof resumedEventSchema>;
+
+/**
+ * Emitted when a stage reports an authentication error (distinct from a rate
+ * limit — never auto-retried/slept, the scheduler halts entirely so it
+ * doesn't quietly fail every remaining queued task overnight).
+ */
+export const authErrorEventSchema = z.object({
+  type: z.literal('auth-error'),
+  taskId: z.string().nullable(),
+  runId: z.string().nullable(),
+  message: z.string(),
+  occurredAt: z.string(),
+});
+export type AuthErrorEvent = z.infer<typeof authErrorEventSchema>;
+
+/** Discriminated union of every WebSocket message the server may push to clients. */
+export const wsEventSchema = z.discriminatedUnion('type', [
+  runStartedEventSchema,
+  stageStartedEventSchema,
+  stageCompletedEventSchema,
+  artifactCreatedEventSchema,
+  budgetUpdatedEventSchema,
+  runCompletedEventSchema,
+  runHaltedEventSchema,
+  taskQueuedEventSchema,
+  taskUpdatedEventSchema,
+  taskStartedEventSchema,
+  taskCompletedEventSchema,
+  quotaUpdatedEventSchema,
+  quotaExhaustedEventSchema,
+  sleepingEventSchema,
+  wakingEventSchema,
+  resumedEventSchema,
+  authErrorEventSchema,
+]);
+export type WsEvent = z.infer<typeof wsEventSchema>;

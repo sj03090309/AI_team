@@ -1,0 +1,134 @@
+import type { Task, TaskStatus } from '@aiteam/shared';
+import { getDb } from './index.js';
+
+interface TaskRow {
+  id: string;
+  title: string | null;
+  prompt: string;
+  preset: string;
+  workspace_path: string;
+  priority: number;
+  position: number;
+  status: TaskStatus;
+  run_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+function rowToTask(row: TaskRow): Task {
+  return {
+    id: row.id,
+    title: row.title ?? '',
+    prompt: row.prompt,
+    preset: row.preset,
+    workspacePath: row.workspace_path,
+    priority: row.priority,
+    position: row.position,
+    status: row.status,
+    runId: row.run_id,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export interface CreateTaskInput {
+  id: string;
+  title?: string;
+  prompt: string;
+  preset: string;
+  workspacePath: string;
+  priority?: number;
+}
+
+function nextPosition(): number {
+  const row = getDb()
+    .prepare('SELECT COALESCE(MAX(position), -1) + 1 AS next FROM tasks')
+    .get() as { next: number };
+  return row.next;
+}
+
+/** Inserts a task at the end of the queue (position = current max + 1), status 'pending'. */
+export function insertTask(input: CreateTaskInput): Task {
+  const now = new Date().toISOString();
+  const position = nextPosition();
+  getDb()
+    .prepare(
+      `INSERT INTO tasks (id, title, prompt, preset, workspace_path, priority, position, status, run_id, created_at, updated_at)
+       VALUES (@id, @title, @prompt, @preset, @workspacePath, @priority, @position, 'pending', NULL, @createdAt, @updatedAt)`,
+    )
+    .run({
+      id: input.id,
+      title: input.title ?? null,
+      prompt: input.prompt,
+      preset: input.preset,
+      workspacePath: input.workspacePath,
+      priority: input.priority ?? 0,
+      position,
+      createdAt: now,
+      updatedAt: now,
+    });
+  return getTask(input.id)!;
+}
+
+export function getTask(id: string): Task | undefined {
+  const row = getDb().prepare('SELECT * FROM tasks WHERE id = ?').get(id) as TaskRow | undefined;
+  return row ? rowToTask(row) : undefined;
+}
+
+/** Highest priority first, then insertion order — the same ordering the scheduler uses. */
+export function listTasks(): Task[] {
+  const rows = getDb()
+    .prepare('SELECT * FROM tasks ORDER BY priority DESC, position ASC')
+    .all() as TaskRow[];
+  return rows.map(rowToTask);
+}
+
+export interface UpdateTaskInput {
+  title?: string;
+  priority?: number;
+  position?: number;
+  status?: TaskStatus;
+  runId?: string | null;
+}
+
+/** Partial update — only fields present in `input` are changed. Returns undefined if the task doesn't exist. */
+export function updateTask(id: string, input: UpdateTaskInput): Task | undefined {
+  const existing = getTask(id);
+  if (!existing) return undefined;
+
+  const next = {
+    title: input.title ?? existing.title,
+    priority: input.priority ?? existing.priority,
+    position: input.position ?? existing.position,
+    status: input.status ?? existing.status,
+    runId: input.runId !== undefined ? input.runId : existing.runId,
+  };
+
+  getDb()
+    .prepare(
+      `UPDATE tasks SET title = @title, priority = @priority, position = @position, status = @status, run_id = @runId, updated_at = @updatedAt WHERE id = @id`,
+    )
+    .run({ id, ...next, updatedAt: new Date().toISOString() });
+
+  return getTask(id);
+}
+
+export function deleteTask(id: string): boolean {
+  const result = getDb().prepare('DELETE FROM tasks WHERE id = ?').run(id);
+  return result.changes > 0;
+}
+
+/**
+ * The task the scheduler should run next: highest priority, then insertion
+ * order. Includes 'paused' tasks (rate-limited mid-run, per M6's pipeline
+ * pause path) so they become eligible again — actual "wait until resetsAt"
+ * timing is M8; for now a paused task is just as pickable as a pending one.
+ */
+export function findNextTask(): Task | undefined {
+  const row = getDb()
+    .prepare(
+      `SELECT * FROM tasks WHERE status IN ('pending', 'paused') ORDER BY priority DESC, position ASC LIMIT 1`,
+    )
+    .get() as TaskRow | undefined;
+  return row ? rowToTask(row) : undefined;
+}

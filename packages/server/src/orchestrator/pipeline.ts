@@ -1,0 +1,404 @@
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import type { ArtifactType, DiffPayload, Run, RunStatus, WsEvent } from '@aiteam/shared';
+import { loadAgentDefinition } from '../agents/loader.js';
+import { config } from '../config.js';
+import { insertArtifact, listArtifactsByRun } from '../db/artifacts.js';
+import { getRun, insertRun, updateRunCurrentStage, updateRunStatus } from '../db/runs.js';
+import { runAgentStage } from '../engine/claude-agent.js';
+import { buildAgentInput, truncate, type ParentArtifactRef } from './context.js';
+import { buildDifficultyPreset, type MissionPreset } from '../presets/feature-dev.js';
+import { resolveModel } from '../router/index.js';
+import { recordUsage } from '../wallet/index.js';
+
+export interface CreateRunParams {
+  task: string;
+  preset: MissionPreset;
+  tokenBudget?: number;
+  costBudgetUsd?: number;
+}
+
+/**
+ * Synchronously creates the `runs` row (status -> 'running') with
+ * config-resolved defaults applied. Split out from runPipeline() so the HTTP
+ * layer can create the row and return its id to the client *before* kicking
+ * off the (potentially long-running) pipeline in the background.
+ *
+ * `costBudgetUsd` is vestigial as of M6 (dollar-budget halting was removed —
+ * see wallet/index.ts) but the `runs.cost_budget_usd` column is still
+ * NOT NULL, so it defaults to 0 when not supplied. Left as-is pending an M7
+ * schema cleanup, since db/schema.sql wasn't in this milestone's file list.
+ */
+export function createRun(params: CreateRunParams): Run {
+  const runId = randomUUID();
+  const tokenBudget = params.tokenBudget ?? config.defaultTokenBudget;
+  const costBudgetUsd = params.costBudgetUsd ?? 0;
+  insertRun({ id: runId, preset: params.preset.name, task: params.task, tokenBudget, costBudgetUsd });
+  updateRunStatus(runId, 'running');
+  return getRun(runId)!;
+}
+
+export interface RunPipelineParams {
+  /** Id of an existing 'running' run row — create it first via createRun(). */
+  runId: string;
+  task: string;
+  preset: MissionPreset;
+  /** Absolute path to an existing git repository the agents will actually read/write in. */
+  workspacePath: string;
+  /** Called for every pipeline event; wired to the WS broadcast in M4. No-op if omitted. */
+  onEvent?: (event: WsEvent) => void;
+}
+
+export interface RunPipelineResult {
+  runId: string;
+  status: RunStatus;
+  /** Unix seconds when a rate-limit pause is expected to clear, if known. Only set when status === 'paused'. */
+  resetsAt?: number;
+  /**
+   * True when the run stopped because of an authentication failure (expired /
+   * revoked CLAUDE_CODE_OAUTH_TOKEN) rather than a rate limit or generic
+   * error. The scheduler treats this specially: it must NOT sleep-and-retry
+   * (that would silently fail every queued task overnight) — it halts and
+   * surfaces the problem instead. See scheduler/index.ts.
+   */
+  authError?: boolean;
+  /** Human-readable reason, populated on failed/paused results for logging & the UI. */
+  reason?: string;
+}
+
+const GIT_COMMIT_AUTHOR = ['-c', 'user.name=AITeam Bot', '-c', 'user.email=aiteam-bot@localhost'];
+
+function git(cwd: string, args: string[]): string {
+  return execFileSync('git', args, { cwd, encoding: 'utf-8' }).trim();
+}
+
+function gitHeadSha(cwd: string): string {
+  return git(cwd, ['rev-parse', 'HEAD']);
+}
+
+function gitHasChanges(cwd: string): boolean {
+  return git(cwd, ['status', '--porcelain']).length > 0;
+}
+
+/**
+ * Validates the workspace is usable as a git checkpoint target and returns
+ * its current HEAD sha. A freshly `git init`'d repo has no commits yet (HEAD
+ * doesn't resolve) — in that case an empty root commit is created so every
+ * stage always has a valid baseSha to diff against. Throws if `cwd` isn't a
+ * git repository at all.
+ */
+function ensureGitWorkspace(cwd: string): string {
+  try {
+    return gitHeadSha(cwd);
+  } catch {
+    git(cwd, [...GIT_COMMIT_AUTHOR, 'commit', '--allow-empty', '-m', '[init] empty root commit']);
+    return gitHeadSha(cwd);
+  }
+}
+
+/** Stages and commits all current changes, if any. No-op (no commit) when the workspace is already clean. */
+function gitCheckpoint(cwd: string, message: string): { committed: boolean } {
+  if (!gitHasChanges(cwd)) return { committed: false };
+  git(cwd, ['add', '-A']);
+  git(cwd, [...GIT_COMMIT_AUTHOR, 'commit', '-m', message]);
+  return { committed: true };
+}
+
+function gitDiff(cwd: string, baseSha: string, headSha: string): { filesChanged: string[]; patch: string } {
+  if (baseSha === headSha) return { filesChanged: [], patch: '' };
+  const filesChanged = git(cwd, ['diff', '--name-only', `${baseSha}..${headSha}`])
+    .split('\n')
+    .filter(Boolean);
+  const patch = git(cwd, ['diff', `${baseSha}..${headSha}`]);
+  return { filesChanged, patch };
+}
+
+/**
+ * Runs a mission preset's stages in order (e.g. planner -> coder -> reviewer
+ * for feature-dev) as real agentic (tool-using) Claude Code sessions scoped
+ * to `workspacePath`. Each stage sees only short summaries of its parent
+ * artifacts + the task description (see orchestrator/context.ts) — full
+ * detail lives in the workspace itself, which the agent reads directly.
+ *
+ * Every stage gets a git checkpoint: HEAD before -> commit (if anything
+ * changed) -> HEAD after. On a clean success this becomes the stage's
+ * artifact (a 'diff' artifact for stages that produce one; folded into the
+ * semantic text summary otherwise). On an auth error, rate limit, or any
+ * other failure mid-stage, a `[wip] ...` checkpoint commit is still made so
+ * partial work is never lost uncommitted, before the run stops.
+ */
+export async function runPipeline(params: RunPipelineParams): Promise<RunPipelineResult> {
+  const { runId, task, preset, workspacePath } = params;
+  const emit: (event: WsEvent) => void = params.onEvent ?? (() => {});
+
+  const run = getRun(runId);
+  if (!run) {
+    throw new Error(
+      `runPipeline: no run row found for id "${runId}" — call createRun() first (see http/routes.ts)`,
+    );
+  }
+
+  emit({
+    type: 'run-started',
+    runId,
+    preset: preset.name,
+    task,
+    tokenBudget: run.tokenBudget,
+    costBudgetUsd: run.costBudgetUsd,
+    createdAt: run.createdAt,
+  });
+
+  let headSha: string;
+  try {
+    headSha = ensureGitWorkspace(workspacePath);
+  } catch (err) {
+    return failRun(
+      runId,
+      emit,
+      `Workspace "${workspacePath}" is not usable as a git repository: ${errorMessage(err)}`,
+    );
+  }
+
+  const difficultyPreset = buildDifficultyPreset(preset);
+
+  // Artifacts produced so far, keyed by type — this linear pipeline produces
+  // at most one artifact per type, so a map is sufficient for parent lookup.
+  const artifactsByType = new Map<ArtifactType, { id: string; producedBy: string; payload: unknown }>();
+
+  // M8 resume: a run paused mid-pipeline already has artifacts (and git
+  // commits) for the stages it finished before the rate limit hit. Reload
+  // them so this (re-)invocation skips those stages and continues from the
+  // first one that hasn't produced its artifact yet.
+  for (const existing of listArtifactsByRun(runId)) {
+    artifactsByType.set(existing.type, {
+      id: existing.id,
+      producedBy: existing.producedBy,
+      payload: existing.payload,
+    });
+  }
+
+  for (const stageDef of preset.stages) {
+    const agent = loadAgentDefinition(stageDef.stage);
+    if (!agent) {
+      return failRun(runId, emit, `No agent definition found for stage "${stageDef.stage}"`);
+    }
+
+    // Already completed in a prior (pre-pause) invocation — skip without
+    // spending any tokens. Its artifact is already in artifactsByType (loaded
+    // above) so downstream stages can still consume it as a parent.
+    if (artifactsByType.has(stageDef.produces)) {
+      emit({
+        type: 'stage-completed',
+        runId,
+        stage: stageDef.stage,
+        agent: agent.name,
+        status: 'completed',
+        completedAt: new Date().toISOString(),
+      });
+      continue;
+    }
+
+    updateRunCurrentStage(runId, stageDef.stage);
+
+    const { tier, modelId } = resolveModel(
+      { stage: stageDef.stage, agentDefaultModel: agent.defaultModel, preset: difficultyPreset },
+      config.models,
+    );
+
+    emit({
+      type: 'stage-started',
+      runId,
+      stage: stageDef.stage,
+      agent: agent.name,
+      status: 'running',
+      startedAt: new Date().toISOString(),
+    });
+
+    const parentEntries = stageDef.consumes.map((type) => {
+      const parent = artifactsByType.get(type);
+      if (!parent) {
+        throw new Error(
+          `runPipeline: stage "${stageDef.stage}" expects a "${type}" parent artifact but none was produced yet`,
+        );
+      }
+      return { type, id: parent.id, producedBy: parent.producedBy, payload: parent.payload };
+    });
+    const parentArtifacts: ParentArtifactRef[] = parentEntries.map(
+      ({ type, producedBy, payload }) => ({ type, producedBy, payload }),
+    );
+
+    const { systemPrompt, promptText } = buildAgentInput({
+      systemPrompt: agent.systemPrompt,
+      task,
+      parentArtifacts,
+    });
+
+    const baseSha = headSha;
+
+    const result = await runAgentStage({
+      stage: stageDef.stage,
+      systemPrompt,
+      promptText,
+      modelId,
+      cwd: workspacePath,
+      maxTurns: stageDef.maxTurns,
+      permissionMode: stageDef.permissionMode,
+    });
+
+    recordUsage({
+      runId,
+      agent: agent.name,
+      modelTier: tier,
+      modelId,
+      usage: result.usage,
+      totalCostUsd: result.totalCostUsd,
+    });
+
+    const afterUsageRun = getRun(runId);
+    if (afterUsageRun) {
+      emit({
+        type: 'budget-updated',
+        runId,
+        tokensUsed: afterUsageRun.tokensUsed,
+        tokenBudget: afterUsageRun.tokenBudget,
+        costUsedUsd: afterUsageRun.costUsedUsd,
+        costBudgetUsd: afterUsageRun.costBudgetUsd,
+      });
+    }
+
+    // Auth failure: not resolved by waiting, so this is a hard stop (distinct
+    // from a rate limit, which pauses and can resume later — see M8).
+    if (result.authError) {
+      gitCheckpoint(workspacePath, `[wip] ${stageDef.stage} (stopped: auth error)`);
+      emit({
+        type: 'stage-completed',
+        runId,
+        stage: stageDef.stage,
+        agent: agent.name,
+        status: 'failed',
+        completedAt: new Date().toISOString(),
+      });
+      const reason = `Stage "${stageDef.stage}" hit an authentication error (${result.errorDetail ?? 'no detail'}) — check CLAUDE_CODE_OAUTH_TOKEN`;
+      failRun(runId, emit, reason);
+      return { runId, status: 'failed', authError: true, reason };
+    }
+
+    // Rate limit: pause, resumable later. Still checkpoint whatever partial
+    // work exists so nothing sits uncommitted.
+    if (result.rateLimit && result.rateLimit.status !== 'allowed') {
+      gitCheckpoint(workspacePath, `[wip] ${stageDef.stage} (paused: rate limited)`);
+      const resetsAt = result.rateLimit.resetsAt ?? undefined;
+      emit({
+        type: 'stage-completed',
+        runId,
+        stage: stageDef.stage,
+        agent: agent.name,
+        status: 'failed',
+        completedAt: new Date().toISOString(),
+      });
+      emit({
+        type: 'run-halted',
+        runId,
+        reason: `Rate limited during stage "${stageDef.stage}" (${result.rateLimit.status})`,
+        haltedAt: new Date().toISOString(),
+        resetsAt,
+      });
+      // 'paused' is a real persisted RunStatus as of M7 (previously mapped to
+      // 'halted' as a workaround before it existed) — see shared/src/run.ts.
+      updateRunStatus(runId, 'paused');
+      return {
+        runId,
+        status: 'paused',
+        resetsAt,
+        reason: `Rate limited during stage "${stageDef.stage}"`,
+      };
+    }
+
+    // Any other failure (max turns exhausted, execution error, etc).
+    if (result.isError) {
+      gitCheckpoint(workspacePath, `[wip] ${stageDef.stage} (stopped: error)`);
+      emit({
+        type: 'stage-completed',
+        runId,
+        stage: stageDef.stage,
+        agent: agent.name,
+        status: 'failed',
+        completedAt: new Date().toISOString(),
+      });
+      return failRun(
+        runId,
+        emit,
+        `Stage "${stageDef.stage}" failed (${result.errorDetail ?? 'unknown error'})`,
+      );
+    }
+
+    // Clean success: make the official stage-completion checkpoint.
+    const { committed } = gitCheckpoint(workspacePath, `[${stageDef.stage}] ${task}`);
+    const afterSha = gitHeadSha(workspacePath);
+    const { filesChanged, patch } = committed ? gitDiff(workspacePath, baseSha, afterSha) : { filesChanged: [] as string[], patch: '' };
+    headSha = afterSha;
+
+    const payload: unknown =
+      stageDef.produces === 'diff'
+        ? ({
+            summary: result.text ? truncate(result.text) : `${filesChanged.length} file(s) changed`,
+            baseSha,
+            commitSha: afterSha,
+            filesChanged,
+            patch,
+          } satisfies DiffPayload)
+        : {
+            summary:
+              truncate(result.text) +
+              (filesChanged.length > 0 ? `\n\n(Workspace files touched: ${filesChanged.join(', ')})` : ''),
+          };
+
+    const artifactId = randomUUID();
+    const artifact = insertArtifact({
+      id: artifactId,
+      runId,
+      type: stageDef.produces,
+      producedBy: agent.name,
+      parentIds: parentEntries.map((p) => p.id),
+      payload,
+    });
+
+    artifactsByType.set(stageDef.produces, { id: artifactId, producedBy: agent.name, payload });
+
+    emit({
+      type: 'artifact-created',
+      runId,
+      artifactId,
+      artifactType: artifact.type,
+      producedBy: artifact.producedBy,
+      createdAt: artifact.createdAt,
+    });
+
+    emit({
+      type: 'stage-completed',
+      runId,
+      stage: stageDef.stage,
+      agent: agent.name,
+      status: 'completed',
+      completedAt: new Date().toISOString(),
+    });
+  }
+
+  updateRunCurrentStage(runId, null);
+  updateRunStatus(runId, 'completed');
+  emit({ type: 'run-completed', runId, status: 'completed', completedAt: new Date().toISOString() });
+  return { runId, status: 'completed' };
+}
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+function failRun(runId: string, emit: (event: WsEvent) => void, reason: string): RunPipelineResult {
+  // run-completed has no dedicated reason field (only run-halted does); log
+  // it here so it isn't silently dropped until proper request logging exists.
+  console.error(`[pipeline] run ${runId} failed: ${reason}`);
+  updateRunStatus(runId, 'failed');
+  emit({ type: 'run-completed', runId, status: 'failed', completedAt: new Date().toISOString() });
+  return { runId, status: 'failed' };
+}

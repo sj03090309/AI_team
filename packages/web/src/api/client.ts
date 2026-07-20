@@ -1,0 +1,178 @@
+import type { Artifact, ArtifactType, QuotaState, Run, Task, TaskStatus } from '@aiteam/shared';
+
+const API_BASE = '/api';
+
+/**
+ * Ledger row shape returned by GET /api/runs/:id/ledger. Not currently
+ * exported from @aiteam/shared (it's an internal db repository type in
+ * server/src/db/ledger.ts, unlike Run/Artifact which are core contracts) —
+ * mirrored here to match the wire shape. Candidate to promote to shared later.
+ */
+export interface LedgerEntry {
+  id: string;
+  runId: string;
+  artifactId: string | null;
+  agent: string;
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  costUsd: number;
+  createdAt: string;
+}
+
+export interface PresetStageSummary {
+  stage: string;
+  consumes: ArtifactType[];
+  produces: ArtifactType;
+}
+
+export interface PresetSummary {
+  name: string;
+  stages: PresetStageSummary[];
+}
+
+export interface StartRunInput {
+  task: string;
+  preset?: string;
+  tokenBudget?: number;
+  costBudgetUsd?: number;
+}
+
+export type StartRunResult =
+  | { ok: true; runId: string }
+  | { ok: false; status: number; conflict: boolean; error: string };
+
+async function parseJsonSafe(res: Response): Promise<unknown> {
+  try {
+    return await res.json();
+  } catch {
+    return undefined;
+  }
+}
+
+/** POST /api/runs. Returns a discriminated result instead of throwing, so callers can branch on 409 specifically. */
+export async function startRun(input: StartRunInput): Promise<StartRunResult> {
+  const res = await fetch(`${API_BASE}/runs`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  const body = (await parseJsonSafe(res)) as { runId?: string; error?: string } | undefined;
+
+  if (res.status === 201 && body?.runId) {
+    return { ok: true, runId: body.runId };
+  }
+  return {
+    ok: false,
+    status: res.status,
+    conflict: res.status === 409,
+    error: body?.error ?? `Failed to start run (HTTP ${res.status})`,
+  };
+}
+
+/** GET /api/runs/:id. Returns undefined on 404 rather than throwing. */
+export async function getRun(id: string): Promise<Run | undefined> {
+  const res = await fetch(`${API_BASE}/runs/${id}`);
+  if (res.status === 404) return undefined;
+  if (!res.ok) throw new Error(`Failed to fetch run "${id}" (HTTP ${res.status})`);
+  return (await res.json()) as Run;
+}
+
+/** GET /api/runs/:id/artifacts */
+export async function getArtifacts(id: string): Promise<Artifact[]> {
+  const res = await fetch(`${API_BASE}/runs/${id}/artifacts`);
+  if (!res.ok) throw new Error(`Failed to fetch artifacts for run "${id}" (HTTP ${res.status})`);
+  const body = (await res.json()) as { artifacts: Artifact[] };
+  return body.artifacts;
+}
+
+/** GET /api/runs/:id/ledger */
+export async function getLedger(id: string): Promise<LedgerEntry[]> {
+  const res = await fetch(`${API_BASE}/runs/${id}/ledger`);
+  if (!res.ok) throw new Error(`Failed to fetch ledger for run "${id}" (HTTP ${res.status})`);
+  const body = (await res.json()) as { ledger: LedgerEntry[] };
+  return body.ledger;
+}
+
+/** GET /api/presets */
+export async function getPresets(): Promise<PresetSummary[]> {
+  const res = await fetch(`${API_BASE}/presets`);
+  if (!res.ok) throw new Error(`Failed to fetch presets (HTTP ${res.status})`);
+  const body = (await res.json()) as { presets: PresetSummary[] };
+  return body.presets;
+}
+
+// --- M7 task queue ---
+
+export interface CreateTaskInput {
+  title?: string;
+  prompt: string;
+  preset?: string;
+  workspacePath: string;
+  priority?: number;
+}
+
+async function parseErrorMessage(res: Response, fallback: string): Promise<string> {
+  const body = (await parseJsonSafe(res)) as { error?: string } | undefined;
+  return body?.error ?? fallback;
+}
+
+/** POST /api/tasks */
+export async function createTask(input: CreateTaskInput): Promise<Task> {
+  const res = await fetch(`${API_BASE}/tasks`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) {
+    throw new Error(await parseErrorMessage(res, `Failed to create task (HTTP ${res.status})`));
+  }
+  return (await res.json()) as Task;
+}
+
+/** GET /api/tasks — ordered by priority desc, then insertion order (same as the scheduler). */
+export async function getTasks(): Promise<Task[]> {
+  const res = await fetch(`${API_BASE}/tasks`);
+  if (!res.ok) throw new Error(`Failed to fetch tasks (HTTP ${res.status})`);
+  const body = (await res.json()) as { tasks: Task[] };
+  return body.tasks;
+}
+
+export interface PatchTaskInput {
+  title?: string;
+  priority?: number;
+  position?: number;
+  status?: TaskStatus;
+}
+
+/** PATCH /api/tasks/:id */
+export async function patchTask(id: string, input: PatchTaskInput): Promise<Task> {
+  const res = await fetch(`${API_BASE}/tasks/${id}`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) {
+    throw new Error(await parseErrorMessage(res, `Failed to update task (HTTP ${res.status})`));
+  }
+  return (await res.json()) as Task;
+}
+
+/** DELETE /api/tasks/:id */
+export async function removeTask(id: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/tasks/${id}`, { method: 'DELETE' });
+  if (!res.ok && res.status !== 404) {
+    throw new Error(`Failed to delete task (HTTP ${res.status})`);
+  }
+}
+
+// --- M8/M9 quota ---
+
+/** GET /api/quota — current rate-limit window + sleep state snapshot. */
+export async function getQuota(): Promise<QuotaState> {
+  const res = await fetch(`${API_BASE}/quota`);
+  if (!res.ok) throw new Error(`Failed to fetch quota (HTTP ${res.status})`);
+  return (await res.json()) as QuotaState;
+}
