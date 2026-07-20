@@ -3,18 +3,18 @@ import type { TaskStatus } from '@aiteam/shared';
 import { createTask, removeTask } from '../api/client';
 import { useRunStore } from '../store/runStore';
 
-const STATUS_BADGE_STYLES: Record<TaskStatus, string> = {
-  pending: 'bg-slate-700 text-slate-300',
-  running: 'bg-sky-700 text-sky-100',
-  paused: 'bg-amber-700 text-amber-100',
-  completed: 'bg-emerald-700 text-emerald-100',
-  failed: 'bg-red-700 text-red-100',
+const STATUS_DOT: Record<TaskStatus, string> = {
+  pending: 'bg-slate-500',
+  running: 'bg-sky-400',
+  paused: 'bg-indigo-400',
+  completed: 'bg-emerald-400',
+  failed: 'bg-red-400',
 };
 
 const STATUS_LABEL: Record<TaskStatus, string> = {
   pending: '대기',
   running: '진행 중',
-  paused: '일시정지',
+  paused: '휴식',
   completed: '완료',
   failed: '실패',
 };
@@ -82,20 +82,22 @@ export function TaskQueue() {
   }
 
   return (
-    <section className="flex flex-col gap-3 rounded-lg border border-slate-800 bg-slate-900/60 p-4">
-      <h2 className="text-xs font-medium uppercase tracking-wide text-slate-400">작업 큐</h2>
+    <section className="panel flex flex-col">
+      <div className="border-b border-white/[0.06] px-5 py-3">
+        <h2 className="h-label">작업 큐</h2>
+      </div>
 
-      <div className="flex flex-col gap-2">
+      <div className="flex flex-col gap-2.5 border-b border-white/[0.06] p-4">
         <div className="flex flex-wrap gap-2">
           <input
-            className="flex-1 rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm text-slate-100 placeholder:text-slate-600 focus:border-sky-500 focus:outline-none"
+            className="field flex-1"
             placeholder="제목 (선택)"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             disabled={submitting}
           />
           <select
-            className="rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm text-slate-100 focus:border-sky-500 focus:outline-none"
+            className="field"
             value={effectivePreset}
             onChange={(e) => setPreset(e.target.value)}
             disabled={submitting}
@@ -107,7 +109,7 @@ export function TaskQueue() {
             ))}
           </select>
           <input
-            className="w-20 rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm text-slate-100 placeholder:text-slate-600 focus:border-sky-500 focus:outline-none"
+            className="field w-24"
             type="number"
             placeholder="우선순위"
             value={priority}
@@ -117,8 +119,8 @@ export function TaskQueue() {
         </div>
 
         <textarea
-          className="min-h-[60px] resize-y rounded-md border border-slate-700 bg-slate-950 p-2 text-sm text-slate-100 placeholder:text-slate-600 focus:border-sky-500 focus:outline-none"
-          placeholder="prompt — 이 task가 할 일"
+          className="field min-h-[64px] resize-y"
+          placeholder="이 작업이 할 일을 적어주세요"
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
           disabled={submitting}
@@ -126,46 +128,35 @@ export function TaskQueue() {
 
         <div className="flex flex-wrap items-center gap-2">
           <input
-            className="flex-1 rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-100 placeholder:text-slate-600 focus:border-sky-500 focus:outline-none"
-            placeholder="workspace 절대경로 (git 저장소)"
+            className="field flex-1 font-mono text-xs"
+            placeholder="작업 폴더 절대경로 (git 저장소)"
             value={workspacePath}
             onChange={(e) => setWorkspacePath(e.target.value)}
             disabled={submitting}
           />
-          <button
-            type="button"
-            className="rounded-md bg-sky-600 px-4 py-1.5 text-sm font-semibold text-white transition hover:bg-sky-500 disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-400"
-            onClick={handleAdd}
-            disabled={submitting}
-          >
+          <button type="button" className="btn-primary" onClick={handleAdd} disabled={submitting}>
             {submitting ? '추가 중…' : '큐에 추가'}
           </button>
         </div>
 
-        {error && <p className="text-sm text-red-400">{error}</p>}
+        {error && <p className="text-xs text-red-400">{error}</p>}
       </div>
 
-      <div className="flex flex-col gap-1.5">
+      <div className="flex flex-col divide-y divide-white/[0.04]">
         {tasks.length === 0 && (
-          <p className="text-sm text-slate-500">큐가 비어 있습니다.</p>
+          <p className="px-5 py-6 text-center text-xs text-slate-500">큐가 비어 있어요.</p>
         )}
         {tasks.map((task) => (
-          <div
-            key={task.id}
-            className="flex flex-wrap items-center gap-2 rounded border border-slate-800 bg-slate-950/60 p-2 text-sm"
-          >
-            <span
-              className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${STATUS_BADGE_STYLES[task.status]}`}
-            >
-              {STATUS_LABEL[task.status]}
-            </span>
-            <span className="font-medium text-slate-200">{task.title || task.prompt.slice(0, 60)}</span>
-            <span className="text-xs text-slate-500">({task.preset})</span>
-            <span className="font-mono text-xs text-slate-600">{task.workspacePath}</span>
-            <span className="text-xs text-slate-600">우선순위 {task.priority}</span>
+          <div key={task.id} className="group flex items-center gap-3 px-5 py-2.5 text-sm">
+            <span className={`h-2 w-2 shrink-0 rounded-full ${STATUS_DOT[task.status]}`} title={STATUS_LABEL[task.status]} />
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-slate-200">{task.title || task.prompt.slice(0, 60)}</div>
+              <div className="truncate font-mono text-[11px] text-slate-600">{task.workspacePath}</div>
+            </div>
+            <span className="shrink-0 text-[11px] text-slate-500">{STATUS_LABEL[task.status]}</span>
             <button
               type="button"
-              className="ml-auto rounded border border-red-800 px-2 py-0.5 text-[11px] text-red-300 hover:bg-red-950"
+              className="shrink-0 text-[11px] text-slate-600 opacity-0 transition hover:text-red-400 group-hover:opacity-100"
               onClick={() => handleDelete(task.id)}
             >
               삭제

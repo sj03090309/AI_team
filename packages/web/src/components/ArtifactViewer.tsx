@@ -23,34 +23,30 @@ export function ArtifactViewer() {
 
   if (artifacts.length === 0) {
     return (
-      <section className="flex min-h-[160px] items-center justify-center rounded-lg border border-slate-800 bg-slate-900/60 p-4 text-sm text-slate-500">
-        아티팩트가 생성되면 여기 표시됩니다.
+      <section className="panel flex min-h-[120px] items-center justify-center p-5 text-sm text-slate-500">
+        결과물이 생기면 여기에 표시돼요.
       </section>
     );
   }
 
   return (
-    <section className="flex flex-col gap-3 rounded-lg border border-slate-800 bg-slate-900/60 p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-xs font-medium uppercase tracking-wide text-slate-400">아티팩트</h2>
-        <button
-          type="button"
-          className="rounded border border-slate-700 px-2 py-1 text-[11px] text-slate-300 hover:border-slate-500"
-          onClick={() => setShowRaw((v) => !v)}
-        >
+    <section className="panel flex flex-col">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] px-5 py-3">
+        <h2 className="h-label">결과물</h2>
+        <button type="button" className="btn-ghost" onClick={() => setShowRaw((v) => !v)}>
           {showRaw ? '정리된 보기' : 'JSON 원본'}
         </button>
       </div>
 
-      <div className="flex flex-wrap gap-1.5">
+      <div className="flex flex-wrap gap-1.5 px-4 pt-3">
         {artifacts.map((a) => (
           <button
             key={a.id}
             type="button"
-            className={`rounded-full px-3 py-1 text-xs transition ${
+            className={`rounded-lg px-3 py-1.5 text-xs transition ${
               selected?.id === a.id
-                ? 'bg-sky-600 text-white'
-                : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                ? 'bg-indigo-500/15 text-indigo-200 ring-1 ring-indigo-400/30'
+                : 'bg-white/[0.03] text-slate-400 hover:bg-white/[0.06] hover:text-slate-200'
             }`}
             onClick={() => selectArtifact(a.id)}
           >
@@ -59,14 +55,16 @@ export function ArtifactViewer() {
         ))}
       </div>
 
-      {selected &&
-        (showRaw ? (
-          <pre className="max-h-96 overflow-auto rounded-md bg-slate-950 p-3 text-xs text-slate-300">
-            {JSON.stringify(selected, null, 2)}
-          </pre>
-        ) : (
-          <ArtifactBody artifact={selected} />
-        ))}
+      <div className="p-4">
+        {selected &&
+          (showRaw ? (
+            <pre className="max-h-96 overflow-auto rounded-lg bg-black/30 p-3 text-xs text-slate-300">
+              {JSON.stringify(selected, null, 2)}
+            </pre>
+          ) : (
+            <ArtifactBody artifact={selected} />
+          ))}
+      </div>
     </section>
   );
 }

@@ -2,31 +2,59 @@
 @tailwind components;
 @tailwind utilities;
 
-/* --- pixel-office character animations --- */
-@keyframes pixel-bob {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-2px); }
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+  body {
+    @apply bg-[#0a0b10] text-slate-200 antialiased;
+  }
+}
+
+/* --- shared design primitives (keep the UI consistent + clean) --- */
+@layer components {
+  .panel {
+    @apply rounded-2xl border border-white/[0.06] bg-[#12141b];
+  }
+  .h-label {
+    @apply text-[13px] font-medium text-slate-300;
+  }
+  .field {
+    @apply rounded-lg border border-white/[0.08] bg-black/20 px-3 py-2 text-sm text-slate-100 outline-none transition placeholder:text-slate-600 focus:border-indigo-400/60 focus:bg-black/30;
+  }
+  .btn-primary {
+    @apply rounded-lg bg-indigo-500 px-4 py-2 text-sm font-medium text-white transition hover:bg-indigo-400 disabled:cursor-not-allowed disabled:bg-white/[0.06] disabled:text-slate-500;
+  }
+  .btn-ghost {
+    @apply rounded-lg border border-white/[0.08] px-3 py-1.5 text-xs text-slate-300 transition hover:border-white/20 hover:text-slate-100;
+  }
+}
+
+/* --- pixel-character animations (subtle, staggered) --- */
+@keyframes pixel-breathe {
+  0%, 100% { transform: translateY(0) scaleY(1); }
+  50% { transform: translateY(-0.5px) scaleY(1.02); }
 }
 @keyframes pixel-work {
   0%, 100% { transform: translateY(0) rotate(0deg); }
-  25% { transform: translateY(-1px) rotate(-3deg); }
-  75% { transform: translateY(-1px) rotate(3deg); }
+  25% { transform: translateY(-1px) rotate(-2deg); }
+  75% { transform: translateY(-1px) rotate(2deg); }
+}
+@keyframes pixel-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-1.5px); }
+}
+@keyframes pixel-blink {
+  0%, 91%, 100% { opacity: 0; }
+  94%, 97% { opacity: 1; }
 }
 @keyframes pixel-zzz {
   0% { opacity: 0; transform: translate(0, 0) scale(0.8); }
-  30% { opacity: 1; }
-  100% { opacity: 0; transform: translate(4px, -10px) scale(1.1); }
+  30% { opacity: 0.9; }
+  100% { opacity: 0; transform: translate(3px, -9px) scale(1.05); }
 }
-@keyframes pixel-blink {
-  0%, 90%, 100% { opacity: 0; }
-  93%, 96% { opacity: 1; }
-}
-@keyframes pixel-breathe {
-  0%, 100% { transform: translateY(0) scaleY(1); }
-  50% { transform: translateY(-1px) scaleY(1.03); }
-}
-.anim-idle { animation: pixel-breathe 3.4s ease-in-out infinite; }
-.anim-work { animation: pixel-work 0.7s ease-in-out infinite; }
-.anim-sleep { animation: pixel-bob 4.8s ease-in-out infinite; }
-.anim-blink { animation: pixel-blink 4s ease-in-out infinite; }
+.anim-idle { animation: pixel-breathe 3.6s ease-in-out infinite; }
+.anim-work { animation: pixel-work 0.8s ease-in-out infinite; }
+.anim-sleep { animation: pixel-bob 5s ease-in-out infinite; }
+.anim-blink { animation: pixel-blink 4.5s ease-in-out infinite; }
 .pixel-crisp { image-rendering: pixelated; shape-rendering: crispEdges; }

@@ -6,38 +6,47 @@ export interface AgentColors {
   accent: string;
 }
 
-/** A per-agent accessory drawn on top of the base sprite (glasses, headphones…). */
 export type Accessory = { x: number; y: number; c: string }[];
 
 /**
- * A 16x16 pixel-art person, authored once and recolored per agent, with a
- * per-agent accessory overlay for personality. Rendered as crisp SVG rects.
- *   .=transparent h=hair s=skin e=eye m=mouth b=shirt k=shade/arm p=pants
+ * 16x16 pixel-art person, authored once and recolored per agent. Uses a small
+ * shade/highlight system for depth (shirt shadow, skin shadow, eyebrows) plus
+ * a soft ground shadow so it reads as crafted rather than flat.
+ *   .=. h=hair s=skin n=skin-shadow e=eye w=brow m=mouth b=shirt d=shirt-shade k=arm/shoe p=pants
  */
 const SPRITE = [
   '................',
   '.....hhhhhh.....',
   '....hhhhhhhh....',
-  '....hssssssh....',
+  '....hswsswsh....',
   '....hsessesh....',
-  '....hssssssh....',
+  '....hsssssnh....',
   '....hssmmssh....',
   '.....ssssss.....',
   '.......ss.......',
-  '...bbbbbbbbbb...',
-  '..bbbbbbbbbbbb..',
-  '..kbbbbbbbbbbk..',
-  '...bbbbbbbbbb...',
-  '...sbbbbbbbbs...',
+  '...bbbbbbbbdd...',
+  '..kbbbbbbbbddk..',
+  '..kbbbbbbbbddk..',
+  '...bbbbbbbbdd...',
+  '...sbbbbbbdds...',
   '.....pp..pp.....',
   '.....kk..kk.....',
 ];
 
-const SKIN = '#f4cfa6';
-const EYE = '#20142e';
-const MOUTH = '#cf9273';
-const SHADE = '#221a30';
-const PANTS = '#3a3652';
+const SKIN = '#eec6a0';
+const EYE = '#241a2b';
+const MOUTH = '#c98b6b';
+const BROW = '#5a4636';
+
+/** Mix a hex color toward black (amt 0..1). */
+function shade(hex: string, amt: number): string {
+  const h = hex.replace('#', '');
+  const r = parseInt(h.slice(0, 2), 16);
+  const g = parseInt(h.slice(2, 4), 16);
+  const b = parseInt(h.slice(4, 6), 16);
+  const m = (v: number) => Math.round(v * (1 - amt));
+  return `#${[m(r), m(g), m(b)].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+}
 
 function colorFor(ch: string, c: AgentColors): string | null {
   switch (ch) {
@@ -45,16 +54,22 @@ function colorFor(ch: string, c: AgentColors): string | null {
       return c.hair;
     case 's':
       return SKIN;
+    case 'n':
+      return shade(SKIN, 0.14);
     case 'e':
       return EYE;
+    case 'w':
+      return BROW;
     case 'm':
       return MOUTH;
     case 'b':
       return c.shirt;
+    case 'd':
+      return shade(c.shirt, 0.24);
     case 'k':
-      return SHADE;
+      return shade(c.shirt, 0.55);
     case 'p':
-      return PANTS;
+      return '#2f2b40';
     default:
       return null;
   }
@@ -68,7 +83,6 @@ const ANIM_CLASS: Record<AgentUiState, string> = {
   sleeping: 'anim-sleep',
 };
 
-// Eye pixel positions in the sprite (row 4), for the blink overlay.
 const EYES: [number, number][] = [
   [6, 4],
   [9, 4],
@@ -84,12 +98,10 @@ export function PixelAgent({
   colors: AgentColors;
   accessory?: Accessory;
   state: AgentUiState;
-  /** Staggers idle motion + blink so the team doesn't move in lockstep. */
   index?: number;
   size?: number;
 }) {
-  const dim = state === 'idle' ? 'opacity-80' : state === 'failed' ? 'opacity-60 grayscale' : '';
-  // Blink while "alive" — not when done/failed (those show a status badge instead).
+  const dim = state === 'idle' ? 'opacity-90' : state === 'failed' ? 'opacity-55 grayscale' : '';
   const blinks = state === 'idle' || state === 'working' || state === 'sleeping';
 
   return (
@@ -101,6 +113,9 @@ export function PixelAgent({
         className={`pixel-crisp ${ANIM_CLASS[state]} ${dim}`}
         style={{ transformOrigin: '50% 100%', animationDelay: `${index * 0.5}s` }}
       >
+        {/* soft ground shadow */}
+        <ellipse cx="8" cy="15.6" rx="3.6" ry="0.7" fill="rgba(0,0,0,0.35)" />
+
         {SPRITE.flatMap((row, y) =>
           row.split('').map((ch, x) => {
             const fill = colorFor(ch, colors);
@@ -129,20 +144,11 @@ export function PixelAgent({
 
       {state === 'sleeping' && (
         <span
-          className="pointer-events-none absolute -right-0.5 top-0 text-xs font-bold text-indigo-300"
-          style={{ animation: 'pixel-zzz 2.2s ease-in-out infinite' }}
+          className="pointer-events-none absolute right-0 top-0 text-[11px] font-semibold text-indigo-300/90"
+          style={{ animation: 'pixel-zzz 2.4s ease-in-out infinite' }}
         >
           z
         </span>
-      )}
-      {state === 'working' && (
-        <span className="pointer-events-none absolute -right-0.5 -top-1 text-xs">✨</span>
-      )}
-      {state === 'done' && (
-        <span className="pointer-events-none absolute -right-0.5 -top-1 text-sm">✅</span>
-      )}
-      {state === 'failed' && (
-        <span className="pointer-events-none absolute -right-0.5 -top-1 text-sm">❌</span>
       )}
     </div>
   );
