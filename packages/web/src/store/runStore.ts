@@ -41,6 +41,7 @@ interface RunStoreState {
   tasks: Task[];
   quota: QuotaState | null;
   authErrorMessage: string | null;
+  activityLog: ActivityEntry[];
 
   loadPresets: () => Promise<void>;
   loadTasks: () => Promise<void>;
@@ -72,6 +73,75 @@ function upsertStage(
   return next;
 }
 
+/** One human-readable line in the live activity feed (the side "진행 상황" panel). */
+export interface ActivityEntry {
+  id: string;
+  icon: string;
+  text: string;
+  at: string;
+}
+
+const AGENT_KO: Record<string, string> = {
+  planner: '기획자',
+  coder: '코더',
+  reviewer: '검토자',
+  tester: '테스터',
+  debugger: '디버거',
+  'docs-writer': '문서담당',
+};
+const ARTIFACT_KO: Record<string, string> = {
+  plan: '계획',
+  diff: '코드 변경',
+  review: '리뷰',
+  'test-result': '테스트 결과',
+};
+
+function agentKo(name: string): string {
+  return AGENT_KO[name] ?? name;
+}
+function timeKo(iso: string): string {
+  return new Date(iso).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
+}
+function shortTask(task: string): string {
+  return task.length > 24 ? `${task.slice(0, 24)}…` : task;
+}
+
+/** Maps a WsEvent to a friendly Korean feed line, or null for events not worth narrating. */
+function narrate(e: WsEvent): { icon: string; text: string } | null {
+  switch (e.type) {
+    case 'run-started':
+      return { icon: '🚀', text: `새 작업 시작 — "${shortTask(e.task)}"` };
+    case 'stage-started':
+      return { icon: '✏️', text: `${agentKo(e.agent)}가 일을 시작했어요` };
+    case 'stage-completed':
+      return e.status === 'completed'
+        ? { icon: '✅', text: `${agentKo(e.agent)} 단계를 마쳤어요` }
+        : { icon: '⏸️', text: `${agentKo(e.agent)} 단계를 멈췄어요` };
+    case 'artifact-created':
+      return { icon: '📄', text: `${ARTIFACT_KO[e.artifactType] ?? e.artifactType} 결과물이 나왔어요` };
+    case 'run-completed':
+      return e.status === 'completed'
+        ? { icon: '🎉', text: '작업을 끝냈어요!' }
+        : { icon: '❌', text: '작업이 실패했어요' };
+    case 'quota-exhausted':
+      return { icon: '🔴', text: '토큰 한도를 다 썼어요 — 잠깐 쉬어요' };
+    case 'sleeping':
+      return { icon: '😴', text: `쉬는 중 — ${timeKo(e.sleepUntil)}에 깨어나 이어서 해요` };
+    case 'waking':
+      return { icon: '⏰', text: '한도가 열렸어요 — 깨어나는 중' };
+    case 'resumed':
+      return { icon: '▶️', text: '하던 곳부터 이어서 작업해요' };
+    case 'auth-error':
+      return { icon: '🔑', text: '로그인 열쇠 문제로 멈췄어요' };
+    case 'task-queued':
+      return { icon: '➕', text: '새 작업이 큐에 추가됐어요' };
+    case 'task-completed':
+      return e.status === 'completed' ? { icon: '🏁', text: '큐 작업 하나를 끝냈어요' } : null;
+    default:
+      return null;
+  }
+}
+
 export const useRunStore = create<RunStoreState>((set, get) => ({
   presets: [],
   currentRun: null,
@@ -83,6 +153,7 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
   tasks: [],
   quota: null,
   authErrorMessage: null,
+  activityLog: [],
 
   loadPresets: async () => {
     const presets = await getPresets();
@@ -127,6 +198,28 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
       return { stage: s.stage, agent: s.stage, status };
     });
 
+    // The activity feed is live-only (WS has no replay), so a refresh would
+    // show it empty. Seed a short summary of the current state so the "진행
+    // 상황" panel isn't blank when you reopen mid-run.
+    const now = new Date().toISOString();
+    const entry = (icon: string, text: string): ActivityEntry => ({
+      id: crypto.randomUUID(),
+      icon,
+      text,
+      at: now,
+    });
+    const seed: ActivityEntry[] = [];
+    if (quota.sleeping && quota.sleepUntil) {
+      seed.push(entry('😴', `쉬는 중 — ${timeKo(quota.sleepUntil)}에 깨어나 이어서 해요`));
+    } else if (run.status === 'running' && run.currentStage) {
+      seed.push(entry('▶️', `${agentKo(run.currentStage)}가 작업 중이에요`));
+    } else if (run.status === 'completed') {
+      seed.push(entry('🎉', '지난 작업을 끝냈어요'));
+    }
+    for (const st of [...stages].reverse()) {
+      if (st.status === 'done') seed.push(entry('✅', `${agentKo(st.stage)} 단계를 마쳤어요`));
+    }
+
     set({
       currentRun: {
         id: run.id,
@@ -141,6 +234,7 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
       stages,
       artifacts,
       ledger,
+      activityLog: seed,
     });
   },
 
@@ -152,6 +246,17 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
    * with per-call model ids) since the WS event itself only carries metadata.
    */
   applyEvent: (event: WsEvent) => {
+    // Narrate the event into the live activity feed (newest first, capped).
+    const line = narrate(event);
+    if (line) {
+      set((st) => ({
+        activityLog: [
+          { id: crypto.randomUUID(), icon: line.icon, text: line.text, at: new Date().toISOString() },
+          ...st.activityLog,
+        ].slice(0, 60),
+      }));
+    }
+
     switch (event.type) {
       case 'run-started': {
         set({

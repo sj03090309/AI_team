@@ -17,7 +17,16 @@
   30% { opacity: 1; }
   100% { opacity: 0; transform: translate(4px, -10px) scale(1.1); }
 }
-.anim-idle { animation: pixel-bob 3.2s ease-in-out infinite; }
+@keyframes pixel-blink {
+  0%, 90%, 100% { opacity: 0; }
+  93%, 96% { opacity: 1; }
+}
+@keyframes pixel-breathe {
+  0%, 100% { transform: translateY(0) scaleY(1); }
+  50% { transform: translateY(-1px) scaleY(1.03); }
+}
+.anim-idle { animation: pixel-breathe 3.4s ease-in-out infinite; }
 .anim-work { animation: pixel-work 0.7s ease-in-out infinite; }
-.anim-sleep { animation: pixel-bob 4.5s ease-in-out infinite; }
+.anim-sleep { animation: pixel-bob 4.8s ease-in-out infinite; }
+.anim-blink { animation: pixel-blink 4s ease-in-out infinite; }
 .pixel-crisp { image-rendering: pixelated; shape-rendering: crispEdges; }
