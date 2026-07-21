@@ -3,6 +3,7 @@ import { connectWs } from './api/ws';
 import { ActivityLog } from './components/ActivityLog';
 import { ArtifactViewer } from './components/ArtifactViewer';
 import { CharacterOffice } from './components/CharacterOffice';
+import { CurrentTask } from './components/CurrentTask';
 import { QuotaMeter } from './components/QuotaMeter';
 import { TaskQueue } from './components/TaskQueue';
 import { useRunStore } from './store/runStore';
@@ -34,6 +35,8 @@ export function App() {
       </header>
 
       <main className="mx-auto flex max-w-5xl flex-col gap-5 px-6 py-6">
+        <CurrentTask />
+
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1.6fr_1fr]">
           <CharacterOffice />
           <ActivityLog />
