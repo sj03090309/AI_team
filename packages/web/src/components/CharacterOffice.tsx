@@ -31,6 +31,10 @@ interface Mover extends Pt {
   accel: number;
   /** Ticks spent parked — drives the little at-destination animations. */
   actFrame: number;
+  /** Per-person phase so gaits and speed wobble never line up. */
+  phase: number;
+  /** Ticks left of a mid-walk pause (a glance around, a turn). */
+  pauseTicks: number;
   intent: Intent;
   waitUntil: number;
 }
@@ -66,6 +70,36 @@ const SPEED: Record<IntentKind, number> = {
   coffee: 0.72,
   window: 0.68,
 };
+
+/**
+ * Per-agent movement personality, so two people doing the same errand still
+ * look different: how fast they walk, how long their stride is, how soon they
+ * get up again, and where they like to go.
+ */
+interface Trait {
+  /** Walking speed multiplier. */
+  pace: number;
+  /** Stride cadence multiplier — higher = fewer, longer steps. */
+  stride: number;
+  /** Linger multiplier — below 1 means restless, above 1 means settled. */
+  restless: number;
+  /** Destinations this person gravitates to (weighted twice as likely). */
+  favorites: IntentKind[];
+  /** Fixed offset around a shared destination so nobody stands on top of anyone. */
+  spot: Pt;
+}
+
+const TRAITS: Record<string, Trait> = {
+  planner: { pace: 0.92, stride: 1.12, restless: 1.3, favorites: ['board', 'window'], spot: { x: -9, y: -3 } },
+  coder: { pace: 1.08, stride: 0.94, restless: 1.15, favorites: ['coffee'], spot: { x: 7, y: 2 } },
+  frontend: { pace: 1.13, stride: 0.9, restless: 0.85, favorites: ['board', 'window'], spot: { x: -3, y: 4 } },
+  reviewer: { pace: 0.87, stride: 1.16, restless: 1.2, favorites: ['chat'], spot: { x: 11, y: -2 } },
+  tester: { pace: 1.04, stride: 0.97, restless: 0.9, favorites: ['window', 'chat'], spot: { x: -13, y: 3 } },
+  debugger: { pace: 1.0, stride: 1.0, restless: 0.65, favorites: ['coffee', 'chat'], spot: { x: 3, y: -4 } },
+  'docs-writer': { pace: 0.84, stride: 1.2, restless: 1.35, favorites: ['plant', 'board'], spot: { x: -7, y: 5 } },
+};
+const DEFAULT_TRAIT: Trait = { pace: 1, stride: 1, restless: 1, favorites: [], spot: { x: 0, y: 0 } };
+const traitOf = (name: string): Trait => TRAITS[name] ?? DEFAULT_TRAIT;
 
 /** Parked intents that keep animating (sip, write, water, chat). */
 const ANIMATED_PARKED = new Set<IntentKind>(['coffee', 'board', 'plant', 'chat']);
@@ -408,7 +442,7 @@ export function CharacterOffice() {
 
   const [movers, setMovers] = useState<Record<string, Mover>>(() =>
     Object.fromEntries(
-      ROSTER.map((p) => [
+      ROSTER.map((p, idx) => [
         p.name,
         {
           x: p.desk.x,
@@ -418,11 +452,14 @@ export function CharacterOffice() {
           path: [] as Pt[],
           dir: 1 as const,
           frame: 0,
-          step: 0,
+          step: idx * 3,
           accel: 0,
-          actFrame: 0,
+          actFrame: idx * 5,
+          phase: idx * 0.9,
+          pauseTicks: 0,
           intent: { kind: 'work' as IntentKind, label: '자리에 있음' },
-          waitUntil: 0,
+          // stagger first departures instead of a synchronised exodus
+          waitUntil: Date.now() + 1500 + idx * 1700,
         },
       ]),
     ),
@@ -431,6 +468,7 @@ export function CharacterOffice() {
   function decide(p: Persona, prev: Intent): { pt: Pt; intent: Intent } {
     if (prev.kind === 'handoff') return { pt: p.desk, intent: { kind: 'return', label: '자리로 돌아가는 중' } };
 
+    const trait = traitOf(p.name);
     const others = ROSTER.filter((o) => o.name !== p.name);
     const mate = others[Math.floor(Math.random() * others.length)];
     const options: { pt: Pt; intent: Intent }[] = [
@@ -442,7 +480,13 @@ export function CharacterOffice() {
       { pt: p.desk, intent: { kind: 'idle', label: '자리에서 쉬는 중' } },
       { pt: p.desk, intent: { kind: 'idle', label: '자리 정리 중' } },
     ];
-    return options[Math.floor(Math.random() * options.length)];
+    // favourites get a second ticket in the draw
+    const pool = options.concat(options.filter((o) => trait.favorites.includes(o.intent.kind)));
+    const pick = pool[Math.floor(Math.random() * pool.length)];
+    // shared spots get a personal offset so nobody stacks on the same pixel
+    const shared = pick.intent.kind !== 'idle' && pick.intent.kind !== 'chat';
+    const pt = shared ? { x: pick.pt.x + trait.spot.x, y: pick.pt.y + trait.spot.y } : pick.pt;
+    return { pt, intent: pick.intent };
   }
 
   useEffect(() => {
@@ -481,15 +525,35 @@ export function CharacterOffice() {
             }
           }
 
+          const trait = traitOf(p.name);
           const dx = m.tx - m.x;
           const dy = m.ty - m.y;
           const dist = Math.hypot(dx, dy);
 
+          if (m.pauseTicks > 0) {
+            // mid-walk beat: a glance around, or settling after a turn
+            m.pauseTicks -= 1;
+            m.frame = 0;
+            next[p.name] = m;
+            continue;
+          }
+
           if (dist > 0.5) {
-            m.accel = Math.min(1, m.accel + 0.22);
+            m.accel = Math.min(1, m.accel + 0.18 + trait.pace * 0.05);
             // only ease into the *final* leg — corners keep their pace
             const arrive = m.path.length === 0 && dist < 18 ? Math.max(0.35, dist / 18) : 1;
-            const speed = BASE_STEP * (SPEED[m.intent.kind] ?? 1) * m.accel * arrive;
+            // gentle per-person wobble so nobody glides at a constant rate
+            const wobble = 1 + Math.sin(m.step * 0.32 + m.phase) * 0.09;
+            const speed =
+              BASE_STEP * (SPEED[m.intent.kind] ?? 1) * trait.pace * m.accel * arrive * wobble;
+
+            // occasionally stop for a beat on a long walk
+            if (dist > 26 && Math.random() < 0.012) {
+              m.pauseTicks = 2 + Math.floor(Math.random() * 4);
+              m.frame = 0;
+              next[p.name] = m;
+              continue;
+            }
 
             if (dist <= speed) {
               m.x = m.tx;
@@ -504,14 +568,22 @@ export function CharacterOffice() {
                 m.step = 0;
                 m.accel = 0;
                 m.actFrame = 0;
-                m.waitUntil = now + 5000 + Math.random() * 9000;
+                m.waitUntil = now + (4200 + Math.random() * 8000) * trait.restless;
               }
             } else {
               m.x += (dx / dist) * speed;
               m.y += (dy / dist) * speed;
-              if (Math.abs(dx) > 0.6) m.dir = dx < 0 ? -1 : 1;
+              if (Math.abs(dx) > 0.6) {
+                const facingNow: 1 | -1 = dx < 0 ? -1 : 1;
+                // pivoting costs a beat, like a real turn
+                if (facingNow !== m.dir) m.pauseTicks = 1;
+                m.dir = facingNow;
+              }
               m.step += 1;
-              const cadence = Math.max(2, Math.round(4 / (SPEED[m.intent.kind] ?? 1)));
+              const cadence = Math.max(
+                2,
+                Math.round((4 / ((SPEED[m.intent.kind] ?? 1) * trait.pace)) * trait.stride),
+              );
               if (m.step % cadence === 0) m.frame = (m.frame % 4) + 1;
             }
           } else if (now >= m.waitUntil && st !== 'working' && st !== 'sleeping') {
@@ -540,6 +612,7 @@ export function CharacterOffice() {
             a.frame !== b.frame ||
             a.actFrame !== b.actFrame ||
             a.dir !== b.dir ||
+            a.pauseTicks !== b.pauseTicks ||
             a.intent !== b.intent
           );
         });
