@@ -1,5 +1,3 @@
-export type AgentUiState = 'idle' | 'working' | 'done' | 'failed' | 'sleeping';
-
 export interface AgentColors {
   hair: string;
   shirt: string;
@@ -9,12 +7,11 @@ export interface AgentColors {
 export type Accessory = { x: number; y: number; c: string }[];
 
 /**
- * 16x16 pixel-art person, authored once and recolored per agent. Uses a small
- * shade/highlight system for depth (shirt shadow, skin shadow, eyebrows) plus
- * a soft ground shadow so it reads as crafted rather than flat.
+ * 16x16 pixel person. Rows 0-13 are the body; the last two rows are swapped
+ * per walk frame so stepping reads as an actual walk cycle.
  *   .=. h=hair s=skin n=skin-shadow e=eye w=brow m=mouth b=shirt d=shirt-shade k=arm/shoe p=pants
  */
-const SPRITE = [
+const BODY = [
   '................',
   '.....hhhhhh.....',
   '....hhhhhhhh....',
@@ -29,8 +26,13 @@ const SPRITE = [
   '..kbbbbbbbbddk..',
   '...bbbbbbbbdd...',
   '...sbbbbbbdds...',
-  '.....pp..pp.....',
-  '.....kk..kk.....',
+];
+
+/** Leg frames: 0 = stand, 1/2 = alternating steps. */
+const LEGS = [
+  ['.....pp..pp.....', '.....kk..kk.....'],
+  ['....pp...pp.....', '....kk....kk....'],
+  ['.....pp...pp....', '.....kk....kk...'],
 ];
 
 const SKIN = '#eec6a0';
@@ -38,12 +40,9 @@ const EYE = '#241a2b';
 const MOUTH = '#c98b6b';
 const BROW = '#5a4636';
 
-/** Mix a hex color toward black (amt 0..1). */
 function shade(hex: string, amt: number): string {
   const h = hex.replace('#', '');
-  const r = parseInt(h.slice(0, 2), 16);
-  const g = parseInt(h.slice(2, 4), 16);
-  const b = parseInt(h.slice(4, 6), 16);
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
   const m = (v: number) => Math.round(v * (1 - amt));
   return `#${[m(r), m(g), m(b)].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
 }
@@ -75,81 +74,59 @@ function colorFor(ch: string, c: AgentColors): string | null {
   }
 }
 
-const ANIM_CLASS: Record<AgentUiState, string> = {
-  idle: 'anim-idle',
-  working: 'anim-work',
-  done: '',
-  failed: '',
-  sleeping: 'anim-sleep',
-};
-
-const EYES: [number, number][] = [
-  [6, 4],
-  [9, 4],
-];
-
-export function PixelAgent({
+/**
+ * Draws the agent as SVG content (a <g>) so it lives in the same pixel
+ * coordinate space as the office scene. Origin is the sprite's top-left.
+ */
+export function AgentSprite({
   colors,
   accessory = [],
-  state,
-  index = 0,
-  size = 64,
+  frame = 0,
+  sleeping = false,
+  blinkDelay = 0,
 }: {
   colors: AgentColors;
   accessory?: Accessory;
-  state: AgentUiState;
-  index?: number;
-  size?: number;
+  /** 0 = standing, 1|2 = walk frames. */
+  frame?: number;
+  sleeping?: boolean;
+  blinkDelay?: number;
 }) {
-  const dim = state === 'idle' ? 'opacity-90' : state === 'failed' ? 'opacity-55 grayscale' : '';
-  const blinks = state === 'idle' || state === 'working' || state === 'sleeping';
+  const rows = [...BODY, ...LEGS[frame] ?? LEGS[0]];
 
   return (
-    <div className="relative" style={{ width: size, height: size }}>
-      <svg
-        viewBox="0 0 16 16"
-        width={size}
-        height={size}
-        className={`pixel-crisp ${ANIM_CLASS[state]} ${dim}`}
-        style={{ transformOrigin: '50% 100%', animationDelay: `${index * 0.5}s` }}
-      >
-        {/* soft ground shadow */}
-        <ellipse cx="8" cy="15.6" rx="3.6" ry="0.7" fill="rgba(0,0,0,0.35)" />
+    <g shapeRendering="crispEdges">
+      <ellipse cx={8} cy={15.6} rx={3.6} ry={0.7} fill="rgba(0,0,0,0.35)" />
 
-        {SPRITE.flatMap((row, y) =>
-          row.split('').map((ch, x) => {
-            const fill = colorFor(ch, colors);
-            return fill ? <rect key={`b${x}-${y}`} x={x} y={y} width={1.02} height={1.02} fill={fill} /> : null;
-          }),
-        )}
+      {rows.flatMap((row, y) =>
+        row.split('').map((ch, x) => {
+          const fill = colorFor(ch, colors);
+          return fill ? <rect key={`b${x}-${y}`} x={x} y={y} width={1.02} height={1.02} fill={fill} /> : null;
+        }),
+      )}
 
-        {accessory.map((px, i) => (
-          <rect key={`a${i}`} x={px.x} y={px.y} width={1.02} height={1.02} fill={px.c} />
+      {accessory.map((px, i) => (
+        <rect key={`a${i}`} x={px.x} y={px.y} width={1.02} height={1.02} fill={px.c} />
+      ))}
+
+      {/* eyelids — blink keeps them feeling alive */}
+      {!sleeping &&
+        [6, 9].map((x, i) => (
+          <rect
+            key={`lid${i}`}
+            x={x}
+            y={4}
+            width={1.02}
+            height={1.02}
+            fill={SKIN}
+            className="anim-blink"
+            style={{ animationDelay: `${blinkDelay + i * 0.05}s` }}
+          />
         ))}
 
-        {blinks &&
-          EYES.map(([x, y], i) => (
-            <rect
-              key={`lid${i}`}
-              x={x}
-              y={y}
-              width={1.02}
-              height={1.02}
-              fill={SKIN}
-              className="anim-blink"
-              style={{ animationDelay: `${index * 0.7 + i * 0.05}s` }}
-            />
-          ))}
-      </svg>
-
-      {state === 'sleeping' && (
-        <span
-          className="pointer-events-none absolute right-0 top-0 text-[11px] font-semibold text-indigo-300/90"
-          style={{ animation: 'pixel-zzz 2.4s ease-in-out infinite' }}
-        >
-          z
-        </span>
-      )}
-    </div>
+      {/* closed eyes while napping */}
+      {sleeping &&
+        [6, 9].map((x, i) => <rect key={`sl${i}`} x={x} y={4} width={1.02} height={1.02} fill={shade(SKIN, 0.2)} />)}
+    </g>
   );
 }
