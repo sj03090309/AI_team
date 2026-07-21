@@ -113,12 +113,12 @@ function narrate(e: WsEvent): { icon: string; text: string } | null {
       return { icon: '🚀', text: `새 작업 시작 — "${shortTask(e.task)}"` };
     case 'stage-started':
       return { icon: '✏️', text: `${agentKo(e.agent)}가 일을 시작했어요` };
+    // A completed stage speaks for itself in the team chat (its artifact
+    // becomes the agent's message), so only narrate the abnormal case.
     case 'stage-completed':
-      return e.status === 'completed'
-        ? { icon: '✅', text: `${agentKo(e.agent)} 단계를 마쳤어요` }
-        : { icon: '⏸️', text: `${agentKo(e.agent)} 단계를 멈췄어요` };
+      return e.status === 'completed' ? null : { icon: '⏸️', text: `${agentKo(e.agent)} 작업을 멈췄어요` };
     case 'artifact-created':
-      return { icon: '📄', text: `${ARTIFACT_KO[e.artifactType] ?? e.artifactType} 결과물이 나왔어요` };
+      return null;
     case 'run-completed':
       return e.status === 'completed'
         ? { icon: '🎉', text: '작업을 끝냈어요!' }
@@ -216,10 +216,6 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
     } else if (run.status === 'completed') {
       seed.push(entry('🎉', '지난 작업을 끝냈어요'));
     }
-    for (const st of [...stages].reverse()) {
-      if (st.status === 'done') seed.push(entry('✅', `${agentKo(st.stage)} 단계를 마쳤어요`));
-    }
-
     set({
       currentRun: {
         id: run.id,

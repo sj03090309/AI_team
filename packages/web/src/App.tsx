@@ -1,11 +1,9 @@
 import { useEffect } from 'react';
 import { connectWs } from './api/ws';
-import { ActivityLog } from './components/ActivityLog';
-import { ArtifactViewer } from './components/ArtifactViewer';
 import { CharacterOffice } from './components/CharacterOffice';
-import { CurrentTask } from './components/CurrentTask';
-import { QuotaMeter } from './components/QuotaMeter';
+import { StatusBar } from './components/StatusBar';
 import { TaskQueue } from './components/TaskQueue';
+import { TeamChat } from './components/TeamChat';
 import { useRunStore } from './store/runStore';
 
 export function App() {
@@ -13,7 +11,6 @@ export function App() {
   const applyEvent = useRunStore((s) => s.applyEvent);
 
   useEffect(() => {
-    // Rebuild live state from REST on load/refresh (WS only carries future events).
     hydrate().catch(() => {});
   }, [hydrate]);
 
@@ -24,7 +21,7 @@ export function App() {
 
   return (
     <div className="min-h-screen">
-      <header className="sticky top-0 z-10 border-b border-white/[0.06] bg-[#0a0b10]/80 backdrop-blur">
+      <header className="border-b border-white/[0.06]">
         <div className="mx-auto flex max-w-5xl items-center gap-3 px-6 py-3.5">
           <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-500/15 text-sm">◆</div>
           <div>
@@ -34,20 +31,15 @@ export function App() {
         </div>
       </header>
 
-      <main className="mx-auto flex max-w-5xl flex-col gap-5 px-6 py-6">
-        <CurrentTask />
+      <main className="mx-auto flex max-w-5xl flex-col gap-4 px-6 py-5">
+        <StatusBar />
 
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1.6fr_1fr]">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1.35fr_1fr]">
           <CharacterOffice />
-          <ActivityLog />
+          <TeamChat />
         </div>
 
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1fr_1.5fr]">
-          <QuotaMeter />
-          <TaskQueue />
-        </div>
-
-        <ArtifactViewer />
+        <TaskQueue />
       </main>
     </div>
   );

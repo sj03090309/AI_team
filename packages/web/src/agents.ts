@@ -1,0 +1,100 @@
+import type { Accessory, AgentColors } from './components/PixelAgent';
+
+export interface Persona {
+  name: string;
+  role: string;
+  colors: AgentColors;
+  accessory: Accessory;
+  /** Home desk position, as % of the office room (x = center, y = feet). */
+  desk: { x: number; y: number };
+}
+
+/** The 6-agent roster (mirrors .claude/agents/*.md). Shared by the office and the chat. */
+export const ROSTER: Persona[] = [
+  {
+    name: 'planner',
+    role: '기획',
+    colors: { hair: '#3a3550', shirt: '#6366f1', accent: '#a5b4fc' },
+    accessory: [
+      { x: 5, y: 4, c: '#221a2b' },
+      { x: 7, y: 4, c: '#221a2b' },
+      { x: 8, y: 4, c: '#221a2b' },
+      { x: 10, y: 4, c: '#221a2b' },
+    ],
+    desk: { x: 18, y: 74 },
+  },
+  {
+    name: 'coder',
+    role: '코딩',
+    colors: { hair: '#2a2f3a', shirt: '#4b83c4', accent: '#7fb2e8' },
+    accessory: [
+      { x: 3, y: 4, c: '#1a1f28' },
+      { x: 3, y: 5, c: '#1a1f28' },
+      { x: 12, y: 4, c: '#1a1f28' },
+      { x: 12, y: 5, c: '#1a1f28' },
+      { x: 5, y: 1, c: '#7fb2e8' },
+      { x: 10, y: 1, c: '#7fb2e8' },
+    ],
+    desk: { x: 50, y: 74 },
+  },
+  {
+    name: 'reviewer',
+    role: '검토',
+    colors: { hair: '#3a2f2f', shirt: '#3f9e82', accent: '#8fd7c0' },
+    accessory: [
+      { x: 13, y: 10, c: '#bfe9db' },
+      { x: 14, y: 10, c: '#bfe9db' },
+      { x: 13, y: 11, c: '#bfe9db' },
+      { x: 14, y: 12, c: '#6b4423' },
+    ],
+    desk: { x: 82, y: 74 },
+  },
+  {
+    name: 'tester',
+    role: '테스트',
+    colors: { hair: '#33304a', shirt: '#c99a3f', accent: '#e6c877' },
+    accessory: [
+      { x: 5, y: 3, c: '#a07a2c' },
+      { x: 6, y: 3, c: '#bfe2f5' },
+      { x: 7, y: 3, c: '#a07a2c' },
+      { x: 8, y: 3, c: '#a07a2c' },
+      { x: 9, y: 3, c: '#bfe2f5' },
+      { x: 10, y: 3, c: '#a07a2c' },
+    ],
+    desk: { x: 18, y: 44 },
+  },
+  {
+    name: 'debugger',
+    role: '디버그',
+    colors: { hair: '#22252e', shirt: '#c4544f', accent: '#e89b97' },
+    accessory: [
+      { x: 5, y: 1, c: '#c4544f' },
+      { x: 6, y: 1, c: '#c4544f' },
+      { x: 7, y: 1, c: '#c4544f' },
+      { x: 8, y: 1, c: '#c4544f' },
+      { x: 9, y: 1, c: '#c4544f' },
+      { x: 10, y: 1, c: '#c4544f' },
+      { x: 3, y: 2, c: '#9c3f3b' },
+    ],
+    desk: { x: 50, y: 44 },
+  },
+  {
+    name: 'docs-writer',
+    role: '문서',
+    colors: { hair: '#3a3a42', shirt: '#9268c4', accent: '#c6a3e6' },
+    accessory: [
+      { x: 12, y: 3, c: '#e6b84a' },
+      { x: 12, y: 4, c: '#e6b84a' },
+      { x: 12, y: 5, c: '#333333' },
+    ],
+    desk: { x: 82, y: 44 },
+  },
+];
+
+export function personaFor(name: string): Persona | undefined {
+  return ROSTER.find((p) => p.name === name);
+}
+
+export function roleKo(name: string): string {
+  return personaFor(name)?.role ?? name;
+}
