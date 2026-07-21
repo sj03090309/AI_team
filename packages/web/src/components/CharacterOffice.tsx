@@ -28,10 +28,10 @@ interface Mover extends Pt {
   waitUntil: number;
 }
 
-const COFFEE: Pt = { x: 344, y: 112 };
-const PLANT: Pt = { x: 38, y: 110 };
-const WINDOW: Pt = { x: 286, y: 92 };
-const BOARD: Pt = { x: 72, y: 92 };
+const COFFEE: Pt = { x: 346, y: 116 };
+const PLANT: Pt = { x: 50, y: 106 };
+const WINDOW: Pt = { x: 322, y: 96 };
+const BOARD: Pt = { x: 70, y: 92 };
 
 function stageToState(status: StageUiStatus | undefined): AgentUiState {
   switch (status) {

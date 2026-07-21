@@ -84,6 +84,7 @@ export interface ActivityEntry {
 const AGENT_KO: Record<string, string> = {
   planner: '기획자',
   coder: '코더',
+  frontend: '프론트 담당',
   reviewer: '검토자',
   tester: '테스터',
   debugger: '디버거',

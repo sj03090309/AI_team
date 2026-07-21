@@ -9,7 +9,10 @@ export interface Persona {
   desk: { x: number; y: number };
 }
 
-/** The 6-agent roster (mirrors .claude/agents/*.md). Shared by the office and the chat. */
+/**
+ * The agent roster (mirrors .claude/agents/*.md). Shared by the office and the
+ * chat. Front row = the build pipeline, back row = support roles.
+ */
 export const ROSTER: Persona[] = [
   {
     name: 'planner',
@@ -21,7 +24,7 @@ export const ROSTER: Persona[] = [
       { x: 8, y: 4, c: '#221a2b' },
       { x: 10, y: 4, c: '#221a2b' },
     ],
-    desk: { x: 76, y: 164 },
+    desk: { x: 58, y: 162 },
   },
   {
     name: 'coder',
@@ -35,7 +38,24 @@ export const ROSTER: Persona[] = [
       { x: 5, y: 1, c: '#7fb2e8' },
       { x: 10, y: 1, c: '#7fb2e8' },
     ],
-    desk: { x: 192, y: 164 },
+    desk: { x: 140, y: 162 },
+  },
+  {
+    name: 'frontend',
+    role: '프론트',
+    colors: { hair: '#2f2a3d', shirt: '#cf6f9a', accent: '#e8a6c2' },
+    // designer's beret + a brush in hand
+    accessory: [
+      { x: 4, y: 1, c: '#e8a6c2' },
+      { x: 5, y: 1, c: '#e8a6c2' },
+      { x: 6, y: 1, c: '#e8a6c2' },
+      { x: 7, y: 1, c: '#e8a6c2' },
+      { x: 8, y: 1, c: '#e8a6c2' },
+      { x: 3, y: 2, c: '#b8567f' },
+      { x: 13, y: 11, c: '#e8d9a0' },
+      { x: 13, y: 10, c: '#6fc3d8' },
+    ],
+    desk: { x: 222, y: 162 },
   },
   {
     name: 'reviewer',
@@ -47,7 +67,7 @@ export const ROSTER: Persona[] = [
       { x: 13, y: 11, c: '#bfe9db' },
       { x: 14, y: 12, c: '#6b4423' },
     ],
-    desk: { x: 308, y: 164 },
+    desk: { x: 300, y: 162 },
   },
   {
     name: 'tester',
@@ -61,7 +81,7 @@ export const ROSTER: Persona[] = [
       { x: 9, y: 3, c: '#bfe2f5' },
       { x: 10, y: 3, c: '#a07a2c' },
     ],
-    desk: { x: 76, y: 116 },
+    desk: { x: 96, y: 112 },
   },
   {
     name: 'debugger',
@@ -76,7 +96,7 @@ export const ROSTER: Persona[] = [
       { x: 10, y: 1, c: '#c4544f' },
       { x: 3, y: 2, c: '#9c3f3b' },
     ],
-    desk: { x: 192, y: 116 },
+    desk: { x: 192, y: 112 },
   },
   {
     name: 'docs-writer',
@@ -87,7 +107,7 @@ export const ROSTER: Persona[] = [
       { x: 12, y: 4, c: '#e6b84a' },
       { x: 12, y: 5, c: '#333333' },
     ],
-    desk: { x: 308, y: 116 },
+    desk: { x: 288, y: 112 },
   },
 ];
 

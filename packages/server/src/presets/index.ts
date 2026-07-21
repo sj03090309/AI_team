@@ -1,8 +1,10 @@
 import { featureDevPreset, type MissionPreset } from './feature-dev.js';
+import { frontendDevPreset } from './frontend-dev.js';
 
-/** Mission presets available to the API/scheduler. Only feature-dev exists as of M7. */
+/** Mission presets available to the API/scheduler. */
 export const PRESETS: Record<string, MissionPreset> = {
   [featureDevPreset.name]: featureDevPreset,
+  [frontendDevPreset.name]: frontendDevPreset,
 };
 
 export function resolvePreset(name: string): MissionPreset | undefined {
