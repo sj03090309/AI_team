@@ -63,6 +63,12 @@ export interface RunAgentStageResult {
    * session often does most of the job before the cap bites.
    */
   maxTurnsReached: boolean;
+  /**
+   * A dropped connection / upstream blip rather than a real failure. Treated
+   * as a resumable pause, because the overnight case (laptop sleeps, Wi-Fi
+   * drops, upstream 503) would otherwise kill a task permanently.
+   */
+  transientError: boolean;
   /** Best-effort extra context when authError/isError is true; null when the stage succeeded cleanly. */
   errorDetail: string | null;
 }
@@ -182,8 +188,28 @@ function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
       rateLimit: { status: 'rejected', resetsAt: Math.floor(Date.now() / 1000) + secs },
       authError: false,
       isError: false,
+      transientError: false,
       maxTurnsReached: false,
       errorDetail: null,
+    };
+  }
+
+  // Same one-shot trick for a dropped connection, so the pause-and-retry path
+  // can be exercised without actually pulling the network out.
+  const netStage = process.env.AITEAM_TEST_NET_STAGE;
+  const netMarker = join(params.cwd, `.faketest-net-${params.stage}`);
+  if (netStage && params.stage === netStage && !existsSync(netMarker)) {
+    writeFileSync(netMarker, 'seen');
+    return {
+      text: '',
+      usage: zeroUsage,
+      totalCostUsd: 0,
+      rateLimit: { status: 'allowed', resetsAt: null },
+      authError: false,
+      isError: true,
+      transientError: true,
+      maxTurnsReached: false,
+      errorDetail: 'fetch failed: ECONNRESET',
     };
   }
 
@@ -195,6 +221,7 @@ function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
     rateLimit: { status: 'allowed', resetsAt: null },
     authError: false,
     isError: false,
+    transientError: false,
     maxTurnsReached: false,
     errorDetail: null,
   };
@@ -281,6 +308,13 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
     const isRate = /\b429\b|rate[ _-]?limit|quota|usage limit/i.test(msg);
     // the SDK reports the turn cap by throwing too, not only via result.subtype
     const isMaxTurns = /maximum number of turns/i.test(msg);
+    const isTransient =
+      !isAuth &&
+      !isRate &&
+      !isMaxTurns &&
+      /ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EPIPE|EHOSTUNREACH|ENETDOWN|ENETUNREACH|socket hang up|fetch failed|network error|premature close|terminated|\b50[234]\b|overloaded|upstream/i.test(
+        msg,
+      );
 
     return {
       text: textParts.join(''),
@@ -290,6 +324,7 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
       authError: authError || isAuth,
       isError: true,
       maxTurnsReached: isMaxTurns,
+      transientError: isTransient,
       errorDetail: msg,
     };
   }
@@ -304,6 +339,7 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
       rateLimit,
       authError,
       isError: true,
+      transientError: false,
       maxTurnsReached: false,
       errorDetail: errorDetail ?? 'stream ended without a result message',
     };
@@ -341,7 +377,8 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
     rateLimit,
     authError,
     isError: resultMessage.is_error,
-    maxTurnsReached: resultMessage.subtype === 'error_max_turns',
+    transientError: false,
+      maxTurnsReached: resultMessage.subtype === 'error_max_turns',
     errorDetail,
   };
 }

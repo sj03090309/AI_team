@@ -314,6 +314,27 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
       };
     }
 
+    // A dropped connection is not a failed task. Overnight this is the most
+    // likely interruption of all — the laptop sleeps, Wi-Fi drops, upstream
+    // returns 503 — and treating it as a hard failure would permanently kill
+    // work that just needed to be retried. Pause with no resetsAt so the
+    // scheduler's exponential backoff (1m/5m/15m/30m/60m) picks it back up.
+    if (result.isError && result.transientError) {
+      gitCheckpoint(workspacePath, `[wip] ${stageDef.stage} (paused: connection lost)`);
+      emit({
+        type: 'stage-completed',
+        runId,
+        stage: stageDef.stage,
+        agent: agent.name,
+        status: 'failed',
+        completedAt: new Date().toISOString(),
+      });
+      const reason = `Connection lost during stage "${stageDef.stage}" (${result.errorDetail ?? 'no detail'})`;
+      emit({ type: 'run-halted', runId, reason, haltedAt: new Date().toISOString() });
+      updateRunStatus(runId, 'paused');
+      return { runId, status: 'paused', reason };
+    }
+
     // Running out of turns is a soft stop, not a failure: an agentic session
     // usually has already done most of the job (and written real files) by the
     // time the cap bites, so keep the work, note it, and let the next stage

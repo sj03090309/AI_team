@@ -270,8 +270,11 @@ function handlePause(task: Task, runId: string, result: RunPipelineResult): void
   broadcast({ type: 'sleeping', taskId: task.id, runId, sleepUntil, usedFallback });
   emitQuotaUpdated();
 
+  // Not always a rate limit any more — a dropped connection pauses the same
+  // way — so report what actually happened; these logs are read the morning
+  // after, with no other context.
   console.log(
-    `[scheduler] rate limited — sleeping until ${sleepUntil}` +
+    `[scheduler] paused: ${result.reason ?? 'rate limited'} — sleeping until ${sleepUntil}` +
       (usedFallback ? ' (backoff fallback, no resetsAt)' : ' (from resetsAt)'),
   );
 }
