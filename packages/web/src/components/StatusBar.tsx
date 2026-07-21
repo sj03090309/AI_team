@@ -10,8 +10,8 @@ const STAGE_LABEL: Record<StageUiStatus, string> = {
 };
 const STAGE_DOT: Record<StageUiStatus, string> = {
   pending: 'bg-slate-600',
-  running: 'bg-sky-400 animate-pulse',
-  done: 'bg-emerald-400',
+  running: 'bg-violet-300 animate-pulse',
+  done: 'bg-teal-300',
   failed: 'bg-red-400',
 };
 
@@ -50,7 +50,7 @@ export function StatusBar() {
   const resetIn = countdown(quota?.windowResetAt, now);
 
   const label = (st: StageUiStatus) => (sleeping && st === 'running' ? '휴식' : STAGE_LABEL[st]);
-  const dot = (st: StageUiStatus) => (sleeping && st === 'running' ? 'bg-indigo-400' : STAGE_DOT[st]);
+  const dot = (st: StageUiStatus) => (sleeping && st === 'running' ? 'bg-violet-400' : STAGE_DOT[st]);
 
   return (
     <section className="panel">
@@ -81,10 +81,10 @@ export function StatusBar() {
 
         <span
           className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium ${
-            sleeping ? 'bg-indigo-500/10 text-indigo-300' : 'bg-emerald-500/10 text-emerald-300'
+            sleeping ? 'bg-violet-400/10 text-violet-200' : 'bg-teal-400/10 text-teal-200'
           }`}
         >
-          <span className={`h-1.5 w-1.5 rounded-full ${sleeping ? 'bg-indigo-400' : 'bg-emerald-400'}`} />
+          <span className={`h-1.5 w-1.5 rounded-full ${sleeping ? 'bg-violet-400' : 'bg-teal-300'}`} />
           {sleeping ? (wakeIn ? `${wakeIn} 후 재개` : '휴식 중') : '가동 중'}
         </span>
 

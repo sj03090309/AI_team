@@ -21,12 +21,28 @@ export function App() {
 
   return (
     <div className="min-h-screen">
-      <header className="border-b border-white/[0.06]">
+      <header
+        className="sticky top-0 z-20 border-b border-white/[0.09]"
+        style={{ background: 'rgba(20, 16, 31, 0.6)', backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)' }}
+      >
         <div className="mx-auto flex max-w-[1400px] items-center gap-3 px-6 py-3.5">
-          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-500/15 text-sm">◆</div>
+          <div
+            className="flex h-8 w-8 items-center justify-center rounded-xl text-sm text-white"
+            style={{
+              background: 'linear-gradient(135deg, rgba(143,127,245,0.85), rgba(93,214,195,0.55))',
+              border: '1px solid rgba(255,255,255,0.25)',
+              boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.3), 0 4px 14px rgba(143,127,245,0.35)',
+            }}
+          >
+            ◆
+          </div>
           <div>
-            <h1 className="text-sm font-semibold text-slate-100">AI 개발팀 · 무인 러너</h1>
-            <p className="text-[11px] text-slate-500">작업을 쌓아두면 팀이 한도가 열릴 때마다 이어서 일해요.</p>
+            <h1 className="text-sm font-semibold" style={{ color: '#f2eeff' }}>
+              AI 개발팀 · 무인 러너
+            </h1>
+            <p className="text-[11px]" style={{ color: '#8d86a8' }}>
+              작업을 쌓아두면 팀이 한도가 열릴 때마다 이어서 일해요.
+            </p>
           </div>
         </div>
       </header>

@@ -6,27 +6,84 @@
   :root {
     color-scheme: dark;
   }
+  /* Glass-dark canvas: deep violet-navy with two soft light pools the glass
+     panels pick up. Fixed attachment keeps the glow steady while scrolling. */
   body {
-    @apply bg-[#0a0b10] text-slate-200 antialiased;
+    @apply text-slate-200 antialiased;
+    background-color: #14101f;
+    background-image:
+      radial-gradient(720px 480px at 12% -8%, rgba(143, 127, 245, 0.16), transparent 62%),
+      radial-gradient(640px 440px at 88% 4%, rgba(93, 214, 195, 0.1), transparent 60%),
+      radial-gradient(900px 620px at 50% 108%, rgba(96, 68, 148, 0.14), transparent 65%),
+      linear-gradient(160deg, #191428 0%, #14101f 45%, #120f1d 100%);
+    background-attachment: fixed;
   }
 }
 
-/* --- shared design primitives (keep the UI consistent + clean) --- */
+/* --- shared design primitives: the glass language --- */
 @layer components {
   .panel {
-    @apply rounded-2xl border border-white/[0.06] bg-[#12141b];
+    @apply rounded-2xl;
+    background: rgba(255, 255, 255, 0.055);
+    border: 1px solid rgba(255, 255, 255, 0.13);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.09),
+      0 12px 32px rgba(10, 6, 24, 0.35);
   }
   .h-label {
-    @apply text-[13px] font-medium text-slate-300;
+    @apply text-[13px] font-medium;
+    color: #d6cfee;
   }
   .field {
-    @apply rounded-lg border border-white/[0.08] bg-black/20 px-3 py-2 text-sm text-slate-100 outline-none transition placeholder:text-slate-600 focus:border-indigo-400/60 focus:bg-black/30;
+    @apply rounded-xl px-3 py-2 text-sm outline-none transition placeholder:text-slate-500;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    color: #efeaff;
+  }
+  .field:focus {
+    border-color: rgba(143, 127, 245, 0.65);
+    background: rgba(255, 255, 255, 0.08);
+    box-shadow: 0 0 0 3px rgba(143, 127, 245, 0.18);
   }
   .btn-primary {
-    @apply rounded-lg bg-indigo-500 px-4 py-2 text-sm font-medium text-white transition hover:bg-indigo-400 disabled:cursor-not-allowed disabled:bg-white/[0.06] disabled:text-slate-500;
+    @apply rounded-xl px-4 py-2 text-sm font-medium text-white transition disabled:cursor-not-allowed;
+    background: linear-gradient(135deg, rgba(143, 127, 245, 0.9), rgba(107, 91, 216, 0.9));
+    border: 1px solid rgba(179, 167, 255, 0.45);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.22),
+      0 4px 16px rgba(143, 127, 245, 0.25);
+  }
+  .btn-primary:hover:not(:disabled) {
+    background: linear-gradient(135deg, rgba(158, 143, 250, 0.95), rgba(120, 104, 228, 0.95));
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.26),
+      0 6px 22px rgba(143, 127, 245, 0.38);
+  }
+  .btn-primary:disabled {
+    background: rgba(255, 255, 255, 0.06);
+    border-color: rgba(255, 255, 255, 0.1);
+    box-shadow: none;
+    color: #6f6a85;
   }
   .btn-ghost {
-    @apply rounded-lg border border-white/[0.08] px-3 py-1.5 text-xs text-slate-300 transition hover:border-white/20 hover:text-slate-100;
+    @apply rounded-xl px-3 py-1.5 text-xs transition;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    color: #cfc8e8;
+  }
+  .btn-ghost:hover {
+    border-color: rgba(255, 255, 255, 0.28);
+    background: rgba(255, 255, 255, 0.08);
+    color: #f2eeff;
+  }
+  /* glass status chip — pass a color via inline style (see components) */
+  .chip {
+    @apply inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    backdrop-filter: blur(8px);
   }
 }
 

@@ -315,10 +315,10 @@ function stageToState(status: StageUiStatus | undefined): AgentUiState {
 
 const DOT_COLOR: Record<AgentUiState, string> = {
   idle: 'bg-slate-500',
-  working: 'bg-sky-400',
-  done: 'bg-emerald-400',
+  working: 'bg-violet-300',
+  done: 'bg-teal-300',
   failed: 'bg-red-400',
-  sleeping: 'bg-indigo-400',
+  sleeping: 'bg-violet-400',
 };
 
 /* ------------------------------ pixel room ------------------------------ */
@@ -491,9 +491,9 @@ const Room = memo(function Room({ activeKey }: { activeKey: string }) {
     for (let y = FLOOR_Y; y < H; y += 16) {
       for (let x = 0; x < W; x += 16) {
         const alt = (x / 16 + y / 16) % 2 === 0;
-        out.push(<rect key={`t${x}-${y}`} x={x} y={y} width={16} height={16} fill={alt ? '#2c2939' : '#272435'} />);
-        out.push(<rect key={`s${x}-${y}`} x={x} y={y} width={16} height={1} fill="#211f2e" opacity={0.45} />);
-        out.push(<rect key={`v${x}-${y}`} x={x} y={y} width={1} height={16} fill="#211f2e" opacity={0.25} />);
+        out.push(<rect key={`t${x}-${y}`} x={x} y={y} width={16} height={16} fill={alt ? '#2d2643' : '#28223c'} />);
+        out.push(<rect key={`s${x}-${y}`} x={x} y={y} width={16} height={1} fill="#221d36" opacity={0.45} />);
+        out.push(<rect key={`v${x}-${y}`} x={x} y={y} width={1} height={16} fill="#221d36" opacity={0.25} />);
       }
     }
     return out;
@@ -502,10 +502,10 @@ const Room = memo(function Room({ activeKey }: { activeKey: string }) {
   return (
     <g shapeRendering="crispEdges">
       {/* wall */}
-      <rect x={0} y={0} width={W} height={FLOOR_Y} fill="#252739" />
-      <rect x={0} y={54} width={W} height={16} fill="#202232" />
-      <rect x={0} y={54} width={W} height={1} fill="#33364c" />
-      <rect x={0} y={FLOOR_Y - 6} width={W} height={6} fill="#191b28" />
+      <rect x={0} y={0} width={W} height={FLOOR_Y} fill="#282343" />
+      <rect x={0} y={54} width={W} height={16} fill="#231e3a" />
+      <rect x={0} y={54} width={W} height={1} fill="#3a3457" />
+      <rect x={0} y={FLOOR_Y - 6} width={W} height={6} fill="#1b1730" />
       {floor}
 
       {/* lamp glow pools on the floor */}
@@ -1016,10 +1016,10 @@ export function CharacterOffice() {
         <h2 className="h-label">사무실</h2>
         <span
           className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium ${
-            sleeping ? 'bg-indigo-500/10 text-indigo-300' : 'bg-emerald-500/10 text-emerald-300'
+            sleeping ? 'bg-violet-400/10 text-violet-200' : 'bg-teal-400/10 text-teal-200'
           }`}
         >
-          <span className={`h-1.5 w-1.5 rounded-full ${sleeping ? 'bg-indigo-400' : 'bg-emerald-400'}`} />
+          <span className={`h-1.5 w-1.5 rounded-full ${sleeping ? 'bg-violet-400' : 'bg-teal-300'}`} />
           {sleeping ? '휴식 중' : '근무 중'}
         </span>
       </div>
@@ -1104,8 +1104,16 @@ export function CharacterOffice() {
             if (!m) return null;
             return (
               <div
-                className="pointer-events-none absolute w-max max-w-[170px] -translate-x-1/2 -translate-y-full rounded-lg border border-white/10 bg-[#1e2130] px-2 py-1 text-[10px] leading-snug text-slate-200 shadow-lg"
-                style={{ left: `${(m.x / W) * 100}%`, top: `${((m.y - 20) / H) * 100}%` }}
+                className="pointer-events-none absolute w-max max-w-[170px] -translate-x-1/2 -translate-y-full rounded-lg px-2 py-1 text-[10px] leading-snug text-slate-100"
+                style={{
+                  background: 'rgba(38, 30, 58, 0.72)',
+                  border: '1px solid rgba(255, 255, 255, 0.18)',
+                  backdropFilter: 'blur(10px)',
+                  WebkitBackdropFilter: 'blur(10px)',
+                  boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.12), 0 8px 20px rgba(10,6,24,0.4)',
+                  left: `${(m.x / W) * 100}%`,
+                  top: `${((m.y - 20) / H) * 100}%`,
+                }}
               >
                 {bubble.text}
               </div>

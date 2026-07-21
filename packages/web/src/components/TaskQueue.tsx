@@ -5,9 +5,9 @@ import { useRunStore } from '../store/runStore';
 
 const STATUS_DOT: Record<TaskStatus, string> = {
   pending: 'bg-slate-500',
-  running: 'bg-sky-400',
-  paused: 'bg-indigo-400',
-  completed: 'bg-emerald-400',
+  running: 'bg-violet-300',
+  paused: 'bg-violet-400',
+  completed: 'bg-teal-300',
   failed: 'bg-red-400',
 };
 
