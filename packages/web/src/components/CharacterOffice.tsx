@@ -186,47 +186,144 @@ const DOT_COLOR: Record<AgentUiState, string> = {
 
 /* ------------------------------ pixel room ------------------------------ */
 
-const Desk = memo(function Desk({ x, y, on }: { x: number; y: number; on: boolean }) {
+/** Role-specific clutter that sits on the right of each desk. */
+function DeskProp({ name, x, y }: { name: string; x: number; y: number }) {
+  switch (name) {
+    case 'planner': // sticky-note stack
+      return (
+        <g>
+          <rect x={x + 15} y={y - 4} width={7} height={5} fill="#e8c85a" />
+          <rect x={x + 17} y={y - 6} width={7} height={5} fill="#8fd0a8" />
+          <rect x={x + 16} y={y - 5} width={7} height={5} fill="#e89bb0" />
+        </g>
+      );
+    case 'coder': // laptop as a second screen
+      return (
+        <g>
+          <rect x={x + 14} y={y - 8} width={11} height={7} fill="#2b3040" />
+          <rect x={x + 15} y={y - 7} width={9} height={5} fill="#5f89b8" />
+          <rect x={x + 13} y={y - 1} width={13} height={2} fill="#3c4356" />
+        </g>
+      );
+    case 'frontend': // colour swatches + stylus
+      return (
+        <g>
+          <rect x={x + 14} y={y - 3} width={12} height={4} fill="#2e3446" />
+          {['#e07a9a', '#6fc3d8', '#e6c877', '#8fd0a8'].map((c, i) => (
+            <rect key={c} x={x + 15 + i * 3} y={y - 2} width={2} height={2} fill={c} />
+          ))}
+          <rect x={x + 16} y={y - 6} width={8} height={1} fill="#cfd6e6" />
+          <rect x={x + 23} y={y - 6} width={2} height={1} fill="#c96f4a" />
+        </g>
+      );
+    case 'reviewer': // magnifier resting on the desk
+      return (
+        <g>
+          <rect x={x + 15} y={y - 6} width={7} height={6} fill="#bfe9db" />
+          <rect x={x + 16} y={y - 5} width={5} height={4} fill="#3f9e82" />
+          <rect x={x + 21} y={y - 1} width={5} height={2} fill="#6b4423" />
+        </g>
+      );
+    case 'tester': // clipboard with ticks + a flask
+      return (
+        <g>
+          <rect x={x + 14} y={y - 7} width={8} height={8} fill="#e6eaf4" />
+          <rect x={x + 16} y={y - 8} width={4} height={2} fill="#9aa3bf" />
+          <rect x={x + 15} y={y - 5} width={2} height={1} fill="#4ab07a" />
+          <rect x={x + 15} y={y - 3} width={2} height={1} fill="#4ab07a" />
+          <rect x={x + 23} y={y - 5} width={3} height={6} fill="#8fd0e6" />
+          <rect x={x + 23} y={y - 2} width={3} height={3} fill="#c99a3f" />
+        </g>
+      );
+    case 'debugger': // the rubber duck
+      return (
+        <g>
+          <rect x={x + 16} y={y - 3} width={7} height={4} fill="#e6c02a" />
+          <rect x={x + 20} y={y - 6} width={4} height={4} fill="#e6c02a" />
+          <rect x={x + 23} y={y - 5} width={2} height={1} fill="#e07a2a" />
+          <rect x={x + 22} y={y - 5} width={1} height={1} fill="#241a2b" />
+        </g>
+      );
+    case 'docs-writer': // stack of books + pen holder
+      return (
+        <g>
+          <rect x={x + 14} y={y - 2} width={10} height={2} fill="#c96f4a" />
+          <rect x={x + 15} y={y - 4} width={10} height={2} fill="#7fa9d8" />
+          <rect x={x + 14} y={y - 6} width={9} height={2} fill="#8fc79a" />
+          <rect x={x + 24} y={y - 5} width={3} height={6} fill="#3c4356" />
+          <rect x={x + 25} y={y - 8} width={1} height={3} fill="#e6c877" />
+        </g>
+      );
+    default:
+      return null;
+  }
+}
+
+/** Everything behind the person: chair, drawers, monitor, cabling. */
+const DeskBack = memo(function DeskBack({ x, y, on }: { x: number; y: number; on: boolean }) {
   return (
     <g>
-      {/* floor shadow */}
-      <ellipse cx={x} cy={y + 14} rx={28} ry={3} fill="rgba(0,0,0,0.28)" />
-      {/* chair */}
-      <rect x={x - 7} y={y - 5} width={14} height={4} fill="#3b4054" />
-      <rect x={x - 7} y={y - 5} width={14} height={1} fill="#4c5268" />
-      <rect x={x - 6} y={y - 1} width={2} height={6} fill="#2c3040" />
-      <rect x={x + 4} y={y - 1} width={2} height={6} fill="#2c3040" />
-      {/* monitor */}
-      <rect x={x - 10} y={y - 20} width={20} height={14} fill="#1e222b" />
-      <rect x={x - 8} y={y - 18} width={16} height={10} fill={on ? '#7cc0f5' : '#39414f'} className={on ? 'anim-screen' : undefined} />
+      <ellipse cx={x} cy={y + 15} rx={29} ry={3} fill="rgba(0,0,0,0.28)" />
+
+      {/* task chair: tall padded back, seat, gas post, star base + castors */}
+      <rect x={x - 9} y={y - 17} width={18} height={12} fill="#39405a" />
+      <rect x={x - 7} y={y - 15} width={14} height={8} fill="#4a5273" />
+      <rect x={x - 7} y={y - 15} width={14} height={1} fill="#5b648a" />
+      <rect x={x - 11} y={y - 5} width={22} height={3} fill="#39405a" />
+      <rect x={x - 1} y={y - 2} width={2} height={7} fill="#2c3040" />
+      <rect x={x - 10} y={y + 5} width={20} height={2} fill="#2c3040" />
+      <rect x={x - 11} y={y + 7} width={3} height={2} fill="#20242f" />
+      <rect x={x + 8} y={y + 7} width={3} height={2} fill="#20242f" />
+
+      {/* monitor, set to the left so it never hides a face */}
+      <rect x={x - 25} y={y - 20} width={19} height={14} fill="#1e222b" />
+      <rect x={x - 23} y={y - 18} width={15} height={10} fill={on ? '#7cc0f5' : '#39414f'} className={on ? 'anim-screen' : undefined} />
       {on && (
         <g className="anim-screen">
-          <rect x={x - 7} y={y - 17} width={7} height={1} fill="#e6f4ff" />
-          <rect x={x - 7} y={y - 15} width={12} height={1} fill="#c2e2ff" />
-          <rect x={x - 7} y={y - 13} width={5} height={1} fill="#e6f4ff" />
-          <rect x={x - 7} y={y - 11} width={9} height={1} fill="#a8d5ff" />
+          <rect x={x - 22} y={y - 17} width={7} height={1} fill="#e6f4ff" />
+          <rect x={x - 22} y={y - 15} width={11} height={1} fill="#c2e2ff" />
+          <rect x={x - 22} y={y - 13} width={5} height={1} fill="#e6f4ff" />
+          <rect x={x - 22} y={y - 11} width={9} height={1} fill="#a8d5ff" />
         </g>
       )}
-      <rect x={x - 2} y={y - 6} width={4} height={2} fill="#1e222b" />
-      <rect x={x - 5} y={y - 4} width={10} height={1} fill="#171a21" />
-      {/* screen light spilling on the desk */}
-      {on && <rect x={x - 14} y={y - 1} width={28} height={2} fill="#7cc0f5" opacity={0.18} />}
-      {/* desktop */}
-      <rect x={x - 26} y={y} width={52} height={2} fill="#a8865a" />
-      <rect x={x - 26} y={y + 2} width={52} height={3} fill="#7d6141" />
-      <rect x={x - 26} y={y + 5} width={52} height={1} fill="#4f3d29" />
-      <rect x={x - 24} y={y + 6} width={3} height={9} fill="#4f3d29" />
-      <rect x={x + 21} y={y + 6} width={3} height={9} fill="#4f3d29" />
-      {/* clutter */}
-      <rect x={x - 11} y={y - 3} width={18} height={4} fill="#2f3646" />
-      <rect x={x - 10} y={y - 2} width={16} height={1} fill="#4a5468" />
-      <rect x={x - 10} y={y - 1} width={16} height={1} fill="#3d465a" />
-      <rect x={x + 9} y={y - 2} width={5} height={3} fill="#3a4152" />
-      <rect x={x - 21} y={y - 5} width={6} height={6} fill="#dfe4f0" />
-      <rect x={x - 20} y={y - 7} width={4} height={2} fill="#c96f4a" />
-      <rect x={x + 16} y={y - 4} width={9} height={5} fill="#e6eaf4" />
-      <rect x={x + 17} y={y - 3} width={7} height={1} fill="#a9b2c7" />
-      <rect x={x + 17} y={y - 1} width={5} height={1} fill="#a9b2c7" />
+      <rect x={x - 8} y={y - 19} width={1} height={12} fill="#2c313d" />
+      <rect x={x - 17} y={y - 7} width={2} height={1} fill="#6fd08a" />
+      <rect x={x - 17} y={y - 6} width={3} height={4} fill="#1e222b" />
+      <rect x={x - 21} y={y - 2} width={11} height={2} fill="#252a35" />
+      {/* sticky note on the bezel */}
+      <rect x={x - 9} y={y - 16} width={4} height={4} fill="#e8c85a" />
+      {/* cable down to the floor */}
+      <rect x={x - 16} y={y + 6} width={1} height={9} fill="#20242f" />
+    </g>
+  );
+});
+
+/** Everything in front of the person: the desktop and what is on it. */
+const DeskFront = memo(function DeskFront({ name, x, y }: { name: string; x: number; y: number }) {
+  return (
+    <g shapeRendering="crispEdges">
+      {/* desktop slab */}
+      <rect x={x - 27} y={y} width={54} height={2} fill="#b08c5e" />
+      <rect x={x - 27} y={y + 2} width={54} height={3} fill="#7d6141" />
+      <rect x={x - 27} y={y + 5} width={54} height={1} fill="#4a3728" />
+      {/* left leg + right drawer unit */}
+      <rect x={x - 25} y={y + 6} width={3} height={10} fill="#4f3d29" />
+      <rect x={x + 9} y={y + 6} width={17} height={10} fill="#5d4530" />
+      <rect x={x + 10} y={y + 7} width={15} height={3} fill="#6d5238" />
+      <rect x={x + 10} y={y + 11} width={15} height={3} fill="#6d5238" />
+      <rect x={x + 15} y={y + 8} width={5} height={1} fill="#3a2b1e" />
+      <rect x={x + 15} y={y + 12} width={5} height={1} fill="#3a2b1e" />
+      {/* mug */}
+      <rect x={x - 24} y={y - 5} width={5} height={5} fill="#dfe4f0" />
+      <rect x={x - 19} y={y - 4} width={1} height={2} fill="#dfe4f0" />
+      <rect x={x - 23} y={y - 5} width={3} height={1} fill="#8f5a3c" />
+      {/* keyboard + mousepad + mouse */}
+      <rect x={x - 10} y={y - 4} width={18} height={5} fill="#2b3040" />
+      <rect x={x - 9} y={y - 3} width={16} height={1} fill="#49506a" />
+      <rect x={x - 9} y={y - 1} width={16} height={1} fill="#3d4459" />
+      <rect x={x + 9} y={y - 2} width={7} height={3} fill="#242835" />
+      <rect x={x + 11} y={y - 3} width={3} height={4} fill="#8b93ad" />
+      <DeskProp name={name} x={x} y={y} />
     </g>
   );
 });
@@ -419,7 +516,18 @@ const Room = memo(function Room({ activeKey }: { activeKey: string }) {
       <rect x={271} y={95} width={4} height={3} fill="#3f9e6a" />
 
       {ROSTER.map((p) => (
-        <Desk key={`desk-${p.name}`} x={p.desk.x} y={p.desk.y} on={activeDesks.has(p.name)} />
+        <DeskBack key={`deskb-${p.name}`} x={p.desk.x} y={p.desk.y} on={activeDesks.has(p.name)} />
+      ))}
+    </g>
+  );
+});
+
+/** Desk fronts render *after* the characters so a seated person is tucked in behind their desk. */
+const DeskFronts = memo(function DeskFronts() {
+  return (
+    <g>
+      {ROSTER.map((p) => (
+        <DeskFront key={`deskf-${p.name}`} name={p.name} x={p.desk.x} y={p.desk.y} />
       ))}
     </g>
   );
@@ -704,7 +812,7 @@ export function CharacterOffice() {
               const talking = !moving && m.intent.kind === 'chat';
 
               return (
-                <g key={p.name} transform={`translate(${m.x} ${m.y + yOffset})`}>
+                <g key={p.name} transform={`translate(${m.x - 8} ${m.y + yOffset})`}>
                   <g transform={m.dir === -1 ? 'translate(16 0) scale(-1 1)' : undefined}>
                     <AgentSprite
                       colors={p.colors}
@@ -730,6 +838,8 @@ export function CharacterOffice() {
                 </g>
               );
             })}
+
+          <DeskFronts />
         </svg>
 
         {ROSTER.map((p) => {

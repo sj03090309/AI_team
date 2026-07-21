@@ -56,7 +56,10 @@ const LEGS = [
   ['.....pp...pp....', '....kkk...kkk...'],
   ['......pp.pp.....', '.....kkk.kkk....'],
 ];
-const SEATED = ['....pppppp......', '...kk....kk.....'];
+/** Seated: thighs foreshorten toward the viewer, shins drop to the floor. */
+const SEATED = ['..pppppppppp....', '...kk....kk.....'];
+/** Arms come forward onto the desk when seated. */
+const SEATED_HANDS = '..sllllllllds..s';
 
 /** Arms swing opposite the legs on the contact frames. */
 const ARM_SWING: Record<number, { x: number; y: number }[]> = {
@@ -142,8 +145,9 @@ export function AgentSprite({
   blinkDelay?: number;
 }) {
   const back = facing === 'back';
-  const hands = pose === 'type' ? HANDS[1 + (frame % 2)] : HANDS[0];
-  const lower = pose === 'sit' ? SEATED : LEGS[pose === 'walk' ? 1 + (frame % 4) : 0];
+  const seated = pose === 'sit' || pose === 'type';
+  const hands = pose === 'type' ? HANDS[1 + (frame % 2)] : seated ? SEATED_HANDS : HANDS[0];
+  const lower = seated ? SEATED : LEGS[pose === 'walk' ? 1 + (frame % 4) : 0];
   const rows = [...(back ? BODY_BACK : BODY_FRONT), hands, ...lower];
   const armColor = shade(colors.shirt, 0.55);
   const swing = pose === 'walk' ? (ARM_SWING[((frame - 1) % 4) + 1] ?? []) : [];
@@ -152,7 +156,7 @@ export function AgentSprite({
 
   return (
     <g shapeRendering="crispEdges">
-      {pose !== 'sit' && <ellipse cx={8} cy={15.6} rx={3.6} ry={0.7} fill="rgba(0,0,0,0.35)" />}
+      {!seated && <ellipse cx={8} cy={15.6} rx={3.6} ry={0.7} fill="rgba(0,0,0,0.35)" />}
 
       {rows.flatMap((row, y) =>
         row.split('').map((ch, x) => {
