@@ -49,6 +49,18 @@ const models: ModelIdMap = {
   opus: process.env.MODEL_OPUS ?? 'claude-opus-4-8',
 };
 
+// Model policy, checked at boot so a bad .env fails loudly at startup
+// instead of silently mid-run at 3am: Fable is never allowed — it is not
+// part of this subscription's plan models, and running it would bill.
+for (const [tierName, id] of Object.entries(models)) {
+  if (/fable/i.test(id)) {
+    throw new Error(
+      `MODEL_${tierName.toUpperCase()}="${id}" looks like a Fable model — ` +
+        'policy forbids Fable entirely (opus/sonnet only). Fix .env and restart.',
+    );
+  }
+}
+
 export const config = {
   /**
    * Deliberately not re-exporting the raw token value here (it already lives

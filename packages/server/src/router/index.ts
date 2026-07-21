@@ -62,6 +62,65 @@ export function resolveModel(input: ResolveDifficultyInput, models: ModelIdMap):
   return { difficulty, tier, modelId: models[tier] };
 }
 
+/* ------------------------- model policy (M9) ------------------------- */
+
+/**
+ * Hard model policy, applied AFTER any difficulty/preset resolution:
+ *
+ * 1. Fable 5 is NEVER used. It's not a subscription-plan model for this
+ *    account — a stray env value or future default slipping through would
+ *    silently burn money. Anything with "fable" in the id is replaced by
+ *    the Sonnet id, loudly.
+ * 2. Only Opus and Sonnet run stages. The haiku tier still exists in the
+ *    config map for historical reasons, but policy bumps it to Sonnet —
+ *    Sonnet is the floor, Opus the ceiling.
+ */
+export function enforceModelPolicy(
+  tier: ModelTier,
+  models: ModelIdMap,
+): { tier: ModelTier; modelId: string } {
+  let effective: ModelTier = tier === 'haiku' ? 'sonnet' : tier;
+  let modelId = models[effective];
+  if (/fable/i.test(modelId)) {
+    console.error(
+      `[router] BLOCKED: model id "${modelId}" looks like Fable — policy forbids it; using Sonnet instead`,
+    );
+    effective = 'sonnet';
+    modelId = models.sonnet;
+  }
+  // If even the sonnet id is somehow fable, refuse to run at all.
+  if (/fable/i.test(modelId)) {
+    throw new Error(`[router] MODEL_SONNET ("${modelId}") is a Fable id — fix your .env MODEL_* values`);
+  }
+  return { tier: effective, modelId };
+}
+
+export type Workload = 'light' | 'heavy';
+
+/** Task phrasings that signal architecture-level work regardless of prompt length. */
+const HEAVY_HINT =
+  /리팩터|리팩토링|아키텍처|재설계|전면|전체 구조|마이그레이션|대규모|성능 최적화|보안 (감사|점검)|refactor|architect|redesign|migration|overhaul|rewrite/i;
+
+/**
+ * Sizes up a task so implementation stages can pick Opus vs Sonnet on their
+ * own ("작업양에 맞게 알아서"). Deliberately a dumb, explainable heuristic —
+ * an LLM call to choose an LLM would spend quota on the meta-question:
+ *
+ * - architecture-level keywords -> heavy
+ * - a long task prompt (lots of requirements) -> heavy
+ * - a long PM spec (the acceptance-criteria count in disguise) -> heavy
+ * - everything else -> light
+ *
+ * Only stages that WRITE code act on 'heavy' (see pipeline) — verification
+ * and planning stay on Sonnet, where they're already strong.
+ */
+export function assessWorkload(taskPrompt: string, specChars = 0): Workload {
+  if (HEAVY_HINT.test(taskPrompt)) return 'heavy';
+  if (taskPrompt.length > 600) return 'heavy';
+  if (specChars > 2800) return 'heavy';
+  return 'light';
+}
+
 /** Steps a tier down one level (opus -> sonnet -> haiku). Returns null if already at the lowest tier. */
 export function downgradeTier(tier: ModelTier): ModelTier | null {
   const index = TIER_ORDER.indexOf(tier);

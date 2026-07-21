@@ -322,10 +322,20 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
 
   const { stage, systemPrompt, promptText, modelId, cwd, maxTurns, permissionMode } = params;
 
+  // Last tripwire on the only Claude call site in the codebase. The router
+  // policy (enforceModelPolicy) already substitutes Fable away — reaching
+  // this line with a Fable id means a code path skipped the policy, and
+  // failing one stage beats silently billing all night.
+  if (/fable/i.test(modelId)) {
+    throw new Error(`model policy violation: refusing to run stage "${stage}" on Fable id "${modelId}"`);
+  }
+
   const textParts: string[] = [];
   let rateLimit: RateLimitSignal | null = null;
   let authError = false;
   let errorDetail: string | null = null;
+  /** Set once we interrupt a session to stop it from spending overage credits. */
+  let overageInterrupted = false;
 
   const q = query({
     prompt: promptText,
@@ -369,9 +379,33 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
       }
 
       if (message.type === 'rate_limit_event') {
+        const info = message.rate_limit_info as {
+          status: 'allowed' | 'allowed_warning' | 'rejected';
+          resetsAt?: number | null;
+          overageStatus?: 'allowed' | 'allowed_warning' | 'rejected';
+          isUsingOverage?: boolean;
+        };
+        // 크레딧(추가 사용) 금지 정책: the subscription window is exhausted
+        // and Claude Code is about to continue on paid overage credits.
+        // That silently costs real money overnight — the exact opposite of
+        // this tool's purpose. Interrupt the session NOW and report it as a
+        // rate limit, so the scheduler sleeps until resetsAt and resumes on
+        // subscription quota. Partial work is safe: the pipeline makes a
+        // [wip] git checkpoint on every pause.
+        if (info.isUsingOverage === true) {
+          rateLimit = { status: 'rejected', resetsAt: info.resetsAt ?? null };
+          if (!overageInterrupted) {
+            overageInterrupted = true;
+            console.warn(
+              '[engine] 구독 한도 소진 — 크레딧(추가 사용)으로 넘어가려는 것을 감지, 즉시 중단하고 리셋까지 대기합니다',
+            );
+            void q.interrupt().catch(() => {});
+          }
+          continue;
+        }
         rateLimit = {
-          status: message.rate_limit_info.status,
-          resetsAt: message.rate_limit_info.resetsAt ?? null,
+          status: info.status,
+          resetsAt: info.resetsAt ?? null,
         };
         continue;
       }

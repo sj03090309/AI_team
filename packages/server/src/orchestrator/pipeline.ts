@@ -8,7 +8,7 @@ import { getRun, insertRun, updateRunCurrentStage, updateRunStatus } from '../db
 import { runAgentStage } from '../engine/claude-agent.js';
 import { buildAgentInput, summaryCapFor, truncate, type ParentArtifactRef } from './context.js';
 import { buildDifficultyPreset, type MissionPreset } from '../presets/feature-dev.js';
-import { resolveModel } from '../router/index.js';
+import { assessWorkload, enforceModelPolicy, resolveModel } from '../router/index.js';
 import { recordUsage } from '../wallet/index.js';
 
 export interface CreateRunParams {
@@ -215,10 +215,27 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
 
     updateRunCurrentStage(runId, stageDef.stage);
 
-    const { tier, modelId } = resolveModel(
+    const resolved = resolveModel(
       { stage: stageDef.stage, agentDefaultModel: agent.defaultModel, preset: difficultyPreset },
       config.models,
     );
+
+    // 작업양에 맞는 자동 선택: implementation stages (the ones that write
+    // code) get Opus when the task is architecture-sized, Sonnet otherwise.
+    // Verification/planning stages always stay on Sonnet — reviewing heavy
+    // work is much cheaper than producing it.
+    let chosenTier = resolved.tier;
+    if (stageDef.produces === 'diff') {
+      const spec = artifactsByType.get('plan');
+      const specChars = ((spec?.payload as { summary?: string } | null)?.summary ?? '').length;
+      if (assessWorkload(task, specChars) === 'heavy') chosenTier = 'opus';
+    }
+
+    // Hard policy: never Fable, never haiku — Sonnet floor, Opus ceiling.
+    const { tier, modelId } = enforceModelPolicy(chosenTier, config.models);
+    if (tier !== resolved.tier) {
+      console.log(`[pipeline] stage "${stageDef.stage}" model: ${resolved.tier} -> ${tier} (workload policy)`);
+    }
 
     emit({
       type: 'stage-started',
