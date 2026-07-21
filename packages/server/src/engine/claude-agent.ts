@@ -1,5 +1,6 @@
 import { existsSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { homedir } from 'node:os';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 import { query, type Options, type SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 
 export type PermissionMode = Options['permissionMode'];
@@ -56,19 +57,76 @@ export interface RunAgentStageResult {
   authError: boolean;
   /** True if the final result reported is_error, for any reason. */
   isError: boolean;
+  /**
+   * The session ended only because it used up `maxTurns`. Callers should treat
+   * this as a soft stop and keep whatever work was produced — a real agentic
+   * session often does most of the job before the cap bites.
+   */
+  maxTurnsReached: boolean;
   /** Best-effort extra context when authError/isError is true; null when the stage succeeded cleanly. */
   errorDetail: string | null;
 }
 
 /**
- * Triple-defense unattended permission config (see PLAN-DELTA-real-files.md
- * section 2): cwd scoping (SDK-native, applies to acceptEdits automatically),
- * a fixed allow/deny tool list (deny rules win over permissionMode, even
- * bypassPermissions — used here as a hard safety net regardless of which
- * permissionMode a given stage uses), and an auto-deny canUseTool fallback so
- * an unattended run can never block on an interactive permission prompt.
+ * Unattended permission policy.
+ *
+ * IMPORTANT — learned the hard way: listing tools in `allowedTools` makes the
+ * SDK pre-approve them and skip `canUseTool` entirely (it logs
+ * CLAUDE_SDK_CAN_USE_TOOL_SHADOWED). With that in place an agent happily ran
+ * `echo hello > /Users/<me>/note.txt` and wrote **outside the workspace** —
+ * `cwd` alone confines nothing. So the tool list below is enforced by our own
+ * `canUseTool` guard instead of being handed to `allowedTools`, which is also
+ * what keeps every path inside the workspace.
  */
 const ALLOWED_TOOLS = ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'Bash'];
+
+/** Shell fragments that must never run unattended, wherever they point. */
+const FORBIDDEN_COMMAND = /\bsudo\b|rm\s+-rf\s+\/(?!\S)|\bcurl\b[^|]*\|\s*(sh|bash)|\bgit\s+push\b|\bshutdown\b|\bmkfs\b/;
+/** Commands that create or modify files — these are the ones whose targets must stay inside the workspace. */
+const WRITEISH_COMMAND = /(^|[\s;&|])(>|>>|tee|mv|cp|rm|touch|mkdir|ln|chmod|chown|sed\s+-i)(\s|$)/;
+
+/** True when `p` resolves to something at or beneath `root`. */
+function isInsideWorkspace(root: string, p: string): boolean {
+  const rel = relative(root, resolve(root, p));
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+}
+
+/**
+ * Builds the permission callback for one stage. Denies anything outside the
+ * allow-list, any path argument that escapes the workspace, and any shell
+ * command that would write outside it — while never blocking on a prompt, so
+ * an overnight run can't stall waiting for a human.
+ */
+function buildToolGuard(cwd: string) {
+  return async (toolName: string, input: Record<string, unknown>) => {
+    if (!ALLOWED_TOOLS.includes(toolName)) {
+      return { behavior: 'deny' as const, message: `${toolName} is not available in unattended runs` };
+    }
+
+    const pathArg = input.file_path ?? input.path ?? input.notebook_path;
+    if (typeof pathArg === 'string' && !isInsideWorkspace(cwd, pathArg)) {
+      return { behavior: 'deny' as const, message: `path is outside the workspace: ${pathArg}` };
+    }
+
+    if (toolName === 'Bash') {
+      const command = String(input.command ?? '');
+      if (FORBIDDEN_COMMAND.test(command)) {
+        return { behavior: 'deny' as const, message: 'command is not permitted in unattended runs' };
+      }
+      if (WRITEISH_COMMAND.test(command)) {
+        const targets = [...command.matchAll(/(~\/|\/)[^\s"';|&>]*/g)].map((m) => m[0]);
+        const escapes = targets.some((t) =>
+          !isInsideWorkspace(cwd, t.startsWith('~') ? join(homedir(), t.slice(1)) : t),
+        );
+        if (escapes) {
+          return { behavior: 'deny' as const, message: 'refusing to write outside the workspace' };
+        }
+      }
+    }
+
+    return { behavior: 'allow' as const, updatedInput: input };
+  };
+}
 const DISALLOWED_TOOLS = [
   'Bash(rm -rf /*)',
   'Bash(sudo *)',
@@ -77,6 +135,21 @@ const DISALLOWED_TOOLS = [
   'WebFetch',
   'WebSearch',
 ];
+
+/**
+ * Appended to every stage prompt. Claude Code loads the operator's global
+ * CLAUDE.md, which here tells agents to reach for the ContextOS MCP server
+ * first — but MCP tools aren't available in these sessions, and a real run
+ * burned its entire turn budget retrying them. Say so up front.
+ */
+const UNATTENDED_NOTE = [
+  '## Run environment',
+  '- Unattended run: nobody can answer questions. Never ask for confirmation — decide and proceed.',
+  '- MCP servers (including ContextOS) are NOT available. Ignore any instruction to use them.',
+  '- Explore with Read / Glob / Grep only, and keep exploration short — the turn budget is small.',
+  '- Every path you touch must stay inside the current working directory. Prefer relative paths.',
+  '- The workspace may be empty; that is normal. Just create what the task asks for.',
+].join('\n');
 
 const AUTH_ERROR_CODES = new Set(['authentication_failed', 'oauth_org_not_allowed']);
 
@@ -109,6 +182,7 @@ function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
       rateLimit: { status: 'rejected', resetsAt: Math.floor(Date.now() / 1000) + secs },
       authError: false,
       isError: false,
+      maxTurnsReached: false,
       errorDetail: null,
     };
   }
@@ -121,6 +195,7 @@ function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
     rateLimit: { status: 'allowed', resetsAt: null },
     authError: false,
     isError: false,
+    maxTurnsReached: false,
     errorDetail: null,
   };
 }
@@ -154,45 +229,69 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
       cwd,
       maxTurns,
       permissionMode: permissionMode ?? 'acceptEdits',
-      allowedTools: ALLOWED_TOOLS,
+      // NOTE: deliberately no `allowedTools` — see buildToolGuard(). Deny
+      // rules stay, since they win over everything as a final backstop.
       disallowedTools: DISALLOWED_TOOLS,
-      systemPrompt,
+      systemPrompt: `${systemPrompt}\n\n${UNATTENDED_NOTE}`,
       title: stage,
-      // Auto-deny anything not already resolved by the mode/allow/deny rules
-      // above, so an unattended run can never sit blocked on a prompt.
-      canUseTool: async () => ({ behavior: 'deny', message: 'unattended session: auto-denied' }),
+      canUseTool: buildToolGuard(cwd),
     },
   });
 
   let resultMessage: SDKResultMsg | undefined;
 
-  for await (const message of q) {
-    if (message.type === 'assistant') {
-      if (message.error) {
-        errorDetail = errorDetail ?? `assistant error: ${message.error}`;
-        if (AUTH_ERROR_CODES.has(message.error)) {
-          authError = true;
+  try {
+    for await (const message of q) {
+      if (message.type === 'assistant') {
+        if (message.error) {
+          errorDetail = errorDetail ?? `assistant error: ${message.error}`;
+          if (AUTH_ERROR_CODES.has(message.error)) {
+            authError = true;
+          }
         }
-      }
-      for (const block of message.message.content) {
-        if (block.type === 'text') {
-          textParts.push(block.text);
+        for (const block of message.message.content) {
+          if (block.type === 'text') {
+            textParts.push(block.text);
+          }
         }
+        continue;
       }
-      continue;
-    }
 
-    if (message.type === 'rate_limit_event') {
-      rateLimit = {
-        status: message.rate_limit_info.status,
-        resetsAt: message.rate_limit_info.resetsAt ?? null,
-      };
-      continue;
-    }
+      if (message.type === 'rate_limit_event') {
+        rateLimit = {
+          status: message.rate_limit_info.status,
+          resetsAt: message.rate_limit_info.resetsAt ?? null,
+        };
+        continue;
+      }
 
-    if (message.type === 'result') {
-      resultMessage = message;
+      if (message.type === 'result') {
+        resultMessage = message;
+      }
     }
+  } catch (err) {
+    // The SDK *throws* for some failures (a dead OAuth token surfaces as
+    // "API Error: 401 OAuth access token is invalid") instead of reporting
+    // them on the result message. Classify here rather than letting it
+    // propagate — otherwise the scheduler treats it as a generic crash, fails
+    // the task and moves straight on to the next one, quietly shredding the
+    // whole queue overnight. Verified against a real invalid-token run.
+    const msg = err instanceof Error ? err.message : String(err);
+    const isAuth = /\b401\b|\b403\b|authenticat|unauthor|oauth|invalid[_ -]?api[_ -]?key|token is invalid/i.test(msg);
+    const isRate = /\b429\b|rate[ _-]?limit|quota|usage limit/i.test(msg);
+    // the SDK reports the turn cap by throwing too, not only via result.subtype
+    const isMaxTurns = /maximum number of turns/i.test(msg);
+
+    return {
+      text: textParts.join(''),
+      usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 },
+      totalCostUsd: 0,
+      rateLimit: isRate ? (rateLimit ?? { status: 'rejected', resetsAt: null }) : rateLimit,
+      authError: authError || isAuth,
+      isError: true,
+      maxTurnsReached: isMaxTurns,
+      errorDetail: msg,
+    };
   }
 
   if (!resultMessage) {
@@ -205,6 +304,7 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
       rateLimit,
       authError,
       isError: true,
+      maxTurnsReached: false,
       errorDetail: errorDetail ?? 'stream ended without a result message',
     };
   }
@@ -241,6 +341,7 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
     rateLimit,
     authError,
     isError: resultMessage.is_error,
+    maxTurnsReached: resultMessage.subtype === 'error_max_turns',
     errorDetail,
   };
 }

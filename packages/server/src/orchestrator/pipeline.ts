@@ -314,8 +314,15 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
       };
     }
 
-    // Any other failure (max turns exhausted, execution error, etc).
-    if (result.isError) {
+    // Running out of turns is a soft stop, not a failure: an agentic session
+    // usually has already done most of the job (and written real files) by the
+    // time the cap bites, so keep the work, note it, and let the next stage
+    // pick up from there. Verified against a real run where planner hit the
+    // cap at 6 turns and the whole run was thrown away.
+    const softStop = result.isError && result.maxTurnsReached;
+
+    // Any other failure (execution error, etc).
+    if (result.isError && !softStop) {
       gitCheckpoint(workspacePath, `[wip] ${stageDef.stage} (stopped: error)`);
       emit({
         type: 'stage-completed',
@@ -338,10 +345,11 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     const { filesChanged, patch } = committed ? gitDiff(workspacePath, baseSha, afterSha) : { filesChanged: [] as string[], patch: '' };
     headSha = afterSha;
 
+    const softNote = softStop ? '\n\n(턴 제한에 도달해 여기까지 진행했어요)' : '';
     const payload: unknown =
       stageDef.produces === 'diff'
         ? ({
-            summary: result.text ? truncate(result.text) : `${filesChanged.length} file(s) changed`,
+            summary: (result.text ? truncate(result.text) : `${filesChanged.length} file(s) changed`) + softNote,
             baseSha,
             commitSha: afterSha,
             filesChanged,
@@ -350,7 +358,8 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
         : {
             summary:
               truncate(result.text) +
-              (filesChanged.length > 0 ? `\n\n(Workspace files touched: ${filesChanged.join(', ')})` : ''),
+              (filesChanged.length > 0 ? `\n\n(Workspace files touched: ${filesChanged.join(', ')})` : '') +
+              softNote,
           };
 
     const artifactId = randomUUID();

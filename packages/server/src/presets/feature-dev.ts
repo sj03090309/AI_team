@@ -44,9 +44,9 @@ export interface MissionPreset {
 export const featureDevPreset: MissionPreset = {
   name: 'feature-dev',
   stages: [
-    { stage: 'planner', consumes: [], produces: 'plan', permissionMode: 'plan', maxTurns: 6 },
-    { stage: 'coder', consumes: ['plan'], produces: 'diff', permissionMode: 'acceptEdits', maxTurns: 15 },
-    { stage: 'reviewer', consumes: ['diff'], produces: 'review', permissionMode: 'plan', maxTurns: 8 },
+    { stage: 'planner', consumes: [], produces: 'plan', permissionMode: 'plan', maxTurns: 18 },
+    { stage: 'coder', consumes: ['plan'], produces: 'diff', permissionMode: 'acceptEdits', maxTurns: 34 },
+    { stage: 'reviewer', consumes: ['diff'], produces: 'review', permissionMode: 'plan', maxTurns: 22 },
   ],
 };
 

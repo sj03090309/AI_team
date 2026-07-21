@@ -119,10 +119,40 @@ async function tick(): Promise<void> {
     console.error(`[scheduler] task ${task.id} threw unexpectedly:`, err);
     updateTask(task.id, { status: 'failed' });
     emitTaskUpdated(task.id, 'failed');
+    // Belt-and-braces: the engine already classifies auth failures, but if one
+    // ever escapes as a raw throw we must still stop instead of burning
+    // through every remaining task with the same broken credential.
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/\b401\b|\b403\b|authenticat|unauthor|oauth|token is invalid/i.test(msg)) {
+      haltAuth(task.id, null, msg);
+    }
   } finally {
     draining = false;
     if (!haltedAuth) scheduleNextTick(0);
   }
+}
+
+
+/**
+ * Stop the whole scheduler on a credential failure. Waiting cannot fix a dead
+ * token, so continuing would just mark every remaining task failed — the exact
+ * overnight wipe-out this guard exists to prevent.
+ */
+function haltAuth(taskId: string | null, runId: string | null, message: string): void {
+  if (haltedAuth) return;
+  haltedAuth = true;
+  broadcast({
+    type: 'auth-error',
+    taskId,
+    runId,
+    message,
+    occurredAt: new Date().toISOString(),
+  });
+  console.error(
+    `[scheduler] AUTH ERROR — scheduler halted so it doesn't fail every queued task overnight.\n` +
+      `  ${message}\n` +
+      '  Fix: run `claude setup-token`, update CLAUDE_CODE_OAUTH_TOKEN in .env, then restart the server.',
+  );
 }
 
 async function runTask(task: Task): Promise<void> {
@@ -167,20 +197,8 @@ async function runTask(task: Task): Promise<void> {
   }
 
   if (result.status === 'failed' && result.authError) {
-    haltedAuth = true;
     updateTask(task.id, { status: 'failed' });
-    broadcast({
-      type: 'auth-error',
-      taskId: task.id,
-      runId,
-      message: result.reason ?? 'authentication failed',
-      occurredAt: new Date().toISOString(),
-    });
-    console.error(
-      `[scheduler] AUTH ERROR — scheduler halted so it doesn't fail every queued task overnight.\n` +
-        `  ${result.reason ?? ''}\n` +
-        '  Fix: run `claude setup-token`, update CLAUDE_CODE_OAUTH_TOKEN in .env, then restart the server.',
-    );
+    haltAuth(task.id, runId, result.reason ?? 'authentication failed');
     return;
   }
 
