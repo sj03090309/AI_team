@@ -53,6 +53,23 @@
   30% { opacity: 0.9; }
   100% { opacity: 0; transform: translate(3px, -9px) scale(1.05); }
 }
+@keyframes pixel-steam {
+  0% { opacity: 0; transform: translateY(0); }
+  35% { opacity: 0.55; }
+  100% { opacity: 0; transform: translateY(-7px); }
+}
+@keyframes pixel-screen {
+  0%, 100% { opacity: 1; }
+  47% { opacity: 0.82; }
+  52% { opacity: 1; }
+}
+@keyframes pixel-glow {
+  0%, 100% { opacity: 0.10; }
+  50% { opacity: 0.15; }
+}
+.anim-steam { animation: pixel-steam 3.2s ease-in-out infinite; }
+.anim-screen { animation: pixel-screen 4.5s ease-in-out infinite; }
+.anim-glow { animation: pixel-glow 6s ease-in-out infinite; }
 .anim-idle { animation: pixel-breathe 3.6s ease-in-out infinite; }
 .anim-work { animation: pixel-work 0.8s ease-in-out infinite; }
 .anim-sleep { animation: pixel-bob 5s ease-in-out infinite; }

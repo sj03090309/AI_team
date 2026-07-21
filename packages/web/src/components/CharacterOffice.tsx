@@ -1,15 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { ROSTER, type Persona } from '../agents';
 import { useRunStore, type StageUiStatus } from '../store/runStore';
-import { AgentSprite } from './PixelAgent';
+import { AgentSprite, isPassingFrame, type Pose } from './PixelAgent';
 
 /** Scene pixel grid — same units as the 16x16 characters. */
 const W = 384;
 const H = 180;
 const FLOOR_Y = 76;
-/** Slow, strolling pace: small steps on a calm tick reads much more natural. */
-const STEP = 2.2;
-const TICK = 150;
+/** Base stroll speed in scene px per tick; per-intent multipliers vary it. */
+const BASE_STEP = 2.0;
+const TICK = 130;
 
 type AgentUiState = 'idle' | 'working' | 'done' | 'failed' | 'sleeping';
 type Pt = { x: number; y: number };
@@ -24,9 +24,25 @@ interface Mover extends Pt {
   dir: 1 | -1;
   frame: number;
   step: number;
+  /** Ramps 0→1 so departures accelerate instead of snapping to full speed. */
+  accel: number;
   intent: Intent;
   waitUntil: number;
 }
+
+/** Different errands move at different paces — a hand-off is brisk, a coffee run is not. */
+const SPEED: Record<IntentKind, number> = {
+  handoff: 1.55,
+  return: 1.1,
+  chat: 1.0,
+  board: 0.9,
+  work: 1.0,
+  rest: 1.0,
+  idle: 0.8,
+  plant: 0.75,
+  coffee: 0.72,
+  window: 0.68,
+};
 
 const COFFEE: Pt = { x: 346, y: 116 };
 const PLANT: Pt = { x: 50, y: 106 };
@@ -59,33 +75,44 @@ const DOT_COLOR: Record<AgentUiState, string> = {
 function Desk({ x, y, on }: { x: number; y: number; on: boolean }) {
   return (
     <g>
-      {/* chair behind the desk */}
-      <rect x={x - 6} y={y - 4} width={12} height={3} fill="#3b4054" />
-      <rect x={x - 5} y={y - 1} width={2} height={5} fill="#2c3040" />
-      <rect x={x + 3} y={y - 1} width={2} height={5} fill="#2c3040" />
+      {/* floor shadow */}
+      <ellipse cx={x} cy={y + 14} rx={28} ry={3} fill="rgba(0,0,0,0.28)" />
+      {/* chair */}
+      <rect x={x - 7} y={y - 5} width={14} height={4} fill="#3b4054" />
+      <rect x={x - 7} y={y - 5} width={14} height={1} fill="#4c5268" />
+      <rect x={x - 6} y={y - 1} width={2} height={6} fill="#2c3040" />
+      <rect x={x + 4} y={y - 1} width={2} height={6} fill="#2c3040" />
       {/* monitor */}
-      <rect x={x - 9} y={y - 19} width={18} height={13} fill="#22262f" />
-      <rect x={x - 7} y={y - 17} width={14} height={9} fill={on ? '#8ecbff' : '#3c4557'} />
-      {on && <rect x={x - 6} y={y - 16} width={6} height={1} fill="#dff0ff" />}
-      {on && <rect x={x - 6} y={y - 14} width={10} height={1} fill="#b9e0ff" />}
-      {on && <rect x={x - 6} y={y - 12} width={4} height={1} fill="#dff0ff" />}
-      <rect x={x - 2} y={y - 6} width={4} height={2} fill="#22262f" />
-      <rect x={x - 5} y={y - 4} width={10} height={1} fill="#1b1f27" />
+      <rect x={x - 10} y={y - 20} width={20} height={14} fill="#1e222b" />
+      <rect x={x - 8} y={y - 18} width={16} height={10} fill={on ? '#7cc0f5' : '#39414f'} className={on ? 'anim-screen' : undefined} />
+      {on && (
+        <g className="anim-screen">
+          <rect x={x - 7} y={y - 17} width={7} height={1} fill="#e6f4ff" />
+          <rect x={x - 7} y={y - 15} width={12} height={1} fill="#c2e2ff" />
+          <rect x={x - 7} y={y - 13} width={5} height={1} fill="#e6f4ff" />
+          <rect x={x - 7} y={y - 11} width={9} height={1} fill="#a8d5ff" />
+        </g>
+      )}
+      <rect x={x - 2} y={y - 6} width={4} height={2} fill="#1e222b" />
+      <rect x={x - 5} y={y - 4} width={10} height={1} fill="#171a21" />
+      {/* screen light spilling on the desk */}
+      {on && <rect x={x - 14} y={y - 1} width={28} height={2} fill="#7cc0f5" opacity={0.18} />}
       {/* desktop */}
-      <rect x={x - 26} y={y} width={52} height={2} fill="#a07f52" />
+      <rect x={x - 26} y={y} width={52} height={2} fill="#a8865a" />
       <rect x={x - 26} y={y + 2} width={52} height={3} fill="#7d6141" />
       <rect x={x - 26} y={y + 5} width={52} height={1} fill="#4f3d29" />
-      {/* legs */}
-      <rect x={x - 24} y={y + 6} width={3} height={8} fill="#4f3d29" />
-      <rect x={x + 21} y={y + 6} width={3} height={8} fill="#4f3d29" />
-      {/* desk clutter: keyboard, mouse, mug, papers */}
-      <rect x={x - 10} y={y - 2} width={16} height={3} fill="#2f3646" />
-      <rect x={x - 9} y={y - 1} width={14} height={1} fill="#454e63" />
-      <rect x={x + 9} y={y - 2} width={4} height={3} fill="#3a4152" />
-      <rect x={x - 20} y={y - 4} width={5} height={5} fill="#cfd6e6" />
-      <rect x={x - 19} y={y - 6} width={3} height={2} fill="#c96f4a" />
-      <rect x={x + 15} y={y - 3} width={8} height={4} fill="#dfe3ee" />
-      <rect x={x + 16} y={y - 2} width={6} height={1} fill="#a9b2c7" />
+      <rect x={x - 24} y={y + 6} width={3} height={9} fill="#4f3d29" />
+      <rect x={x + 21} y={y + 6} width={3} height={9} fill="#4f3d29" />
+      {/* clutter */}
+      <rect x={x - 11} y={y - 3} width={18} height={4} fill="#2f3646" />
+      <rect x={x - 10} y={y - 2} width={16} height={1} fill="#4a5468" />
+      <rect x={x - 10} y={y - 1} width={16} height={1} fill="#3d465a" />
+      <rect x={x + 9} y={y - 2} width={5} height={3} fill="#3a4152" />
+      <rect x={x - 21} y={y - 5} width={6} height={6} fill="#dfe4f0" />
+      <rect x={x - 20} y={y - 7} width={4} height={2} fill="#c96f4a" />
+      <rect x={x + 16} y={y - 4} width={9} height={5} fill="#e6eaf4" />
+      <rect x={x + 17} y={y - 3} width={7} height={1} fill="#a9b2c7" />
+      <rect x={x + 17} y={y - 1} width={5} height={1} fill="#a9b2c7" />
     </g>
   );
 }
@@ -97,8 +124,8 @@ function Room({ activeDesks }: { activeDesks: Set<string> }) {
       for (let x = 0; x < W; x += 16) {
         const alt = (x / 16 + y / 16) % 2 === 0;
         out.push(<rect key={`t${x}-${y}`} x={x} y={y} width={16} height={16} fill={alt ? '#2c2939' : '#272435'} />);
-        // plank seam for texture
-        out.push(<rect key={`s${x}-${y}`} x={x} y={y} width={16} height={1} fill="#211f2e" opacity={0.5} />);
+        out.push(<rect key={`s${x}-${y}`} x={x} y={y} width={16} height={1} fill="#211f2e" opacity={0.45} />);
+        out.push(<rect key={`v${x}-${y}`} x={x} y={y} width={1} height={16} fill="#211f2e" opacity={0.25} />);
       }
     }
     return out;
@@ -106,13 +133,19 @@ function Room({ activeDesks }: { activeDesks: Set<string> }) {
 
   return (
     <g shapeRendering="crispEdges">
-      {/* wall + wainscot + baseboard */}
+      {/* wall */}
       <rect x={0} y={0} width={W} height={FLOOR_Y} fill="#252739" />
       <rect x={0} y={54} width={W} height={16} fill="#202232" />
       <rect x={0} y={54} width={W} height={1} fill="#33364c" />
       <rect x={0} y={FLOOR_Y - 6} width={W} height={6} fill="#191b28" />
       {floor}
-      {/* rug — subtle, sits into the floor rather than on top of it */}
+
+      {/* lamp glow pools on the floor */}
+      {[96, 288].map((lx) => (
+        <ellipse key={`pool${lx}`} cx={lx} cy={104} rx={54} ry={26} fill="#ffe9a8" opacity={0.12} className="anim-glow" />
+      ))}
+
+      {/* rug */}
       <rect x={138} y={130} width={108} height={26} fill="#2f2c3f" />
       <rect x={142} y={132} width={100} height={22} fill="#343047" />
       <rect x={150} y={137} width={84} height={12} fill="#2f2c3f" />
@@ -124,19 +157,30 @@ function Room({ activeDesks }: { activeDesks: Set<string> }) {
       {[96, 288].map((lx) => (
         <g key={`lamp${lx}`}>
           <rect x={lx - 1} y={0} width={2} height={8} fill="#3a3f57" />
-          <rect x={lx - 9} y={8} width={18} height={4} fill="#4a5069" />
-          <rect x={lx - 7} y={12} width={14} height={2} fill="#f2e2a8" opacity={0.85} />
+          <rect x={lx - 10} y={8} width={20} height={4} fill="#4a5069" />
+          <rect x={lx - 8} y={12} width={16} height={2} fill="#f6e6ad" />
+          <rect x={lx - 6} y={14} width={12} height={1} fill="#f6e6ad" opacity={0.5} />
         </g>
       ))}
 
-      {/* whiteboard */}
-      <rect x={30} y={14} width={82} height={44} fill="#4a4f63" />
-      <rect x={33} y={17} width={76} height={38} fill="#dfe3ee" />
-      <rect x={39} y={24} width={38} height={2} fill="#6f7ba0" />
-      <rect x={39} y={31} width={56} height={2} fill="#6f7ba0" />
-      <rect x={39} y={38} width={28} height={2} fill="#95a0c0" />
-      <rect x={39} y={45} width={46} height={2} fill="#95a0c0" />
-      <rect x={96} y={50} width={10} height={3} fill="#c96f4a" />
+      {/* whiteboard + sticky notes */}
+      <rect x={30} y={14} width={78} height={44} fill="#4a4f63" />
+      <rect x={33} y={17} width={72} height={38} fill="#dfe3ee" />
+      <rect x={38} y={23} width={34} height={2} fill="#6f7ba0" />
+      <rect x={38} y={29} width={50} height={2} fill="#6f7ba0" />
+      <rect x={38} y={35} width={26} height={2} fill="#95a0c0" />
+      <rect x={38} y={41} width={42} height={2} fill="#95a0c0" />
+      <rect x={86} y={20} width={8} height={8} fill="#f2d98a" />
+      <rect x={95} y={30} width={8} height={8} fill="#a8dcc0" />
+      <rect x={86} y={40} width={8} height={8} fill="#f0a9a4" />
+      <rect x={94} y={50} width={11} height={3} fill="#c96f4a" />
+
+      {/* door */}
+      <rect x={118} y={16} width={48} height={54} fill="#3c3145" />
+      <rect x={121} y={19} width={42} height={51} fill="#5a4536" />
+      <rect x={125} y={23} width={34} height={20} fill="#4b3a2c" />
+      <rect x={125} y={47} width={34} height={19} fill="#4b3a2c" />
+      <rect x={156} y={44} width={3} height={3} fill="#d8c07a" />
 
       {/* wall clock */}
       <rect x={176} y={18} width={18} height={18} fill="#3a3f5c" />
@@ -145,75 +189,108 @@ function Room({ activeDesks }: { activeDesks: Set<string> }) {
       <rect x={184} y={26} width={6} height={2} fill="#3a3f5c" />
 
       {/* bookshelf */}
-      <rect x={210} y={20} width={40} height={38} fill="#4a3626" />
-      <rect x={212} y={22} width={36} height={34} fill="#2e2419" />
+      <rect x={206} y={20} width={40} height={38} fill="#4a3626" />
+      <rect x={208} y={22} width={36} height={34} fill="#2e2419" />
       {[24, 34, 44].map((sy) => (
-        <rect key={`shelf${sy}`} x={212} y={sy + 8} width={36} height={2} fill="#4a3626" />
+        <rect key={`shelf${sy}`} x={208} y={sy + 8} width={36} height={2} fill="#4a3626" />
       ))}
       {[
-        [214, 24, '#c96f4a'],
-        [218, 24, '#7fa9d8'],
-        [222, 24, '#8fc79a'],
-        [214, 34, '#d8b26a'],
-        [219, 34, '#a78fd8'],
-        [231, 44, '#c96f4a'],
-        [236, 44, '#7fa9d8'],
+        [210, 24, '#c96f4a'],
+        [214, 24, '#7fa9d8'],
+        [218, 24, '#8fc79a'],
+        [223, 24, '#d8b26a'],
+        [210, 34, '#a78fd8'],
+        [215, 34, '#c96f4a'],
+        [228, 44, '#7fa9d8'],
+        [233, 44, '#8fc79a'],
       ].map(([bx, by, c], i) => (
         <rect key={`bk${i}`} x={bx as number} y={by as number} width={3} height={8} fill={c as string} />
       ))}
 
-      {/* night window with city skyline + sill */}
-      <rect x={272} y={12} width={84} height={46} fill="#3a3f5c" />
-      <rect x={275} y={15} width={78} height={40} fill="#0d1a38" />
-      {/* stars */}
+      {/* framed poster */}
+      <rect x={252} y={22} width={18} height={26} fill="#4a4f63" />
+      <rect x={254} y={24} width={14} height={22} fill="#2c3352" />
+      <rect x={256} y={38} width={10} height={6} fill="#3f6ea8" />
+      <rect x={258} y={28} width={4} height={4} fill="#e6c877" />
+
+      {/* night window with skyline */}
+      <rect x={274} y={12} width={84} height={46} fill="#3a3f5c" />
+      <rect x={277} y={15} width={78} height={40} fill="#0d1a38" />
       {[
-        [282, 20],
-        [300, 26],
-        [330, 19],
-        [344, 33],
-        [292, 40],
+        [284, 20],
+        [302, 26],
+        [332, 19],
+        [346, 33],
+        [294, 40],
       ].map(([sx, sy], i) => (
         <rect key={`st${i}`} x={sx} y={sy} width={2} height={2} fill="#cdd6f4" opacity={0.9} />
       ))}
-      <rect x={334} y={20} width={10} height={10} fill="#eef1f8" />
-      <rect x={336} y={22} width={3} height={3} fill="#d6dcee" />
-      {/* skyline */}
+      <rect x={336} y={20} width={10} height={10} fill="#eef1f8" />
+      <rect x={338} y={22} width={3} height={3} fill="#d6dcee" />
       {[
-        [277, 44, 8, 11],
-        [287, 40, 6, 15],
-        [295, 46, 10, 9],
-        [307, 38, 7, 17],
-        [316, 44, 9, 11],
-        [327, 41, 6, 14],
-        [335, 47, 12, 8],
+        [279, 44, 8, 11],
+        [289, 40, 6, 15],
+        [297, 46, 10, 9],
+        [309, 38, 7, 17],
+        [318, 44, 9, 11],
+        [329, 41, 6, 14],
+        [337, 47, 12, 8],
       ].map(([bx, by, bw, bh], i) => (
         <rect key={`bl${i}`} x={bx} y={by} width={bw} height={bh} fill="#161f3d" />
       ))}
       {[
-        [279, 47],
-        [289, 43],
-        [309, 41],
-        [318, 47],
-        [329, 44],
+        [281, 47],
+        [291, 43],
+        [311, 41],
+        [320, 47],
+        [331, 44],
       ].map(([lx, ly], i) => (
         <rect key={`wl${i}`} x={lx} y={ly} width={2} height={2} fill="#f2d98a" opacity={0.8} />
       ))}
-      {/* muntins + sill */}
-      <rect x={313} y={15} width={2} height={40} fill="#3a3f5c" />
-      <rect x={275} y={33} width={78} height={2} fill="#3a3f5c" />
-      <rect x={268} y={56} width={92} height={4} fill="#4a4f63" />
+      <rect x={315} y={15} width={2} height={40} fill="#3a3f5c" />
+      <rect x={277} y={33} width={78} height={2} fill="#3a3f5c" />
+      <rect x={270} y={56} width={92} height={4} fill="#4a4f63" />
 
       {/* coffee corner */}
-      <rect x={334} y={86} width={30} height={6} fill="#7d6141" />
-      <rect x={338} y={64} width={22} height={24} fill="#3c4055" />
-      <rect x={341} y={68} width={16} height={8} fill="#171a26" />
-      <rect x={341} y={78} width={4} height={3} fill="#c96f4a" />
-      <rect x={347} y={78} width={4} height={3} fill="#6f7ba0" />
-      <rect x={344} y={82} width={8} height={5} fill="#e7ecf7" />
-      <rect x={345} y={80} width={6} height={2} fill="#8f5a3c" />
-      <rect x={330} y={92} width={6} height={7} fill="#cfd6e6" />
+      <ellipse cx={348} cy={96} rx={22} ry={4} fill="rgba(0,0,0,0.25)" />
+      <rect x={332} y={86} width={34} height={6} fill="#7d6141" />
+      <rect x={332} y={92} width={34} height={3} fill="#4f3d29" />
+      <rect x={338} y={62} width={24} height={26} fill="#3c4055" />
+      <rect x={338} y={62} width={24} height={2} fill="#4d5470" />
+      <rect x={341} y={66} width={18} height={9} fill="#171a26" />
+      <rect x={341} y={77} width={4} height={3} fill="#c96f4a" />
+      <rect x={347} y={77} width={4} height={3} fill="#6f7ba0" />
+      <rect x={353} y={77} width={4} height={3} fill="#8fc79a" />
+      <rect x={345} y={81} width={8} height={5} fill="#e7ecf7" />
+      <rect x={346} y={79} width={6} height={2} fill="#8f5a3c" />
+      {/* steam */}
+      <g className="anim-steam">
+        <rect x={347} y={75} width={2} height={2} fill="#e7ecf7" />
+        <rect x={350} y={73} width={2} height={2} fill="#e7ecf7" />
+      </g>
 
-      {/* potted plant */}
+      {/* water cooler */}
+      <ellipse cx={14} cy={144} rx={12} ry={3} fill="rgba(0,0,0,0.25)" />
+      <rect x={6} y={112} width={16} height={12} fill="#8fd0e6" />
+      <rect x={8} y={114} width={12} height={8} fill="#b6e4f2" />
+      <rect x={5} y={124} width={18} height={20} fill="#e2e7f2" />
+      <rect x={9} y={130} width={10} height={4} fill="#6f7ba0" />
+      <rect x={11} y={134} width={2} height={3} fill="#4a5266" />
+
+      {/* printer on a low cabinet */}
+      <ellipse cx={352} cy={148} rx={18} ry={4} fill="rgba(0,0,0,0.25)" />
+      <rect x={336} y={130} width={32} height={18} fill="#4a3626" />
+      <rect x={336} y={130} width={32} height={2} fill="#5f4732" />
+      <rect x={340} y={116} width={24} height={14} fill="#3c4256" />
+      <rect x={343} y={119} width={18} height={4} fill="#232838" />
+      <rect x={343} y={126} width={18} height={3} fill="#e6eaf4" />
+      <rect x={358} y={120} width={3} height={2} fill="#8fc79a" />
+
+      {/* trash bin */}
+      <rect x={300} y={92} width={10} height={12} fill="#3a4152" />
+      <rect x={299} y={90} width={12} height={2} fill="#4a5266" />
+
+      {/* potted plants */}
       <rect x={26} y={96} width={18} height={12} fill="#8a5a33" />
       <rect x={26} y={96} width={18} height={2} fill="#a8703f" />
       <rect x={33} y={84} width={3} height={13} fill="#3f9e6a" />
@@ -221,8 +298,11 @@ function Room({ activeDesks }: { activeDesks: Set<string> }) {
       <rect x={36} y={90} width={6} height={3} fill="#4ab07a" />
       <rect x={29} y={82} width={4} height={4} fill="#4ab07a" />
       <rect x={37} y={83} width={5} height={4} fill="#3f9e6a" />
+      <rect x={264} y={100} width={12} height={9} fill="#8a5a33" />
+      <rect x={268} y={92} width={3} height={9} fill="#3f9e6a" />
+      <rect x={265} y={94} width={4} height={3} fill="#4ab07a" />
+      <rect x={271} y={95} width={4} height={3} fill="#3f9e6a" />
 
-      {/* desks */}
       {ROSTER.map((p) => (
         <Desk key={`desk-${p.name}`} x={p.desk.x} y={p.desk.y} on={activeDesks.has(p.name)} />
       ))}
@@ -257,6 +337,7 @@ export function CharacterOffice() {
           dir: 1 as const,
           frame: 0,
           step: 0,
+          accel: 0,
           intent: { kind: 'work' as IntentKind, label: '자리에 있음' },
           waitUntil: 0,
         },
@@ -305,26 +386,37 @@ export function CharacterOffice() {
           const dist = Math.hypot(dx, dy);
 
           if (dist > 0.5) {
-            if (dist <= STEP) {
+            // ease out of rest, and ease into the destination
+            m.accel = Math.min(1, m.accel + 0.22);
+            const arrive = dist < 18 ? Math.max(0.35, dist / 18) : 1;
+            const speed = BASE_STEP * (SPEED[m.intent.kind] ?? 1) * m.accel * arrive;
+
+            if (dist <= speed) {
               m.x = m.tx;
               m.y = m.ty;
               m.frame = 0;
               m.step = 0;
-              // linger a good while before the next errand — unhurried
+              m.accel = 0;
               m.waitUntil = now + 5000 + Math.random() * 9000;
             } else {
-              m.x += (dx / dist) * STEP;
-              m.y += (dy / dist) * STEP;
+              m.x += (dx / dist) * speed;
+              m.y += (dy / dist) * speed;
               m.dir = dx < 0 ? -1 : 1;
               m.step += 1;
-              // change leg frame every 3 ticks so the stride matches the pace
-              if (m.step % 3 === 0) m.frame = m.frame === 1 ? 2 : 1;
+              // stride cadence scales with pace so fast walks step faster
+              const cadence = Math.max(2, Math.round(4 / (SPEED[m.intent.kind] ?? 1)));
+              if (m.step % cadence === 0) m.frame = (m.frame % 4) + 1;
             }
           } else if (now >= m.waitUntil && st !== 'working' && st !== 'sleeping') {
             const d = decide(p, m.intent);
             m.tx = d.pt.x;
             m.ty = d.pt.y;
             m.intent = d.intent;
+            m.accel = 0;
+          } else {
+            // idle micro-motion: typing hands tick over while parked at a desk
+            m.step += 1;
+            if (m.step % 4 === 0) m.frame = m.frame === 1 ? 0 : 1;
           }
 
           next[p.name] = m;
@@ -335,7 +427,6 @@ export function CharacterOffice() {
     return () => clearInterval(id);
   }, []);
 
-  // real hand-off: walk the result over to the next agent's desk
   const lastArtifact = artifacts[artifacts.length - 1];
   const [bubble, setBubble] = useState<{ agent: string; text: string } | null>(null);
   useEffect(() => {
@@ -360,6 +451,7 @@ export function CharacterOffice() {
             ty: toPersona.desk.y,
             intent: { kind: 'handoff', label: `${toPersona.role}에게 전달하러 가는 중` },
             waitUntil: 0,
+            accel: 0,
           },
         };
       });
@@ -396,12 +488,24 @@ export function CharacterOffice() {
             .sort((a, b) => a.m.y - b.m.y)
             .map(({ p, i, m }) => {
               const st = stateOf(p.name);
+              const moving = Math.hypot(m.tx - m.x, m.ty - m.y) > 0.5;
+              const atDesk = Math.abs(m.x - p.desk.x) < 3 && Math.abs(m.y - p.desk.y) < 3;
+              const pose: Pose = moving ? 'walk' : atDesk ? (st === 'working' ? 'type' : 'sit') : 'stand';
+              // seated characters sit a little lower, walkers bob on passing frames
+              const yOffset = pose === 'sit' || pose === 'type' ? -13 : moving && isPassingFrame(m.frame) ? -17 : -16;
+              const holdingCup = !moving && m.intent.kind === 'coffee';
+
               return (
-                <g key={p.name} transform={`translate(${m.x} ${m.y - 16})`}>
+                <g key={p.name} transform={`translate(${m.x} ${m.y + yOffset})`}>
                   <g transform={m.dir === -1 ? 'translate(16 0) scale(-1 1)' : undefined}>
                     <AgentSprite
                       colors={p.colors}
-                      accessory={p.accessory}
+                      accessory={
+                        holdingCup
+                          ? [...p.accessory, { x: 13, y: 11, c: '#e7ecf7' }, { x: 13, y: 10, c: '#8f5a3c' }]
+                          : p.accessory
+                      }
+                      pose={pose}
                       frame={m.frame}
                       sleeping={st === 'sleeping'}
                       blinkDelay={i * 0.7}
