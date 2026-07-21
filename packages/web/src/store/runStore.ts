@@ -79,16 +79,17 @@ export interface ActivityEntry {
 }
 
 const AGENT_KO: Record<string, string> = {
-  planner: '기획자',
-  coder: '코더',
-  frontend: '프론트 담당',
-  reviewer: '검토자',
-  tester: '테스터',
-  debugger: '디버거',
-  'docs-writer': '문서담당',
+  pm: 'PM',
+  backend: '백엔드',
+  frontend: '프론트엔드',
+  techlead: '테크리드',
+  designer: '디자이너',
+  qa: 'QA',
+  devops: '데브옵스',
 };
 const ARTIFACT_KO: Record<string, string> = {
-  plan: '계획',
+  plan: '요구사항 명세',
+  design: '디자인 시안',
   diff: '코드 변경',
   review: '리뷰',
   'test-result': '테스트 결과',

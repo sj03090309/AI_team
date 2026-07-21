@@ -10,13 +10,15 @@ export interface Persona {
 }
 
 /**
- * The agent roster (mirrors .claude/agents/*.md). Shared by the office and the
- * chat. Front row = the build pipeline, back row = support roles.
+ * The agent roster (mirrors .claude/agents/*.md) — a real IT product team.
+ * Shared by the office and the chat. Front row = the build pipeline
+ * (PM/백엔드/프론트엔드/테크리드), back row = 디자이너/QA/데브옵스.
  */
 export const ROSTER: Persona[] = [
   {
-    name: 'planner',
-    role: '기획',
+    name: 'pm',
+    role: 'PM',
+    // neat side-part + a pair of glasses — the one with the roadmap
     colors: { hair: '#3a3550', shirt: '#6366f1', accent: '#a5b4fc' },
     accessory: [
       { x: 5, y: 4, c: '#221a2b' },
@@ -27,8 +29,9 @@ export const ROSTER: Persona[] = [
     desk: { x: 58, y: 162 },
   },
   {
-    name: 'coder',
-    role: '코딩',
+    name: 'backend',
+    role: '백엔드',
+    // over-ear headphones, deep-focus mode
     colors: { hair: '#2a2f3a', shirt: '#4b83c4', accent: '#7fb2e8' },
     accessory: [
       { x: 3, y: 4, c: '#1a1f28' },
@@ -42,9 +45,9 @@ export const ROSTER: Persona[] = [
   },
   {
     name: 'frontend',
-    role: '프론트',
+    role: '프론트엔드',
     colors: { hair: '#2f2a3d', shirt: '#cf6f9a', accent: '#e8a6c2' },
-    // designer's beret + a brush in hand
+    // beanie + a coffee that never leaves the hand
     accessory: [
       { x: 4, y: 1, c: '#e8a6c2' },
       { x: 5, y: 1, c: '#e8a6c2' },
@@ -58,54 +61,64 @@ export const ROSTER: Persona[] = [
     desk: { x: 222, y: 162 },
   },
   {
-    name: 'reviewer',
-    role: '검토',
-    colors: { hair: '#3a2f2f', shirt: '#3f9e82', accent: '#8fd7c0' },
+    name: 'techlead',
+    role: '테크리드',
+    // reading glasses pushed up + senior-gray temples
+    colors: { hair: '#4a4544', shirt: '#3f9e82', accent: '#8fd7c0' },
     accessory: [
-      { x: 13, y: 10, c: '#bfe9db' },
-      { x: 14, y: 10, c: '#bfe9db' },
-      { x: 13, y: 11, c: '#bfe9db' },
-      { x: 14, y: 12, c: '#6b4423' },
+      { x: 4, y: 2, c: '#8b8684' },
+      { x: 11, y: 2, c: '#8b8684' },
+      { x: 5, y: 4, c: '#2c2c34' },
+      { x: 6, y: 4, c: '#2c2c34' },
+      { x: 9, y: 4, c: '#2c2c34' },
+      { x: 10, y: 4, c: '#2c2c34' },
     ],
     desk: { x: 300, y: 162 },
   },
   {
-    name: 'tester',
-    role: '테스트',
+    name: 'designer',
+    role: '디자이너',
+    // beret + stylus tucked behind the ear
     colors: { hair: '#33304a', shirt: '#c99a3f', accent: '#e6c877' },
     accessory: [
-      { x: 5, y: 3, c: '#a07a2c' },
-      { x: 6, y: 3, c: '#bfe2f5' },
-      { x: 7, y: 3, c: '#a07a2c' },
-      { x: 8, y: 3, c: '#a07a2c' },
-      { x: 9, y: 3, c: '#bfe2f5' },
-      { x: 10, y: 3, c: '#a07a2c' },
+      { x: 4, y: 1, c: '#e6c877' },
+      { x: 5, y: 1, c: '#e6c877' },
+      { x: 6, y: 1, c: '#e6c877' },
+      { x: 7, y: 1, c: '#e6c877' },
+      { x: 8, y: 1, c: '#d8b25a' },
+      { x: 12, y: 3, c: '#c96f4a' },
+      { x: 12, y: 4, c: '#c96f4a' },
     ],
     desk: { x: 96, y: 112 },
   },
   {
-    name: 'debugger',
-    role: '디버그',
+    name: 'qa',
+    role: 'QA',
+    // sharp bob cut + a checklist always in reach
     colors: { hair: '#22252e', shirt: '#c4544f', accent: '#e89b97' },
     accessory: [
-      { x: 5, y: 1, c: '#c4544f' },
-      { x: 6, y: 1, c: '#c4544f' },
-      { x: 7, y: 1, c: '#c4544f' },
-      { x: 8, y: 1, c: '#c4544f' },
-      { x: 9, y: 1, c: '#c4544f' },
-      { x: 10, y: 1, c: '#c4544f' },
-      { x: 3, y: 2, c: '#9c3f3b' },
+      { x: 3, y: 3, c: '#22252e' },
+      { x: 12, y: 3, c: '#22252e' },
+      { x: 3, y: 4, c: '#22252e' },
+      { x: 12, y: 4, c: '#22252e' },
+      { x: 13, y: 11, c: '#e6eaf4' },
+      { x: 13, y: 10, c: '#4ab07a' },
     ],
     desk: { x: 192, y: 112 },
   },
   {
-    name: 'docs-writer',
-    role: '문서',
+    name: 'devops',
+    role: '데브옵스',
+    // backwards cap — the one who reboots the server
     colors: { hair: '#3a3a42', shirt: '#9268c4', accent: '#c6a3e6' },
     accessory: [
-      { x: 12, y: 3, c: '#e6b84a' },
-      { x: 12, y: 4, c: '#e6b84a' },
-      { x: 12, y: 5, c: '#333333' },
+      { x: 4, y: 1, c: '#9268c4' },
+      { x: 5, y: 1, c: '#9268c4' },
+      { x: 6, y: 1, c: '#9268c4' },
+      { x: 7, y: 1, c: '#9268c4' },
+      { x: 8, y: 1, c: '#9268c4' },
+      { x: 9, y: 2, c: '#7a4fb0' },
+      { x: 10, y: 2, c: '#7a4fb0' },
     ],
     desk: { x: 288, y: 112 },
   },
@@ -125,9 +138,11 @@ export function roleKo(name: string): string {
  * "코딩와" instead of "코딩과", which reads as broken Korean.
  */
 export function withParticle(word: string, withBatchim: string, withoutBatchim: string): string {
-  const last = word.trim().slice(-1);
+  const last = word.trim().slice(-1).toUpperCase();
   const code = last.charCodeAt(0);
   // Hangul syllables are laid out so (code - 0xac00) % 28 is the final-consonant index; 0 = none.
-  const hasBatchim = code >= 0xac00 && code <= 0xd7a3 && (code - 0xac00) % 28 !== 0;
-  return `${word}${hasBatchim ? withBatchim : withoutBatchim}`;
+  const hangulBatchim = code >= 0xac00 && code <= 0xd7a3 && (code - 0xac00) % 28 !== 0;
+  // Latin letters/digits read in Korean: 엘/엠/엔, 일/삼/육/칠/팔/영 end in a consonant ("PM과", "QA와").
+  const latinBatchim = 'LMN130678'.includes(last);
+  return `${word}${hangulBatchim || latinBatchim ? withBatchim : withoutBatchim}`;
 }

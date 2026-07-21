@@ -37,16 +37,19 @@ export interface MissionPreset {
 }
 
 /**
- * "기능 개발" (feature development) mission: planner -> coder -> reviewer.
- * planner consumes nothing but the task description; coder consumes the
- * plan; reviewer consumes the diff.
+ * "기능 개발" (feature development) mission, structured like a real product
+ * team: PM writes the spec with acceptance criteria, Backend implements it,
+ * QA writes AND runs real tests against those criteria (acceptEdits +
+ * Bash — an unrun test is a guess), and the Tech Lead gives the final
+ * verdict with both the diff and the test results in hand.
  */
 export const featureDevPreset: MissionPreset = {
   name: 'feature-dev',
   stages: [
-    { stage: 'planner', consumes: [], produces: 'plan', permissionMode: 'plan', maxTurns: 18 },
-    { stage: 'coder', consumes: ['plan'], produces: 'diff', permissionMode: 'acceptEdits', maxTurns: 34 },
-    { stage: 'reviewer', consumes: ['diff'], produces: 'review', permissionMode: 'plan', maxTurns: 22 },
+    { stage: 'pm', consumes: [], produces: 'plan', permissionMode: 'plan', maxTurns: 18 },
+    { stage: 'backend', consumes: ['plan'], produces: 'diff', permissionMode: 'acceptEdits', maxTurns: 34 },
+    { stage: 'qa', consumes: ['plan', 'diff'], produces: 'test-result', permissionMode: 'acceptEdits', maxTurns: 28 },
+    { stage: 'techlead', consumes: ['diff', 'test-result'], produces: 'review', permissionMode: 'plan', maxTurns: 22 },
   ],
 };
 

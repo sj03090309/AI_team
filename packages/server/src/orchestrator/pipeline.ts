@@ -242,12 +242,13 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
       ({ type, producedBy, payload }) => ({ type, producedBy, payload }),
     );
 
-    // Quota saver: a review stage costs a full agentic session (system
-    // prompt + tool schemas + exploration turns) even when the diff it would
-    // review is a handful of lines — more tokens spent reviewing than were
-    // spent writing. Below the threshold, auto-approve and skip the session
-    // entirely; the git checkpoint still allows a human look in the morning.
-    if (stageDef.produces === 'review') {
+    // Quota saver: verification stages (QA, tech-lead review) each cost a
+    // full agentic session (system prompt + tool schemas + exploration
+    // turns) even when the diff they would examine is a handful of lines —
+    // more tokens spent checking than were spent writing. Below the
+    // threshold, auto-approve and skip the session entirely; the git
+    // checkpoint still allows a human look in the morning.
+    if (stageDef.produces === 'review' || stageDef.produces === 'test-result') {
       const diffParent = parentEntries.find((p) => p.type === 'diff');
       const patch = diffParent ? (((diffParent.payload as DiffPayload).patch ?? '') as string) : '';
       const changedLines = patch
@@ -255,8 +256,9 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
         .filter((l) => /^\+(?!\+\+)|^-(?!--)/.test(l)).length;
       if (diffParent && changedLines > 0 && changedLines <= SMALL_DIFF_AUTO_APPROVE_LINES) {
         const artifactId = randomUUID();
+        const skipped = stageDef.produces === 'review' ? '리뷰' : 'QA';
         const payload = {
-          summary: `자동 승인: 변경이 ${changedLines}줄로 작아 리뷰 세션을 생략했어요 (토큰 절약). git 커밋에서 직접 확인 가능.`,
+          summary: `자동 승인: 변경이 ${changedLines}줄로 작아 ${skipped} 세션을 생략했어요 (토큰 절약). git 커밋에서 직접 확인 가능.`,
         };
         const artifact = insertArtifact({
           id: artifactId,

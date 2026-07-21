@@ -173,13 +173,13 @@ interface Trait {
 }
 
 const TRAITS: Record<string, Trait> = {
-  planner: { pace: 0.92, stride: 1.12, restless: 1.3, favorites: ['board', 'window'], spot: { x: -9, y: -3 } },
-  coder: { pace: 1.08, stride: 0.94, restless: 1.15, favorites: ['coffee'], spot: { x: 7, y: 2 } },
+  pm: { pace: 0.92, stride: 1.12, restless: 1.3, favorites: ['board', 'chat'], spot: { x: -9, y: -3 } },
+  backend: { pace: 1.08, stride: 0.94, restless: 1.15, favorites: ['coffee'], spot: { x: 7, y: 2 } },
   frontend: { pace: 1.13, stride: 0.9, restless: 0.85, favorites: ['board', 'window'], spot: { x: -3, y: 4 } },
-  reviewer: { pace: 0.87, stride: 1.16, restless: 1.2, favorites: ['chat'], spot: { x: 11, y: -2 } },
-  tester: { pace: 1.04, stride: 0.97, restless: 0.9, favorites: ['window', 'chat'], spot: { x: -13, y: 3 } },
-  debugger: { pace: 1.0, stride: 1.0, restless: 0.65, favorites: ['coffee', 'chat'], spot: { x: 3, y: -4 } },
-  'docs-writer': { pace: 0.84, stride: 1.2, restless: 1.35, favorites: ['plant', 'board'], spot: { x: -7, y: 5 } },
+  techlead: { pace: 0.87, stride: 1.16, restless: 1.2, favorites: ['chat'], spot: { x: 11, y: -2 } },
+  designer: { pace: 1.04, stride: 0.97, restless: 0.9, favorites: ['window', 'plant'], spot: { x: -13, y: 3 } },
+  qa: { pace: 1.0, stride: 1.0, restless: 0.65, favorites: ['coffee', 'chat'], spot: { x: 3, y: -4 } },
+  devops: { pace: 0.84, stride: 1.2, restless: 1.35, favorites: ['coffee', 'board'], spot: { x: -7, y: 5 } },
 };
 const DEFAULT_TRAIT: Trait = { pace: 1, stride: 1, restless: 1, favorites: [], spot: { x: 0, y: 0 } };
 const traitOf = (name: string): Trait => TRAITS[name] ?? DEFAULT_TRAIT;
@@ -326,20 +326,28 @@ const DOT_COLOR: Record<AgentUiState, string> = {
 /** Role-specific clutter that sits on the right of each desk. */
 function DeskProp({ name, x, y }: { name: string; x: number; y: number }) {
   switch (name) {
-    case 'planner': // sticky-note stack
+    case 'pm': // kanban mini-board + sticky notes
       return (
         <g>
-          <rect x={x + 15} y={y - 4} width={7} height={5} fill="#e8c85a" />
-          <rect x={x + 17} y={y - 6} width={7} height={5} fill="#8fd0a8" />
-          <rect x={x + 16} y={y - 5} width={7} height={5} fill="#e89bb0" />
+          <rect x={x + 14} y={y - 9} width={12} height={8} fill="#e6eaf4" />
+          <rect x={x + 15} y={y - 8} width={3} height={2} fill="#e8c85a" />
+          <rect x={x + 19} y={y - 8} width={3} height={2} fill="#8fd0a8" />
+          <rect x={x + 23} y={y - 8} width={2} height={2} fill="#e89bb0" />
+          <rect x={x + 15} y={y - 5} width={3} height={2} fill="#7fa9d8" />
+          <rect x={x + 19} y={y - 5} width={3} height={2} fill="#e8c85a" />
+          <rect x={x + 15} y={y - 1} width={7} height={1} fill="#9aa3bf" />
         </g>
       );
-    case 'coder': // laptop as a second screen
+    case 'backend': // laptop as a second screen + energy drink
       return (
         <g>
           <rect x={x + 14} y={y - 8} width={11} height={7} fill="#2b3040" />
           <rect x={x + 15} y={y - 7} width={9} height={5} fill="#5f89b8" />
+          <rect x={x + 15} y={y - 6} width={6} height={1} fill="#cfe4ff" />
+          <rect x={x + 15} y={y - 4} width={4} height={1} fill="#9fc4ee" />
           <rect x={x + 13} y={y - 1} width={13} height={2} fill="#3c4356" />
+          <rect x={x + 10} y={y - 5} width={3} height={5} fill="#4ab07a" />
+          <rect x={x + 10} y={y - 5} width={3} height={1} fill="#77d6a4" />
         </g>
       );
     case 'frontend': // colour swatches + stylus
@@ -353,42 +361,53 @@ function DeskProp({ name, x, y }: { name: string; x: number; y: number }) {
           <rect x={x + 23} y={y - 6} width={2} height={1} fill="#c96f4a" />
         </g>
       );
-    case 'reviewer': // magnifier resting on the desk
+    case 'techlead': // dual reading: an open book + magnifier
       return (
         <g>
-          <rect x={x + 15} y={y - 6} width={7} height={6} fill="#bfe9db" />
-          <rect x={x + 16} y={y - 5} width={5} height={4} fill="#3f9e82" />
-          <rect x={x + 21} y={y - 1} width={5} height={2} fill="#6b4423" />
+          <rect x={x + 14} y={y - 3} width={6} height={3} fill="#e6eaf4" />
+          <rect x={x + 20} y={y - 3} width={6} height={3} fill="#dfe4f0" />
+          <rect x={x + 19} y={y - 3} width={1} height={3} fill="#9aa3bf" />
+          <rect x={x + 15} y={y - 2} width={4} height={1} fill="#9aa3bf" />
+          <rect x={x + 21} y={y - 2} width={4} height={1} fill="#9aa3bf" />
+          <rect x={x + 22} y={y - 8} width={4} height={4} fill="#bfe9db" />
+          <rect x={x + 23} y={y - 7} width={2} height={2} fill="#3f9e82" />
+          <rect x={x + 24} y={y - 4} width={1} height={3} fill="#6b4423" />
         </g>
       );
-    case 'tester': // clipboard with ticks + a flask
+    case 'designer': // drawing tablet + pen cup
+      return (
+        <g>
+          <rect x={x + 13} y={y - 4} width={10} height={5} fill="#2e3446" />
+          <rect x={x + 14} y={y - 3} width={8} height={3} fill="#cfd6e6" />
+          <rect x={x + 16} y={y - 2} width={3} height={1} fill="#c99a3f" />
+          <rect x={x + 24} y={y - 5} width={3} height={6} fill="#3c4356" />
+          <rect x={x + 24} y={y - 8} width={1} height={3} fill="#e6c877" />
+          <rect x={x + 26} y={y - 7} width={1} height={2} fill="#e07a9a" />
+        </g>
+      );
+    case 'qa': // clipboard with ticks + a bug jar
       return (
         <g>
           <rect x={x + 14} y={y - 7} width={8} height={8} fill="#e6eaf4" />
           <rect x={x + 16} y={y - 8} width={4} height={2} fill="#9aa3bf" />
           <rect x={x + 15} y={y - 5} width={2} height={1} fill="#4ab07a" />
           <rect x={x + 15} y={y - 3} width={2} height={1} fill="#4ab07a" />
-          <rect x={x + 23} y={y - 5} width={3} height={6} fill="#8fd0e6" />
-          <rect x={x + 23} y={y - 2} width={3} height={3} fill="#c99a3f" />
+          <rect x={x + 15} y={y - 1} width={2} height={1} fill="#c4544f" />
+          <rect x={x + 23} y={y - 5} width={4} height={5} fill="#bfe2f5" />
+          <rect x={x + 24} y={y - 6} width={2} height={1} fill="#8fa3b8" />
+          <rect x={x + 24} y={y - 3} width={1} height={1} fill="#241a2b" />
         </g>
       );
-    case 'debugger': // the rubber duck
+    case 'devops': // mini server rack with blinking-ish LEDs
       return (
         <g>
-          <rect x={x + 16} y={y - 3} width={7} height={4} fill="#e6c02a" />
-          <rect x={x + 20} y={y - 6} width={4} height={4} fill="#e6c02a" />
-          <rect x={x + 23} y={y - 5} width={2} height={1} fill="#e07a2a" />
-          <rect x={x + 22} y={y - 5} width={1} height={1} fill="#241a2b" />
-        </g>
-      );
-    case 'docs-writer': // stack of books + pen holder
-      return (
-        <g>
-          <rect x={x + 14} y={y - 2} width={10} height={2} fill="#c96f4a" />
-          <rect x={x + 15} y={y - 4} width={10} height={2} fill="#7fa9d8" />
-          <rect x={x + 14} y={y - 6} width={9} height={2} fill="#8fc79a" />
-          <rect x={x + 24} y={y - 5} width={3} height={6} fill="#3c4356" />
-          <rect x={x + 25} y={y - 8} width={1} height={3} fill="#e6c877" />
+          <rect x={x + 14} y={y - 9} width={10} height={9} fill="#2b303f" />
+          <rect x={x + 15} y={y - 8} width={8} height={2} fill="#3c4356" />
+          <rect x={x + 15} y={y - 5} width={8} height={2} fill="#3c4356" />
+          <rect x={x + 15} y={y - 2} width={8} height={1} fill="#3c4356" />
+          <rect x={x + 21} y={y - 8} width={1} height={1} fill="#6fd08a" />
+          <rect x={x + 21} y={y - 5} width={1} height={1} fill="#e6c02a" />
+          <rect x={x + 19} y={y - 8} width={1} height={1} fill="#6fd08a" className="anim-screen" />
         </g>
       );
     default:

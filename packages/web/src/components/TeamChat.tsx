@@ -8,7 +8,8 @@ type ChatItem =
   | { kind: 'system'; id: string; at: string; icon: string; text: string };
 
 const ARTIFACT_VERB: Record<string, string> = {
-  plan: '계획을 정리해서 넘겼어요',
+  plan: '요구사항 명세를 넘겼어요',
+  design: '디자인 시안을 공유해요',
   diff: '코드를 작성했어요',
   review: '리뷰 결과를 공유해요',
   'test-result': '테스트를 돌렸어요',

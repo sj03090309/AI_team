@@ -3,7 +3,7 @@ import { z } from 'zod';
 /**
  * Artifact type discriminator shared across the pipeline.
  */
-export const artifactTypeSchema = z.enum(['plan', 'diff', 'review', 'test-result']);
+export const artifactTypeSchema = z.enum(['plan', 'design', 'diff', 'review', 'test-result']);
 export type ArtifactType = z.infer<typeof artifactTypeSchema>;
 
 /**
@@ -43,21 +43,23 @@ export const reviewPayloadSchema = z.object({
 export type ReviewPayload = z.infer<typeof reviewPayloadSchema>;
 
 /**
- * Test result artifact payload produced by the tester agent.
- * Schema only in v0.1 — the test execution pipeline is not wired up yet.
+ * Design artifact payload produced by the designer stage in the frontend
+ * pipeline — a written UI spec (layout, states, styling decisions) the
+ * frontend engineer implements. Loose free-text like PlanPayload.
+ */
+export const designPayloadSchema = z.object({
+  summary: z.string(),
+});
+export type DesignPayload = z.infer<typeof designPayloadSchema>;
+
+/**
+ * Test result artifact payload produced by the QA stage. Loose free-text —
+ * QA runs as a real agentic session (writes test files, runs them via Bash)
+ * and reports its outcome as prose; the original strict pass/fail schema
+ * predates agentic stages and was never produced by anything.
  */
 export const testResultPayloadSchema = z.object({
-  framework: z.string(),
-  total: z.number(),
-  passed: z.number(),
-  failed: z.number(),
-  failures: z.array(
-    z.object({
-      name: z.string(),
-      message: z.string(),
-    }),
-  ),
-  rawOutput: z.string(),
+  summary: z.string(),
 });
 export type TestResultPayload = z.infer<typeof testResultPayloadSchema>;
 
@@ -80,6 +82,7 @@ export type Artifact = z.infer<typeof artifactSchema>;
 /** Map from artifact type to its payload schema, useful for dynamic validation. */
 export const payloadSchemaByType = {
   plan: planPayloadSchema,
+  design: designPayloadSchema,
   diff: diffPayloadSchema,
   review: reviewPayloadSchema,
   'test-result': testResultPayloadSchema,
