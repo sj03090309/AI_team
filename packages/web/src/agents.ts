@@ -5,7 +5,7 @@ export interface Persona {
   role: string;
   colors: AgentColors;
   accessory: Accessory;
-  /** Home desk position in office pixel-scene units (320x176; x = center, y = feet). */
+  /** Home desk position in office pixel-scene units (384x180; x = center, y = feet). */
   desk: { x: number; y: number };
 }
 
@@ -21,7 +21,7 @@ export const ROSTER: Persona[] = [
       { x: 8, y: 4, c: '#221a2b' },
       { x: 10, y: 4, c: '#221a2b' },
     ],
-    desk: { x: 56, y: 152 },
+    desk: { x: 76, y: 164 },
   },
   {
     name: 'coder',
@@ -35,7 +35,7 @@ export const ROSTER: Persona[] = [
       { x: 5, y: 1, c: '#7fb2e8' },
       { x: 10, y: 1, c: '#7fb2e8' },
     ],
-    desk: { x: 160, y: 152 },
+    desk: { x: 192, y: 164 },
   },
   {
     name: 'reviewer',
@@ -47,7 +47,7 @@ export const ROSTER: Persona[] = [
       { x: 13, y: 11, c: '#bfe9db' },
       { x: 14, y: 12, c: '#6b4423' },
     ],
-    desk: { x: 264, y: 152 },
+    desk: { x: 308, y: 164 },
   },
   {
     name: 'tester',
@@ -61,7 +61,7 @@ export const ROSTER: Persona[] = [
       { x: 9, y: 3, c: '#bfe2f5' },
       { x: 10, y: 3, c: '#a07a2c' },
     ],
-    desk: { x: 56, y: 104 },
+    desk: { x: 76, y: 116 },
   },
   {
     name: 'debugger',
@@ -76,7 +76,7 @@ export const ROSTER: Persona[] = [
       { x: 10, y: 1, c: '#c4544f' },
       { x: 3, y: 2, c: '#9c3f3b' },
     ],
-    desk: { x: 160, y: 104 },
+    desk: { x: 192, y: 116 },
   },
   {
     name: 'docs-writer',
@@ -87,7 +87,7 @@ export const ROSTER: Persona[] = [
       { x: 12, y: 4, c: '#e6b84a' },
       { x: 12, y: 5, c: '#333333' },
     ],
-    desk: { x: 264, y: 104 },
+    desk: { x: 308, y: 116 },
   },
 ];
 

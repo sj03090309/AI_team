@@ -22,7 +22,7 @@ export function App() {
   return (
     <div className="min-h-screen">
       <header className="border-b border-white/[0.06]">
-        <div className="mx-auto flex max-w-5xl items-center gap-3 px-6 py-3.5">
+        <div className="mx-auto flex max-w-[1400px] items-center gap-3 px-6 py-3.5">
           <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-500/15 text-sm">◆</div>
           <div>
             <h1 className="text-sm font-semibold text-slate-100">AI 개발팀 · 무인 러너</h1>
@@ -31,15 +31,17 @@ export function App() {
         </div>
       </header>
 
-      <main className="mx-auto flex max-w-5xl flex-col gap-4 px-6 py-5">
-        <StatusBar />
-
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1.35fr_1fr]">
+      {/* left column = office (top) + queue/status (bottom); right = team chat, full height */}
+      <main className="mx-auto grid max-w-[1400px] grid-cols-1 gap-4 px-6 py-5 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="flex min-w-0 flex-col gap-4">
           <CharacterOffice />
-          <TeamChat />
+          <StatusBar />
+          <TaskQueue />
         </div>
 
-        <TaskQueue />
+        <div className="lg:sticky lg:top-5 lg:h-[calc(100vh-6.5rem)]">
+          <TeamChat />
+        </div>
       </main>
     </div>
   );
