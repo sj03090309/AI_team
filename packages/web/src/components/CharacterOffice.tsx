@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { ROSTER, type Persona } from '../agents';
 import { useRunStore, type StageUiStatus } from '../store/runStore';
-import { AgentSprite, isPassingFrame, type Pose } from './PixelAgent';
+import { AgentSprite, isPassingFrame, type Accessory, type Facing, type Pose } from './PixelAgent';
 
 /** Scene pixel grid — same units as the 16x16 characters. */
 const W = 384;
@@ -19,15 +19,38 @@ interface Intent {
   label: string;
 }
 interface Mover extends Pt {
+  /** Current leg target. */
   tx: number;
   ty: number;
+  /** Remaining legs after (tx,ty) — routed through aisles so nobody walks through a desk. */
+  path: Pt[];
   dir: 1 | -1;
   frame: number;
   step: number;
   /** Ramps 0→1 so departures accelerate instead of snapping to full speed. */
   accel: number;
+  /** Ticks spent parked — drives the little at-destination animations. */
+  actFrame: number;
   intent: Intent;
   waitUntil: number;
+}
+
+/** Clear lanes between the wall, the two desk rows, and the front of the room. */
+const AISLES = [92, 138, 176];
+
+/**
+ * Builds an L-shaped route through the nearest aisle so characters walk around
+ * the desk rows instead of straight through them.
+ */
+function routeTo(from: Pt, to: Pt): Pt[] {
+  if (Math.abs(from.y - to.y) < 8) return [to];
+  const mid = (from.y + to.y) / 2;
+  const aisle = AISLES.reduce((a, b) => (Math.abs(b - mid) < Math.abs(a - mid) ? b : a));
+  const legs: Pt[] = [];
+  if (Math.abs(from.y - aisle) > 4) legs.push({ x: from.x, y: aisle });
+  legs.push({ x: to.x, y: aisle });
+  legs.push(to);
+  return legs;
 }
 
 /** Different errands move at different paces — a hand-off is brisk, a coffee run is not. */
@@ -48,6 +71,60 @@ const COFFEE: Pt = { x: 346, y: 116 };
 const PLANT: Pt = { x: 50, y: 106 };
 const WINDOW: Pt = { x: 322, y: 96 };
 const BOARD: Pt = { x: 70, y: 92 };
+
+const PAPER = '#e6eaf4';
+
+/**
+ * Small props/gestures for whatever the character is doing right now — a mug
+ * that periodically lifts for a sip, a marker at the whiteboard, a watering
+ * can that pours, or the deliverable carried during a hand-off.
+ */
+function activityOverlay(kind: IntentKind, actFrame: number, moving: boolean): Accessory {
+  if (moving) {
+    return kind === 'handoff'
+      ? [
+          { x: 12, y: 11, c: PAPER },
+          { x: 13, y: 11, c: PAPER },
+          { x: 12, y: 12, c: '#c3cade' },
+          { x: 13, y: 12, c: PAPER },
+        ]
+      : [];
+  }
+  switch (kind) {
+    case 'coffee': {
+      const sipping = actFrame % 26 < 8;
+      return sipping
+        ? [
+            { x: 10, y: 6, c: '#e7ecf7' },
+            { x: 10, y: 5, c: '#8f5a3c' },
+          ]
+        : [
+            { x: 13, y: 11, c: '#e7ecf7' },
+            { x: 13, y: 10, c: '#8f5a3c' },
+          ];
+    }
+    case 'board': {
+      const up = actFrame % 18 < 9;
+      const y = up ? 7 : 8;
+      return [
+        { x: 13, y, c: '#eec6a0' },
+        { x: 14, y: y - 1, c: '#c96f4a' },
+      ];
+    }
+    case 'plant': {
+      const can: Accessory = [
+        { x: 12, y: 10, c: '#8fb6d8' },
+        { x: 13, y: 10, c: '#8fb6d8' },
+        { x: 13, y: 11, c: '#7aa3c6' },
+      ];
+      return actFrame % 24 < 12
+        ? [...can, { x: 14, y: 12, c: '#9fd0ee' }, { x: 14, y: 13, c: '#9fd0ee' }]
+        : can;
+    }
+    default:
+      return [];
+  }
+}
 
 function stageToState(status: StageUiStatus | undefined): AgentUiState {
   switch (status) {
@@ -334,10 +411,12 @@ export function CharacterOffice() {
           y: p.desk.y,
           tx: p.desk.x,
           ty: p.desk.y,
+          path: [] as Pt[],
           dir: 1 as const,
           frame: 0,
           step: 0,
           accel: 0,
+          actFrame: 0,
           intent: { kind: 'work' as IntentKind, label: '자리에 있음' },
           waitUntil: 0,
         },
@@ -371,14 +450,31 @@ export function CharacterOffice() {
           const m = { ...prev[p.name] };
           const st = stateRef.current(p.name);
 
+          const finalOf = (mv: Mover): Pt =>
+            mv.path.length ? mv.path[mv.path.length - 1] : { x: mv.tx, y: mv.ty };
+          const setDest = (mv: Mover, pt: Pt, intent: Intent) => {
+            const legs = routeTo({ x: mv.x, y: mv.y }, pt);
+            mv.tx = legs[0].x;
+            mv.ty = legs[0].y;
+            mv.path = legs.slice(1);
+            mv.intent = intent;
+            mv.accel = 0;
+          };
+
           if (st === 'working' && m.intent.kind !== 'handoff') {
-            m.tx = p.desk.x;
-            m.ty = p.desk.y;
-            m.intent = { kind: 'work', label: '작업 중' };
+            const f = finalOf(m);
+            if (Math.hypot(f.x - p.desk.x, f.y - p.desk.y) > 2) {
+              setDest(m, p.desk, { kind: 'work', label: '자리로 돌아가는 중' });
+            } else {
+              m.intent = { kind: 'work', label: '작업 중' };
+            }
           } else if (st === 'sleeping') {
-            m.tx = p.desk.x;
-            m.ty = p.desk.y;
-            m.intent = { kind: 'rest', label: '쉬는 중' };
+            const f = finalOf(m);
+            if (Math.hypot(f.x - p.desk.x, f.y - p.desk.y) > 2) {
+              setDest(m, p.desk, { kind: 'rest', label: '자리로 돌아가는 중' });
+            } else {
+              m.intent = { kind: 'rest', label: '쉬는 중' };
+            }
           }
 
           const dx = m.tx - m.x;
@@ -386,35 +482,40 @@ export function CharacterOffice() {
           const dist = Math.hypot(dx, dy);
 
           if (dist > 0.5) {
-            // ease out of rest, and ease into the destination
             m.accel = Math.min(1, m.accel + 0.22);
-            const arrive = dist < 18 ? Math.max(0.35, dist / 18) : 1;
+            // only ease into the *final* leg — corners keep their pace
+            const arrive = m.path.length === 0 && dist < 18 ? Math.max(0.35, dist / 18) : 1;
             const speed = BASE_STEP * (SPEED[m.intent.kind] ?? 1) * m.accel * arrive;
 
             if (dist <= speed) {
               m.x = m.tx;
               m.y = m.ty;
-              m.frame = 0;
-              m.step = 0;
-              m.accel = 0;
-              m.waitUntil = now + 5000 + Math.random() * 9000;
+              if (m.path.length) {
+                const nxt = m.path[0];
+                m.path = m.path.slice(1);
+                m.tx = nxt.x;
+                m.ty = nxt.y;
+              } else {
+                m.frame = 0;
+                m.step = 0;
+                m.accel = 0;
+                m.actFrame = 0;
+                m.waitUntil = now + 5000 + Math.random() * 9000;
+              }
             } else {
               m.x += (dx / dist) * speed;
               m.y += (dy / dist) * speed;
-              m.dir = dx < 0 ? -1 : 1;
+              if (Math.abs(dx) > 0.6) m.dir = dx < 0 ? -1 : 1;
               m.step += 1;
-              // stride cadence scales with pace so fast walks step faster
               const cadence = Math.max(2, Math.round(4 / (SPEED[m.intent.kind] ?? 1)));
               if (m.step % cadence === 0) m.frame = (m.frame % 4) + 1;
             }
           } else if (now >= m.waitUntil && st !== 'working' && st !== 'sleeping') {
             const d = decide(p, m.intent);
-            m.tx = d.pt.x;
-            m.ty = d.pt.y;
-            m.intent = d.intent;
-            m.accel = 0;
+            setDest(m, d.pt, d.intent);
           } else {
-            // idle micro-motion: typing hands tick over while parked at a desk
+            // parked: drive the little at-destination animations
+            m.actFrame += 1;
             m.step += 1;
             if (m.step % 4 === 0) m.frame = m.frame === 1 ? 0 : 1;
           }
@@ -443,12 +544,15 @@ export function CharacterOffice() {
       setMovers((prev) => {
         const m = prev[from];
         if (!m) return prev;
+        const dest = { x: toPersona.desk.x - 28, y: toPersona.desk.y };
+        const legs = routeTo({ x: m.x, y: m.y }, dest);
         return {
           ...prev,
           [from]: {
             ...m,
-            tx: toPersona.desk.x - 28,
-            ty: toPersona.desk.y,
+            tx: legs[0].x,
+            ty: legs[0].y,
+            path: legs.slice(1),
             intent: { kind: 'handoff', label: `${toPersona.role}에게 전달하러 가는 중` },
             waitUntil: 0,
             accel: 0,
@@ -488,24 +592,31 @@ export function CharacterOffice() {
             .sort((a, b) => a.m.y - b.m.y)
             .map(({ p, i, m }) => {
               const st = stateOf(p.name);
-              const moving = Math.hypot(m.tx - m.x, m.ty - m.y) > 0.5;
+              const dxLeg = m.tx - m.x;
+              const dyLeg = m.ty - m.y;
+              const moving = Math.hypot(dxLeg, dyLeg) > 0.5;
               const atDesk = Math.abs(m.x - p.desk.x) < 3 && Math.abs(m.y - p.desk.y) < 3;
               const pose: Pose = moving ? 'walk' : atDesk ? (st === 'working' ? 'type' : 'sit') : 'stand';
-              // seated characters sit a little lower, walkers bob on passing frames
               const yOffset = pose === 'sit' || pose === 'type' ? -13 : moving && isPassingFrame(m.frame) ? -17 : -16;
-              const holdingCup = !moving && m.intent.kind === 'coffee';
+              // turn away when heading upstage, or when facing the window / whiteboard
+              const facing: Facing = moving
+                ? dyLeg < -1.5 && Math.abs(dyLeg) > Math.abs(dxLeg)
+                  ? 'back'
+                  : 'front'
+                : m.intent.kind === 'window' || m.intent.kind === 'board'
+                  ? 'back'
+                  : 'front';
+              const talking = !moving && m.intent.kind === 'chat';
 
               return (
                 <g key={p.name} transform={`translate(${m.x} ${m.y + yOffset})`}>
                   <g transform={m.dir === -1 ? 'translate(16 0) scale(-1 1)' : undefined}>
                     <AgentSprite
                       colors={p.colors}
-                      accessory={
-                        holdingCup
-                          ? [...p.accessory, { x: 13, y: 11, c: '#e7ecf7' }, { x: 13, y: 10, c: '#8f5a3c' }]
-                          : p.accessory
-                      }
+                      accessory={p.accessory}
+                      overlay={activityOverlay(m.intent.kind, m.actFrame, moving)}
                       pose={pose}
+                      facing={facing}
                       frame={m.frame}
                       sleeping={st === 'sleeping'}
                       blinkDelay={i * 0.7}
@@ -514,6 +625,11 @@ export function CharacterOffice() {
                   {st === 'sleeping' && (
                     <text x={13} y={2} fontSize={6} fill="#a5b4fc" style={{ animation: 'pixel-zzz 2.4s infinite' }}>
                       z
+                    </text>
+                  )}
+                  {talking && (
+                    <text x={12} y={1} fontSize={7} fill="#cbd5f5" opacity={0.85}>
+                      {m.actFrame % 24 < 8 ? '·' : m.actFrame % 24 < 16 ? '··' : '···'}
                     </text>
                   )}
                 </g>

@@ -6,14 +6,16 @@ export interface AgentColors {
 
 export type Accessory = { x: number; y: number; c: string }[];
 export type Pose = 'stand' | 'walk' | 'sit' | 'type';
+export type Facing = 'front' | 'back';
 
 /**
- * 16x16 pixel person. Rows 0-13 are the body; the bottom rows swap per pose so
- * the character can walk (4-frame gait), sit at a desk, or type.
+ * 16x16 pixel person. Rows 0-12 are the torso/head, then a hands row and the
+ * pose-dependent legs. A separate back-view head lets characters turn away
+ * when they walk upstage or face the window/whiteboard.
  *   .=. h=hair g=hair-hi s=skin n=skin-shadow e=eye w=brow m=mouth
  *   b=shirt c=collar d=shirt-shade k=arm/shoe l=belt p=pants
  */
-const BODY = [
+const BODY_FRONT = [
   '................',
   '.....gghhhh.....',
   '....ghhhhhhh....',
@@ -28,7 +30,22 @@ const BODY = [
   '..kbbbbbbbbddk..',
   '...bbbbbbbbdd...',
 ];
-/** Row 13 (hands + belt) — swapped while typing so the hands bob. */
+const BODY_BACK = [
+  '................',
+  '.....gghhhh.....',
+  '....ghhhhhhh....',
+  '....hhhhhhhh....',
+  '....hhhhhhhh....',
+  '....hhhhhhhh....',
+  '....hhhhhhhn....',
+  '.....hhhhhh.....',
+  '......cssc......',
+  '...ccbbbbbbcc...',
+  '..kbbbbbbbbddk..',
+  '..kbbbbbbbbddk..',
+  '...bbbbbbbbdd...',
+];
+
 const HANDS = ['...slllllllds...', '..s.lllllllds...', '...slllllllds..s'];
 
 /** Walk cycle: 0 = stand, then contact / passing / contact / passing. */
@@ -39,8 +56,19 @@ const LEGS = [
   ['.....pp...pp....', '....kkk...kkk...'],
   ['......pp.pp.....', '.....kkk.kkk....'],
 ];
-/** Seated: legs foreshortened so the character reads as sitting at the desk. */
 const SEATED = ['....pppppp......', '...kk....kk.....'];
+
+/** Arms swing opposite the legs on the contact frames. */
+const ARM_SWING: Record<number, { x: number; y: number }[]> = {
+  1: [
+    { x: 2, y: 12 },
+    { x: 13, y: 9 },
+  ],
+  3: [
+    { x: 2, y: 9 },
+    { x: 13, y: 12 },
+  ],
+};
 
 const SKIN = '#eec6a0';
 const EYE = '#241a2b';
@@ -89,7 +117,6 @@ function colorFor(ch: string, c: AgentColors): string | null {
   }
 }
 
-/** True on the "passing" frames of the gait, where the body rides a pixel higher. */
 export function isPassingFrame(frame: number): boolean {
   return frame === 2 || frame === 4;
 }
@@ -97,22 +124,31 @@ export function isPassingFrame(frame: number): boolean {
 export function AgentSprite({
   colors,
   accessory = [],
+  overlay = [],
   pose = 'stand',
+  facing = 'front',
   frame = 0,
   sleeping = false,
   blinkDelay = 0,
 }: {
   colors: AgentColors;
   accessory?: Accessory;
+  /** Extra pixels for what the character is doing right now (cup, marker, papers…). */
+  overlay?: Accessory;
   pose?: Pose;
-  /** Walk frame 0-4, or typing frame when pose === 'type'. */
+  facing?: Facing;
   frame?: number;
   sleeping?: boolean;
   blinkDelay?: number;
 }) {
+  const back = facing === 'back';
   const hands = pose === 'type' ? HANDS[1 + (frame % 2)] : HANDS[0];
   const lower = pose === 'sit' ? SEATED : LEGS[pose === 'walk' ? 1 + (frame % 4) : 0];
-  const rows = [...BODY, hands, ...lower];
+  const rows = [...(back ? BODY_BACK : BODY_FRONT), hands, ...lower];
+  const armColor = shade(colors.shirt, 0.55);
+  const swing = pose === 'walk' ? (ARM_SWING[((frame - 1) % 4) + 1] ?? []) : [];
+  // hats stay visible from behind; face-worn props (glasses…) do not
+  const props = back ? accessory.filter((a) => a.y <= 2) : accessory;
 
   return (
     <g shapeRendering="crispEdges">
@@ -125,11 +161,19 @@ export function AgentSprite({
         }),
       )}
 
-      {accessory.map((px, i) => (
+      {swing.map((px, i) => (
+        <rect key={`sw${i}`} x={px.x} y={px.y} width={1.02} height={1.02} fill={armColor} />
+      ))}
+
+      {props.map((px, i) => (
         <rect key={`a${i}`} x={px.x} y={px.y} width={1.02} height={1.02} fill={px.c} />
       ))}
 
-      {!sleeping &&
+      {overlay.map((px, i) => (
+        <rect key={`o${i}`} x={px.x} y={px.y} width={1.02} height={1.02} fill={px.c} />
+      ))}
+
+      {!back && !sleeping &&
         [6, 9].map((x, i) => (
           <rect
             key={`lid${i}`}
@@ -143,7 +187,7 @@ export function AgentSprite({
           />
         ))}
 
-      {sleeping &&
+      {!back && sleeping &&
         [6, 9].map((x, i) => <rect key={`sl${i}`} x={x} y={4} width={1.02} height={1.02} fill={shade(SKIN, 0.2)} />)}
     </g>
   );
