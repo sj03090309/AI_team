@@ -6,7 +6,7 @@ import { config } from '../config.js';
 import { insertArtifact, listArtifactsByRun } from '../db/artifacts.js';
 import { getRun, insertRun, updateRunCurrentStage, updateRunStatus } from '../db/runs.js';
 import { runAgentStage } from '../engine/claude-agent.js';
-import { buildAgentInput, truncate, type ParentArtifactRef } from './context.js';
+import { buildAgentInput, summaryCapFor, truncate, type ParentArtifactRef } from './context.js';
 import { buildDifficultyPreset, type MissionPreset } from '../presets/feature-dev.js';
 import { resolveModel } from '../router/index.js';
 import { recordUsage } from '../wallet/index.js';
@@ -439,8 +439,11 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
             patch,
           } satisfies DiffPayload)
         : {
+            // Read-only stages (pm/designer/techlead) can't write files, so
+            // their TEXT is the whole deliverable — store it at the per-type
+            // cap, not the terse default (see context.summaryCapFor).
             summary:
-              truncate(result.text) +
+              truncate(result.text, summaryCapFor(stageDef.produces)) +
               (filesChanged.length > 0 ? `\n\n(Workspace files touched: ${filesChanged.join(', ')})` : '') +
               softNote,
           };

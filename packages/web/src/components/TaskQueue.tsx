@@ -20,6 +20,17 @@ const STATUS_LABEL: Record<TaskStatus, string> = {
 };
 
 /**
+ * Human names for pipeline presets. The raw select used to show "feature-dev"
+ * with no label at all — it read as a dead button, when it actually decides
+ * which team members handle the task.
+ */
+const PRESET_KO: Record<string, { label: string; flow: string }> = {
+  'feature-dev': { label: '기능 개발', flow: 'PM → 백엔드 → QA → 테크리드' },
+  'frontend-dev': { label: 'UI 개발', flow: 'PM → 디자이너 → 프론트엔드 → 테크리드' },
+  'build-fix': { label: '빌드/설정 수리', flow: 'PM → 데브옵스 → 테크리드' },
+};
+
+/**
  * Minimal work-queue UI: an add-task form + a list of queued/running/done
  * tasks. The scheduler (server/src/scheduler/index.ts) drains this queue on
  * its own — this component only does CRUD, same as the underlying routes.
@@ -96,18 +107,6 @@ export function TaskQueue() {
             onChange={(e) => setTitle(e.target.value)}
             disabled={submitting}
           />
-          <select
-            className="field"
-            value={effectivePreset}
-            onChange={(e) => setPreset(e.target.value)}
-            disabled={submitting}
-          >
-            {presets.map((p) => (
-              <option key={p.name} value={p.name}>
-                {p.name}
-              </option>
-            ))}
-          </select>
           <input
             className="field w-24"
             type="number"
@@ -116,6 +115,28 @@ export function TaskQueue() {
             onChange={(e) => setPriority(e.target.value)}
             disabled={submitting}
           />
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="text-[11px] text-slate-500" htmlFor="preset-select">
+            작업 종류
+          </label>
+          <select
+            id="preset-select"
+            className="field min-w-[150px]"
+            value={effectivePreset}
+            onChange={(e) => setPreset(e.target.value)}
+            disabled={submitting}
+          >
+            {presets.map((p) => (
+              <option key={p.name} value={p.name}>
+                {PRESET_KO[p.name]?.label ?? p.name}
+              </option>
+            ))}
+          </select>
+          {PRESET_KO[effectivePreset] && (
+            <span className="text-[11px] text-slate-500">{PRESET_KO[effectivePreset].flow}</span>
+          )}
         </div>
 
         <textarea

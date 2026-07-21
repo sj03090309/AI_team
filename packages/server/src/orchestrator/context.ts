@@ -24,6 +24,26 @@ export interface AgentInput {
 
 const SUMMARY_MAX_CHARS = 500;
 
+/**
+ * Per-type prompt budget for artifact text. A flat 500-char cap silently
+ * chopped the PM's acceptance criteria off the spec — the planner/PM runs in
+ * 'plan' mode and cannot write files, so the artifact TEXT is the entire
+ * deliverable; truncating it starved every downstream stage (backend built
+ * half a spec, QA had no criteria to verify). Read-only stages get room;
+ * diff summaries stay tight because the real detail lives in git.
+ */
+const SUMMARY_CAP_BY_TYPE: Partial<Record<ArtifactType, number>> = {
+  plan: 6000,
+  design: 6000,
+  review: 2000,
+  'test-result': 2000,
+  diff: 700,
+};
+
+export function summaryCapFor(type: ArtifactType): number {
+  return SUMMARY_CAP_BY_TYPE[type] ?? SUMMARY_MAX_CHARS;
+}
+
 /** Truncates text down to a short summary for prompt inclusion — used both for parent-artifact summaries here and for stage output summaries in pipeline.ts. */
 export function truncate(text: string, maxChars: number = SUMMARY_MAX_CHARS): string {
   const trimmed = text.trim();
@@ -37,20 +57,19 @@ export function truncate(text: string, maxChars: number = SUMMARY_MAX_CHARS): st
  * lossy to keep agentic-session prompts small (token-saving, per M6).
  */
 function summarizeArtifact(artifact: ParentArtifactRef): string {
+  const cap = summaryCapFor(artifact.type);
   switch (artifact.type) {
-    case 'plan':
-      return truncate((artifact.payload as PlanPayload).summary ?? '');
     case 'diff': {
       const payload = artifact.payload as DiffPayload;
       const files = payload.filesChanged?.length
         ? `\nFiles changed: ${payload.filesChanged.join(', ')}`
         : '';
-      return truncate(`${payload.summary ?? ''}${files}`);
+      return truncate(`${payload.summary ?? ''}${files}`, cap);
     }
-    case 'review':
-      return truncate((artifact.payload as ReviewPayload).summary ?? '');
-    default:
-      return truncate(JSON.stringify(artifact.payload));
+    default: {
+      const summary = (artifact.payload as { summary?: string } | null)?.summary;
+      return truncate(summary ?? JSON.stringify(artifact.payload), cap);
+    }
   }
 }
 

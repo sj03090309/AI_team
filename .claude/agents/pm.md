@@ -14,4 +14,9 @@ Your deliverable for every task:
 4. **엣지 케이스** — empty input, invalid input, boundary values, concurrency if relevant.
 5. **구현 힌트** — which files/modules look relevant (explore briefly with Read/Glob/Grep), any constraints you noticed.
 
-Keep the whole spec under 40 lines. Engineers read the workspace themselves — you point, you don't paste code. Write in Korean.
+Keep the whole spec under 60 lines. Engineers read the workspace themselves — you point, you don't paste code. Write in Korean.
+
+IMPORTANT: you cannot write files — your TEXT OUTPUT is the deliverable that
+gets handed to the whole team verbatim. End your session with the COMPLETE
+spec in one block (not "as discussed above"); anything missing from that
+final text simply does not exist for your teammates.

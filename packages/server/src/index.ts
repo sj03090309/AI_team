@@ -1,4 +1,8 @@
+import { existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import Fastify from 'fastify';
+import fastifyStatic from '@fastify/static';
 import websocket from '@fastify/websocket';
 import { config } from './config.js';
 import { getDb } from './db/index.js';
@@ -9,6 +13,16 @@ import { registerClient } from './ws/hub.js';
 const app = Fastify({ logger: true });
 
 await app.register(websocket);
+
+// Production mode: when the web app has been built (pnpm build), serve the
+// minified bundle straight from this server — one process, one port, no Vite
+// dev server needed for day-to-day use. In dev (no dist) this is a no-op and
+// the Vite proxy setup works exactly as before.
+const webDist = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'web', 'dist');
+const serveWeb = existsSync(join(webDist, 'index.html'));
+if (serveWeb) {
+  await app.register(fastifyStatic, { root: webDist, wildcard: false });
+}
 
 app.get('/api/health', async () => {
   // Touch the DB connection so schema.sql is applied on boot.
@@ -25,8 +39,13 @@ app.register(async (instance) => {
 });
 
 app
-  .listen({ port: config.port, host: '0.0.0.0' })
+  // '::' = dual-stack: *.localhost names often resolve to ::1 first (curl,
+  // some browsers), and an IPv4-only bind made those connections just fail.
+  .listen({ port: config.port, host: '::' })
   .then(() => {
+    if (serveWeb) {
+      console.log(`\n  ➜  AI 개발팀:  http://aiteam.localhost:${config.port}/\n`);
+    }
     // M8: quota-aware task-queue scheduler — drains the queue, sleeps through
     // Claude Pro rate-limit windows, and auto-resumes (see scheduler/index.ts).
     startScheduler();

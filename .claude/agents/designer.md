@@ -15,3 +15,7 @@ Your deliverable (Korean, under 40 lines):
 5. **접근성** — contrast, focus visibility, labels.
 
 Never invent a new design language when the project already has one — extend what exists.
+
+IMPORTANT: you cannot write files — your TEXT OUTPUT is the spec the frontend
+engineer receives verbatim. End with the COMPLETE spec in one block; anything
+not in that final text does not exist for them.

@@ -1,3 +1,5 @@
+import { memo } from 'react';
+
 export interface AgentColors {
   hair: string;
   shirt: string;
@@ -124,7 +126,22 @@ export function isPassingFrame(frame: number): boolean {
   return frame === 2 || frame === 4;
 }
 
-export function AgentSprite({
+/**
+ * Content-equality for the overlay pixel list. The parent rebuilds this array
+ * every tick (activityOverlay), but its CONTENT only changes on animation
+ * beats — comparing by value lets memo skip the ~200-rect rebuild for every
+ * seated character on the ticks where nothing about them actually changed.
+ */
+function sameAccessory(a: Accessory = [], b: Accessory = []): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].x !== b[i].x || a[i].y !== b[i].y || a[i].c !== b[i].c) return false;
+  }
+  return true;
+}
+
+function AgentSpriteInner({
   colors,
   accessory = [],
   overlay = [],
@@ -196,3 +213,16 @@ export function AgentSprite({
     </g>
   );
 }
+
+export const AgentSprite = memo(AgentSpriteInner, (prev, next) => {
+  return (
+    prev.colors === next.colors &&
+    prev.pose === next.pose &&
+    prev.facing === next.facing &&
+    prev.frame === next.frame &&
+    prev.sleeping === next.sleeping &&
+    prev.blinkDelay === next.blinkDelay &&
+    sameAccessory(prev.accessory, next.accessory) &&
+    sameAccessory(prev.overlay, next.overlay)
+  );
+});
