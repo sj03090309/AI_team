@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { ROSTER, type Persona } from '../agents';
 import { useRunStore, type StageUiStatus } from '../store/runStore';
 import { AgentSprite, isPassingFrame, type Accessory, type Facing, type Pose } from './PixelAgent';
@@ -66,6 +66,9 @@ const SPEED: Record<IntentKind, number> = {
   coffee: 0.72,
   window: 0.68,
 };
+
+/** Parked intents that keep animating (sip, write, water, chat). */
+const ANIMATED_PARKED = new Set<IntentKind>(['coffee', 'board', 'plant', 'chat']);
 
 const COFFEE: Pt = { x: 346, y: 116 };
 const PLANT: Pt = { x: 50, y: 106 };
@@ -149,7 +152,7 @@ const DOT_COLOR: Record<AgentUiState, string> = {
 
 /* ------------------------------ pixel room ------------------------------ */
 
-function Desk({ x, y, on }: { x: number; y: number; on: boolean }) {
+const Desk = memo(function Desk({ x, y, on }: { x: number; y: number; on: boolean }) {
   return (
     <g>
       {/* floor shadow */}
@@ -192,9 +195,10 @@ function Desk({ x, y, on }: { x: number; y: number; on: boolean }) {
       <rect x={x + 17} y={y - 1} width={5} height={1} fill="#a9b2c7" />
     </g>
   );
-}
+});
 
-function Room({ activeDesks }: { activeDesks: Set<string> }) {
+const Room = memo(function Room({ activeKey }: { activeKey: string }) {
+  const activeDesks = useMemo(() => new Set(activeKey ? activeKey.split(',') : []), [activeKey]);
   const floor = useMemo(() => {
     const out: ReactElement[] = [];
     for (let y = FLOOR_Y; y < H; y += 16) {
@@ -385,7 +389,7 @@ function Room({ activeDesks }: { activeDesks: Set<string> }) {
       ))}
     </g>
   );
-}
+});
 
 /* ------------------------------ the office ------------------------------ */
 
@@ -465,14 +469,14 @@ export function CharacterOffice() {
             const f = finalOf(m);
             if (Math.hypot(f.x - p.desk.x, f.y - p.desk.y) > 2) {
               setDest(m, p.desk, { kind: 'work', label: '자리로 돌아가는 중' });
-            } else {
+            } else if (m.intent.kind !== 'work' || m.intent.label !== '작업 중') {
               m.intent = { kind: 'work', label: '작업 중' };
             }
           } else if (st === 'sleeping') {
             const f = finalOf(m);
             if (Math.hypot(f.x - p.desk.x, f.y - p.desk.y) > 2) {
               setDest(m, p.desk, { kind: 'rest', label: '자리로 돌아가는 중' });
-            } else {
+            } else if (m.intent.kind !== 'rest' || m.intent.label !== '쉬는 중') {
               m.intent = { kind: 'rest', label: '쉬는 중' };
             }
           }
@@ -513,8 +517,8 @@ export function CharacterOffice() {
           } else if (now >= m.waitUntil && st !== 'working' && st !== 'sleeping') {
             const d = decide(p, m.intent);
             setDest(m, d.pt, d.intent);
-          } else {
-            // parked: drive the little at-destination animations
+          } else if (ANIMATED_PARKED.has(m.intent.kind) || st === 'working') {
+            // parked *and* doing something visible — drive its little animation
             m.actFrame += 1;
             m.step += 1;
             if (m.step % 4 === 0) m.frame = m.frame === 1 ? 0 : 1;
@@ -522,7 +526,24 @@ export function CharacterOffice() {
 
           next[p.name] = m;
         }
-        return next;
+
+        // Nothing moved or animated — return the previous object so React can
+        // skip the whole re-render while the office is quiet.
+        const changed = ROSTER.some((p) => {
+          const a = prev[p.name];
+          const b = next[p.name];
+          return (
+            a.x !== b.x ||
+            a.y !== b.y ||
+            a.tx !== b.tx ||
+            a.ty !== b.ty ||
+            a.frame !== b.frame ||
+            a.actFrame !== b.actFrame ||
+            a.dir !== b.dir ||
+            a.intent !== b.intent
+          );
+        });
+        return changed ? next : prev;
       });
     }, TICK);
     return () => clearInterval(id);
@@ -564,8 +585,9 @@ export function CharacterOffice() {
     return () => clearTimeout(t);
   }, [lastArtifact?.id]);
 
-  const activeDesks = useMemo(
-    () => new Set(ROSTER.filter((p) => stateOf(p.name) === 'working').map((p) => p.name)),
+  // primitive so <Room> memo compares by value instead of Set identity
+  const activeKey = useMemo(
+    () => ROSTER.filter((p) => stateOf(p.name) === 'working').map((p) => p.name).join(','),
     [stages, sleeping],
   );
 
@@ -585,7 +607,7 @@ export function CharacterOffice() {
 
       <div className="relative w-full flex-1" style={{ aspectRatio: `${W} / ${H}` }}>
         <svg viewBox={`0 0 ${W} ${H}`} className="pixel-crisp absolute inset-0 h-full w-full">
-          <Room activeDesks={activeDesks} />
+          <Room activeKey={activeKey} />
 
           {[...ROSTER]
             .map((p, i) => ({ p, i, m: movers[p.name] }))

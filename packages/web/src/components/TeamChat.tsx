@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Artifact, DiffPayload } from '@aiteam/shared';
 import { personaFor, roleKo } from '../agents';
 import { useRunStore } from '../store/runStore';
@@ -34,10 +34,14 @@ export function TeamChat() {
   const [openId, setOpenId] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  const items: ChatItem[] = [
-    ...artifacts.map((a) => ({ kind: 'agent' as const, id: a.id, at: a.createdAt, artifact: a })),
-    ...log.map((l) => ({ kind: 'system' as const, id: l.id, at: l.at, icon: l.icon, text: l.text })),
-  ].sort((a, b) => a.at.localeCompare(b.at));
+  const items: ChatItem[] = useMemo(
+    () =>
+      [
+        ...artifacts.map((a) => ({ kind: 'agent' as const, id: a.id, at: a.createdAt, artifact: a })),
+        ...log.map((l) => ({ kind: 'system' as const, id: l.id, at: l.at, icon: l.icon, text: l.text })),
+      ].sort((a, b) => a.at.localeCompare(b.at)),
+    [artifacts, log],
+  );
 
   useEffect(() => {
     const el = scrollRef.current;

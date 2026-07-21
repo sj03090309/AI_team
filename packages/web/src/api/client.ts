@@ -2,26 +2,6 @@ import type { Artifact, ArtifactType, QuotaState, Run, Task, TaskStatus } from '
 
 const API_BASE = '/api';
 
-/**
- * Ledger row shape returned by GET /api/runs/:id/ledger. Not currently
- * exported from @aiteam/shared (it's an internal db repository type in
- * server/src/db/ledger.ts, unlike Run/Artifact which are core contracts) —
- * mirrored here to match the wire shape. Candidate to promote to shared later.
- */
-export interface LedgerEntry {
-  id: string;
-  runId: string;
-  artifactId: string | null;
-  agent: string;
-  model: string;
-  inputTokens: number;
-  outputTokens: number;
-  cacheReadTokens: number;
-  cacheWriteTokens: number;
-  costUsd: number;
-  createdAt: string;
-}
-
 export interface PresetStageSummary {
   stage: string;
   consumes: ArtifactType[];
@@ -86,14 +66,6 @@ export async function getArtifacts(id: string): Promise<Artifact[]> {
   if (!res.ok) throw new Error(`Failed to fetch artifacts for run "${id}" (HTTP ${res.status})`);
   const body = (await res.json()) as { artifacts: Artifact[] };
   return body.artifacts;
-}
-
-/** GET /api/runs/:id/ledger */
-export async function getLedger(id: string): Promise<LedgerEntry[]> {
-  const res = await fetch(`${API_BASE}/runs/${id}/ledger`);
-  if (!res.ok) throw new Error(`Failed to fetch ledger for run "${id}" (HTTP ${res.status})`);
-  const body = (await res.json()) as { ledger: LedgerEntry[] };
-  return body.ledger;
 }
 
 /** GET /api/presets */

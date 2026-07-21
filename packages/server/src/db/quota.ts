@@ -32,8 +32,11 @@ function rowToQuotaState(row: QuotaRow): QuotaState {
   };
 }
 
-/** Ensures the single `quota_state` row exists, inserting an all-zero default if missing. */
+let rowEnsured = false;
+
+/** Ensures the single `quota_state` row exists. Runs its INSERT once per process. */
 function ensureRow(): void {
+  if (rowEnsured) return;
   const now = new Date().toISOString();
   getDb()
     .prepare(
@@ -42,6 +45,7 @@ function ensureRow(): void {
        ON CONFLICT (id) DO NOTHING`,
     )
     .run({ id: SINGLETON_ID, updatedAt: now });
+  rowEnsured = true;
 }
 
 /** Reads the singleton quota_state row (creating the default row on first access). */

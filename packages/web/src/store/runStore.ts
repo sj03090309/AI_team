@@ -2,12 +2,10 @@ import { create } from 'zustand';
 import type { Artifact, QuotaState, RunStatus, Task, WsEvent } from '@aiteam/shared';
 import {
   getArtifacts,
-  getLedger,
   getPresets,
   getQuota,
   getRun,
   getTasks,
-  type LedgerEntry,
   type PresetSummary,
 } from '../api/client';
 
@@ -35,7 +33,6 @@ interface RunStoreState {
   currentRun: CurrentRun | null;
   stages: StageState[];
   artifacts: Artifact[];
-  ledger: LedgerEntry[];
   selectedArtifactId: string | null;
   haltReason: string | null;
   tasks: Task[];
@@ -148,7 +145,6 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
   currentRun: null,
   stages: [],
   artifacts: [],
-  ledger: [],
   selectedArtifactId: null,
   haltReason: null,
   tasks: [],
@@ -175,7 +171,7 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
    * On (re)load the WebSocket only carries *future* events, so a refresh
    * mid-run would otherwise show an empty office. Rebuild the current-run view
    * from REST: load presets/tasks/quota, then — if a task is running or paused
-   * (i.e. mid-flight or napping) — fetch its run + artifacts + ledger and
+   * (i.e. mid-flight or napping) — fetch its run + artifacts and
    * derive per-stage status (a stage is 'done' once its artifact exists;
    * run.currentStage is the one in progress).
    */
@@ -190,7 +186,7 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
 
     const run = await getRun(runId);
     if (!run) return;
-    const [artifacts, ledger] = await Promise.all([getArtifacts(runId), getLedger(runId)]);
+    const artifacts = await getArtifacts(runId);
 
     const preset = presets.find((p) => p.name === run.preset);
     const stages: StageState[] = (preset?.stages ?? []).map((s) => {
@@ -230,7 +226,6 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
       },
       stages,
       artifacts,
-      ledger,
       activityLog: seed,
     });
   },
@@ -238,9 +233,8 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
   /**
    * Applies a single WsEvent to the store. This is the pipeline's entire
    * real-time contract with the UI — no other channel updates run state.
-   * A couple of event types (artifact-created, budget-updated) also trigger
-   * a REST refetch of the fuller resource (artifact payloads, ledger rows
-   * with per-call model ids) since the WS event itself only carries metadata.
+   * artifact-created also triggers a REST refetch, since that event carries
+   * only metadata and the chat needs the artifact payloads.
    */
   applyEvent: (event: WsEvent) => {
     // Narrate the event into the live activity feed (newest first, capped).
@@ -269,7 +263,6 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
           },
           stages: stagesForPreset(get().presets, event.preset),
           artifacts: [],
-          ledger: [],
           selectedArtifactId: null,
           haltReason: null,
         });
@@ -311,14 +304,6 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
               costBudgetUsd: event.costBudgetUsd,
             },
           });
-        }
-        const runId = get().currentRun?.id;
-        if (runId) {
-          // Ledger rows carry the actual per-call model id, which no WsEvent
-          // does — this refetch is what powers the "current model" badges.
-          getLedger(runId)
-            .then((ledger) => set({ ledger }))
-            .catch(() => {});
         }
         break;
       }
@@ -384,12 +369,3 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
   selectArtifact: (id: string | null) => set({ selectedArtifactId: id }),
 }));
 
-/** Latest model id used by a given agent, derived from ledger rows (most recent first). */
-export function latestModelForAgent(ledger: LedgerEntry[], agent: string): string | undefined {
-  let latest: LedgerEntry | undefined;
-  for (const entry of ledger) {
-    if (entry.agent !== agent) continue;
-    if (!latest || entry.createdAt > latest.createdAt) latest = entry;
-  }
-  return latest?.model;
-}
