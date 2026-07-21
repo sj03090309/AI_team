@@ -13,7 +13,10 @@ const TICK = 130;
 
 type AgentUiState = 'idle' | 'working' | 'done' | 'failed' | 'sleeping';
 type Pt = { x: number; y: number };
-type IntentKind = 'work' | 'rest' | 'handoff' | 'coffee' | 'window' | 'plant' | 'board' | 'chat' | 'return' | 'idle';
+type IntentKind =
+  | 'work' | 'rest' | 'handoff' | 'coffee' | 'window' | 'plant' | 'board' | 'chat' | 'return' | 'idle'
+  // at-desk micro-behaviors — what people actually do between errands
+  | 'sip' | 'stretch' | 'phone' | 'read';
 interface Intent {
   kind: IntentKind;
   label: string;
@@ -69,6 +72,11 @@ const SPEED: Record<IntentKind, number> = {
   plant: 0.75,
   coffee: 0.72,
   window: 0.68,
+  // at-desk micro-behaviors never walk, but the map must be total
+  sip: 0.8,
+  stretch: 0.8,
+  phone: 0.8,
+  read: 0.8,
 };
 
 /**
@@ -102,7 +110,23 @@ const DEFAULT_TRAIT: Trait = { pace: 1, stride: 1, restless: 1, favorites: [], s
 const traitOf = (name: string): Trait => TRAITS[name] ?? DEFAULT_TRAIT;
 
 /** Parked intents that keep animating (sip, write, water, chat). */
-const ANIMATED_PARKED = new Set<IntentKind>(['coffee', 'board', 'plant', 'chat']);
+const ANIMATED_PARKED = new Set<IntentKind>([
+  'coffee', 'board', 'plant', 'chat', 'sip', 'stretch', 'phone', 'read',
+]);
+
+/** Intents that happen in the chair at one's own desk. */
+const DESK_KINDS = new Set<IntentKind>(['work', 'rest', 'idle', 'return', 'sip', 'stretch', 'phone', 'read']);
+
+/**
+ * How long to stay put once an activity starts. Desk sits are LONG — the old
+ * uniform 4–12s dwell (plus a bug that re-rolled the decision every tick
+ * while already at the desk) made everyone orbit the office all day, which
+ * reads as aimless. Real people sit for minutes and run errands rarely.
+ */
+function dwellUntil(kind: IntentKind, trait: Trait, now: number): number {
+  if (DESK_KINDS.has(kind)) return now + (16_000 + Math.random() * 34_000) * trait.restless;
+  return now + 6_000 + Math.random() * 9_000;
+}
 
 const COFFEE: Pt = { x: 346, y: 116 };
 const PLANT: Pt = { x: 50, y: 106 };
@@ -157,6 +181,44 @@ function activityOverlay(kind: IntentKind, actFrame: number, moving: boolean): A
       return actFrame % 24 < 12
         ? [...can, { x: 14, y: 12, c: '#9fd0ee' }, { x: 14, y: 13, c: '#9fd0ee' }]
         : can;
+    }
+    case 'sip': {
+      // own desk mug: mostly resting, lifted for a slow sip now and then
+      const sipping = actFrame % 34 < 7;
+      return sipping
+        ? [
+            { x: 10, y: 6, c: '#dfe4f0' },
+            { x: 10, y: 5, c: '#8f5a3c' },
+          ]
+        : [{ x: 12, y: 11, c: '#dfe4f0' }];
+    }
+    case 'stretch': {
+      // both arms up over the head, alternating a pixel of reach
+      const up = actFrame % 16 < 8 ? 0 : 1;
+      return [
+        { x: 4, y: 3 - up, c: '#eec6a0' },
+        { x: 4, y: 4 - up, c: '#eec6a0' },
+        { x: 11, y: 3 - up, c: '#eec6a0' },
+        { x: 11, y: 4 - up, c: '#eec6a0' },
+      ];
+    }
+    case 'phone': {
+      // small screen glow near the lap, flickering as they scroll
+      const bright = actFrame % 10 < 5;
+      return [
+        { x: 11, y: 11, c: '#1c2030' },
+        { x: 11, y: 10, c: bright ? '#9fd0ee' : '#6f9fc0' },
+      ];
+    }
+    case 'read': {
+      // a held sheet of paper, tilting slightly as pages turn
+      const turn = actFrame % 40 < 4;
+      return [
+        { x: 11, y: 9, c: PAPER },
+        { x: 12, y: 9, c: turn ? '#c3cade' : PAPER },
+        { x: 11, y: 10, c: PAPER },
+        { x: 12, y: 10, c: PAPER },
+      ];
     }
     default:
       return [];
@@ -394,11 +456,38 @@ const Room = memo(function Room({ activeKey }: { activeKey: string }) {
       <rect x={125} y={47} width={34} height={19} fill="#4b3a2c" />
       <rect x={156} y={44} width={3} height={3} fill="#d8c07a" />
 
+      {/* AC unit above the door, with a lazy breeze */}
+      <rect x={126} y={3} width={32} height={7} fill="#4a5069" />
+      <rect x={128} y={5} width={28} height={2} fill="#39405a" />
+      <rect x={129} y={8} width={26} height={1} fill="#2c3040" />
+      <rect x={152} y={4} width={2} height={1} fill="#6fd08a" />
+      <g className="anim-steam">
+        <rect x={132} y={12} width={2} height={1} fill="#9fd0ee" opacity={0.5} />
+        <rect x={144} y={14} width={2} height={1} fill="#9fd0ee" opacity={0.4} />
+      </g>
+
+      {/* coat stand by the door — one jacket per early bird */}
+      <rect x={170} y={44} width={2} height={44} fill="#5a4536" />
+      <rect x={166} y={44} width={10} height={2} fill="#5a4536" />
+      <rect x={166} y={86} width={10} height={2} fill="#4a3626" />
+      <rect x={164} y={48} width={6} height={9} fill="#e07a9a" />
+      <rect x={165} y={57} width={4} height={2} fill="#c56585" />
+      <rect x={174} y={48} width={6} height={11} fill="#6fc3d8" />
+      <rect x={175} y={59} width={4} height={2} fill="#58a8bd" />
+
       {/* wall clock */}
       <rect x={176} y={18} width={18} height={18} fill="#3a3f5c" />
       <rect x={178} y={20} width={14} height={14} fill="#eef1f8" />
       <rect x={184} y={22} width={2} height={6} fill="#3a3f5c" />
       <rect x={184} y={26} width={6} height={2} fill="#3a3f5c" />
+
+      {/* wall calendar with a marked deadline */}
+      <rect x={196} y={22} width={9} height={13} fill="#cfd6e6" />
+      <rect x={196} y={22} width={9} height={3} fill="#c96f4a" />
+      <rect x={198} y={27} width={2} height={2} fill="#8b93ad" />
+      <rect x={201} y={27} width={2} height={2} fill="#8b93ad" />
+      <rect x={198} y={30} width={2} height={2} fill="#8b93ad" />
+      <rect x={201} y={30} width={2} height={2} fill="#e05252" />
 
       {/* bookshelf */}
       <rect x={206} y={20} width={40} height={38} fill="#4a3626" />
@@ -502,6 +591,14 @@ const Room = memo(function Room({ activeKey }: { activeKey: string }) {
       <rect x={300} y={92} width={10} height={12} fill="#3a4152" />
       <rect x={299} y={90} width={12} height={2} fill="#4a5266" />
 
+      {/* mini fridge next to the coffee corner */}
+      <rect x={316} y={98} width={13} height={17} fill="#d8dde8" />
+      <rect x={316} y={98} width={13} height={2} fill="#e8ecf4" />
+      <rect x={317} y={104} width={11} height={1} fill="#aab2c4" />
+      <rect x={326} y={100} width={1} height={3} fill="#8b93ad" />
+      <rect x={326} y={106} width={1} height={5} fill="#8b93ad" />
+      <rect x={318} y={99} width={4} height={3} fill="#8fd0a8" />
+
       {/* potted plants */}
       <rect x={26} y={96} width={18} height={12} fill="#8a5a33" />
       <rect x={26} y={96} width={18} height={2} fill="#a8703f" />
@@ -566,8 +663,9 @@ export function CharacterOffice() {
           phase: idx * 0.9,
           pauseTicks: 0,
           intent: { kind: 'work' as IntentKind, label: '자리에 있음' },
-          // stagger first departures instead of a synchronised exodus
-          waitUntil: Date.now() + 1500 + idx * 1700,
+          // stagger first departures wide — the office should open calm,
+          // with people already settled in, not a synchronised exodus
+          waitUntil: Date.now() + 8_000 + idx * 3_000 + Math.random() * 18_000,
         },
       ]),
     ),
@@ -577,6 +675,24 @@ export function CharacterOffice() {
     if (prev.kind === 'handoff') return { pt: p.desk, intent: { kind: 'return', label: '자리로 돌아가는 중' } };
 
     const trait = traitOf(p.name);
+
+    // Most of the time, people stay in their chair and do something small.
+    // Only ~1 in 4 decisions is an actual errand — and coming back from one
+    // (prev is an away-kind) always sits back down first, so nobody chains
+    // coffee → window → plant like a tourist.
+    const wasAway = !DESK_KINDS.has(prev.kind);
+    if (wasAway) return { pt: p.desk, intent: { kind: 'return', label: '자리로 돌아가는 중' } };
+    if (Math.random() < 0.72) {
+      const deskChoices: Intent[] = [
+        { kind: 'sip', label: '커피 홀짝이는 중' },
+        { kind: 'stretch', label: '기지개 켜는 중' },
+        { kind: 'phone', label: '휴대폰 잠깐 보는 중' },
+        { kind: 'read', label: '문서 읽는 중' },
+        { kind: 'idle', label: '자리에서 쉬는 중' },
+      ];
+      return { pt: p.desk, intent: deskChoices[Math.floor(Math.random() * deskChoices.length)] };
+    }
+
     const others = ROSTER.filter((o) => o.name !== p.name);
     const mate = others[Math.floor(Math.random() * others.length)];
     const options: { pt: Pt; intent: Intent }[] = [
@@ -585,14 +701,12 @@ export function CharacterOffice() {
       { pt: PLANT, intent: { kind: 'plant', label: '화분에 물 주는 중' } },
       { pt: BOARD, intent: { kind: 'board', label: '아이디어 정리' } },
       { pt: { x: mate.desk.x - 28, y: mate.desk.y }, intent: { kind: 'chat', label: `${mate.role}와 얘기 중` } },
-      { pt: p.desk, intent: { kind: 'idle', label: '자리에서 쉬는 중' } },
-      { pt: p.desk, intent: { kind: 'idle', label: '자리 정리 중' } },
     ];
     // favourites get a second ticket in the draw
     const pool = options.concat(options.filter((o) => trait.favorites.includes(o.intent.kind)));
     const pick = pool[Math.floor(Math.random() * pool.length)];
-    // shared spots get a personal offset so nobody stacks on the same pixel
-    const shared = pick.intent.kind !== 'idle' && pick.intent.kind !== 'chat';
+    // shared spots get a personal offset so nobody stands on the same pixel
+    const shared = pick.intent.kind !== 'chat';
     const pt = shared ? { x: pick.pt.x + trait.spot.x, y: pick.pt.y + trait.spot.y } : pick.pt;
     return { pt, intent: pick.intent };
   }
@@ -676,7 +790,7 @@ export function CharacterOffice() {
                 m.step = 0;
                 m.accel = 0;
                 m.actFrame = 0;
-                m.waitUntil = now + (4200 + Math.random() * 8000) * trait.restless;
+                m.waitUntil = dwellUntil(m.intent.kind, trait, now);
               }
             } else {
               m.x += (dx / dist) * speed;
@@ -697,6 +811,14 @@ export function CharacterOffice() {
           } else if (now >= m.waitUntil && st !== 'working' && st !== 'sleeping') {
             const d = decide(p, m.intent);
             setDest(m, d.pt, d.intent);
+            // Already there (a desk micro-behavior chosen while seated):
+            // start its dwell immediately, otherwise this branch re-rolls the
+            // decision EVERY tick until a walking errand happens to win —
+            // the exact "wanders all day" bug.
+            if (Math.hypot(d.pt.x - m.x, d.pt.y - m.y) <= 0.5) {
+              m.actFrame = 0;
+              m.waitUntil = dwellUntil(d.intent.kind, trait, now);
+            }
           } else if (ANIMATED_PARKED.has(m.intent.kind) || st === 'working') {
             // parked *and* doing something visible — drive its little animation
             m.actFrame += 1;

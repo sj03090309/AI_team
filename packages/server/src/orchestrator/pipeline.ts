@@ -68,6 +68,9 @@ export interface RunPipelineResult {
 
 const GIT_COMMIT_AUTHOR = ['-c', 'user.name=AITeam Bot', '-c', 'user.email=aiteam-bot@localhost'];
 
+/** Diffs at or below this many changed lines skip the review session entirely (see the quota-saver block in runPipeline). */
+const SMALL_DIFF_AUTO_APPROVE_LINES = 25;
+
 function git(cwd: string, args: string[]): string {
   return execFileSync('git', args, { cwd, encoding: 'utf-8' }).trim();
 }
@@ -159,6 +162,18 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     );
   }
 
+  // The user's own uncommitted work must never be swallowed into an agent's
+  // stage commit (`git add -A` per stage sweeps everything). Fence it off in
+  // its own baseline commit first, so agent commits contain only agent
+  // changes and the user's work is trivially identifiable afterwards. On
+  // resume this is a no-op (the [wip]/stage checkpoints left nothing dirty).
+  try {
+    const baseline = gitCheckpoint(workspacePath, '[aiteam] baseline — 실행 전 기존 변경 보존');
+    if (baseline.committed) headSha = gitHeadSha(workspacePath);
+  } catch (err) {
+    return failRun(runId, emit, `Could not preserve pre-existing changes: ${errorMessage(err)}`);
+  }
+
   const difficultyPreset = buildDifficultyPreset(preset);
 
   // Artifacts produced so far, keyed by type — this linear pipeline produces
@@ -226,6 +241,51 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     const parentArtifacts: ParentArtifactRef[] = parentEntries.map(
       ({ type, producedBy, payload }) => ({ type, producedBy, payload }),
     );
+
+    // Quota saver: a review stage costs a full agentic session (system
+    // prompt + tool schemas + exploration turns) even when the diff it would
+    // review is a handful of lines — more tokens spent reviewing than were
+    // spent writing. Below the threshold, auto-approve and skip the session
+    // entirely; the git checkpoint still allows a human look in the morning.
+    if (stageDef.produces === 'review') {
+      const diffParent = parentEntries.find((p) => p.type === 'diff');
+      const patch = diffParent ? (((diffParent.payload as DiffPayload).patch ?? '') as string) : '';
+      const changedLines = patch
+        .split('\n')
+        .filter((l) => /^\+(?!\+\+)|^-(?!--)/.test(l)).length;
+      if (diffParent && changedLines > 0 && changedLines <= SMALL_DIFF_AUTO_APPROVE_LINES) {
+        const artifactId = randomUUID();
+        const payload = {
+          summary: `자동 승인: 변경이 ${changedLines}줄로 작아 리뷰 세션을 생략했어요 (토큰 절약). git 커밋에서 직접 확인 가능.`,
+        };
+        const artifact = insertArtifact({
+          id: artifactId,
+          runId,
+          type: stageDef.produces,
+          producedBy: agent.name,
+          parentIds: parentEntries.map((p) => p.id),
+          payload,
+        });
+        artifactsByType.set(stageDef.produces, { id: artifactId, producedBy: agent.name, payload });
+        emit({
+          type: 'artifact-created',
+          runId,
+          artifactId,
+          artifactType: artifact.type,
+          producedBy: artifact.producedBy,
+          createdAt: artifact.createdAt,
+        });
+        emit({
+          type: 'stage-completed',
+          runId,
+          stage: stageDef.stage,
+          agent: agent.name,
+          status: 'completed',
+          completedAt: new Date().toISOString(),
+        });
+        continue;
+      }
+    }
 
     const { systemPrompt, promptText } = buildAgentInput({
       systemPrompt: agent.systemPrompt,

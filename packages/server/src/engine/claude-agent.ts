@@ -86,10 +86,96 @@ export interface RunAgentStageResult {
  */
 const ALLOWED_TOOLS = ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'Bash'];
 
-/** Shell fragments that must never run unattended, wherever they point. */
-const FORBIDDEN_COMMAND = /\bsudo\b|rm\s+-rf\s+\/(?!\S)|\bcurl\b[^|]*\|\s*(sh|bash)|\bgit\s+push\b|\bshutdown\b|\bmkfs\b/;
-/** Commands that create or modify files — these are the ones whose targets must stay inside the workspace. */
-const WRITEISH_COMMAND = /(^|[\s;&|])(>|>>|tee|mv|cp|rm|touch|mkdir|ln|chmod|chown|sed\s+-i)(\s|$)/;
+/**
+ * Unattended Bash policy: an allowlist, not a blocklist.
+ *
+ * The old blocklist regexes were trivially bypassed — `rm -rf $HOME` (variable
+ * expansion), `python3 -c "shutil.rmtree(...)"` (interpreter one-liner), and
+ * `$(...)`/backtick substitution all sailed through, because a blocklist can
+ * only name the attacks someone already thought of. Nobody is watching an
+ * unattended run, so the policy is inverted: one simple command per call,
+ * head binary from a known set, no shell metacharacters at all. Agents that
+ * need sequencing just make several Bash calls.
+ *
+ * Honest limit: running project code (npm test, node script.js) executes
+ * whatever that code does — full containment needs an OS sandbox, not a
+ * string filter. This guard stops direct destructive commands and
+ * prompt-injection one-liners, which is the realistic overnight threat.
+ */
+const SHELL_METACHARS = /[;&|<>`$\\]|\r|\n/;
+
+/** Binaries an unattended agent may invoke as the head of a command. */
+const COMMAND_ALLOWLIST = new Set([
+  // read / inspect
+  'ls', 'cat', 'head', 'tail', 'wc', 'grep', 'rg', 'find', 'file', 'stat',
+  'tree', 'diff', 'pwd', 'which', 'echo', 'sort', 'uniq', 'date', 'true', 'test',
+  // project tooling (test runners execute project code — see doc comment)
+  'node', 'npm', 'pnpm', 'npx', 'yarn', 'tsc', 'vitest', 'jest',
+  'python3', 'python', 'pytest', 'go', 'cargo',
+  // file ops — every path-ish argument is workspace-checked below
+  'mkdir', 'touch', 'cp', 'mv', 'rm', 'ln', 'sed', 'awk',
+  'git',
+]);
+
+/** Interpreters whose inline-code flags would smuggle arbitrary programs past the allowlist. */
+const INTERPRETERS = new Set(['node', 'npx', 'python3', 'python']);
+const INLINE_EVAL_FLAGS = new Set(['-c', '-e', '-p', '--eval', '--print', '--input-type']);
+
+/**
+ * Validates one Bash command against the unattended policy.
+ * Returns a deny reason, or null to allow. Exported for direct testing —
+ * this is the highest-stakes pure function in the codebase.
+ */
+export function guardBashCommand(cwd: string, command: string): string | null {
+  if (SHELL_METACHARS.test(command)) {
+    return 'shell metacharacters (;|&<>`$\\) are not permitted — run one simple command per Bash call';
+  }
+
+  const tokens = command
+    .trim()
+    .split(/\s+/)
+    .map((t) => t.replace(/^['"]+|['"]+$/g, ''));
+  const head = tokens[0] ?? '';
+  if (!COMMAND_ALLOWLIST.has(head)) {
+    return `"${head}" is not on the unattended command allowlist`;
+  }
+
+  if (INTERPRETERS.has(head) && tokens.some((t) => INLINE_EVAL_FLAGS.has(t))) {
+    return 'inline code flags (-c/-e/--eval) are not permitted — write a script file inside the workspace and run that';
+  }
+
+  if (head === 'git') {
+    if (tokens.includes('push')) return 'git push is not permitted in unattended runs';
+    if (tokens.includes('--global') || tokens.includes('--system')) {
+      return 'git config outside the repository is not permitted';
+    }
+  }
+
+  // Any token that looks like a path (absolute, ~, or containing ..) must
+  // resolve inside the workspace. Relative names like "install" resolve
+  // inside cwd and pass untouched.
+  for (const t of tokens.slice(1)) {
+    if (t.startsWith('-') || t === '') continue;
+    const looksPathy = t.startsWith('/') || t.startsWith('~') || t.includes('..');
+    if (!looksPathy) continue;
+    const expanded = t.startsWith('~') ? join(homedir(), t.slice(1).replace(/^\//, '')) : t;
+    if (!isInsideWorkspace(cwd, expanded)) {
+      return `path is outside the workspace: ${t}`;
+    }
+  }
+
+  // rm gets two extra rules: never the workspace root itself, never .git —
+  // the git history *is* the crash/resume checkpoint store.
+  if (head === 'rm') {
+    for (const t of tokens.slice(1)) {
+      if (t.startsWith('-') || t === '') continue;
+      if (/(^|\/)\.git(\/|$)/.test(t)) return 'refusing to delete .git — it is the checkpoint store';
+      if (resolve(cwd, t) === resolve(cwd)) return 'refusing to delete the workspace root';
+    }
+  }
+
+  return null;
+}
 
 /** True when `p` resolves to something at or beneath `root`. */
 function isInsideWorkspace(root: string, p: string): boolean {
@@ -115,18 +201,9 @@ function buildToolGuard(cwd: string) {
     }
 
     if (toolName === 'Bash') {
-      const command = String(input.command ?? '');
-      if (FORBIDDEN_COMMAND.test(command)) {
-        return { behavior: 'deny' as const, message: 'command is not permitted in unattended runs' };
-      }
-      if (WRITEISH_COMMAND.test(command)) {
-        const targets = [...command.matchAll(/(~\/|\/)[^\s"';|&>]*/g)].map((m) => m[0]);
-        const escapes = targets.some((t) =>
-          !isInsideWorkspace(cwd, t.startsWith('~') ? join(homedir(), t.slice(1)) : t),
-        );
-        if (escapes) {
-          return { behavior: 'deny' as const, message: 'refusing to write outside the workspace' };
-        }
+      const denyReason = guardBashCommand(cwd, String(input.command ?? ''));
+      if (denyReason) {
+        return { behavior: 'deny' as const, message: denyReason };
       }
     }
 
@@ -154,6 +231,7 @@ const UNATTENDED_NOTE = [
   '- MCP servers (including ContextOS) are NOT available. Ignore any instruction to use them.',
   '- Explore with Read / Glob / Grep only, and keep exploration short — the turn budget is small.',
   '- Every path you touch must stay inside the current working directory. Prefer relative paths.',
+  '- Bash: ONE simple command per call — no pipes, no &&/;, no redirection (>), no $VAR, no `-c`/`-e` inline code. Denied commands will not work on retry; use Read/Write/Edit tools for file content instead.',
   '- The workspace may be empty; that is normal. Just create what the task asks for.',
 ].join('\n');
 
@@ -260,6 +338,12 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
       // rules stay, since they win over everything as a final backstop.
       disallowedTools: DISALLOWED_TOOLS,
       systemPrompt: `${systemPrompt}\n\n${UNATTENDED_NOTE}`,
+      // Load NO filesystem settings: the operator's global CLAUDE.md leaked
+      // into stages (its ContextOS-first rule burned a planner's entire turn
+      // budget retrying unavailable MCP tools) and it costs input tokens on
+      // every single stage. Stage context comes only from our own
+      // systemPrompt + promptText.
+      settingSources: [],
       title: stage,
       canUseTool: buildToolGuard(cwd),
     },
