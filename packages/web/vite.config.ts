@@ -6,10 +6,34 @@ import react from '@vitejs/plugin-react';
 const SERVER_PORT = Number(process.env.PORT) || 8787;
 const SERVER_ORIGIN = `http://localhost:${SERVER_PORT}`;
 
+/**
+ * A friendlier address than raw localhost. macOS (and every major browser)
+ * resolves any *.localhost name to the loopback interface per RFC 6761, so
+ * http://aiteam.localhost:5173 works with no /etc/hosts entry and no sudo.
+ */
+const HOSTNAME = 'aiteam.localhost';
+
 export default defineConfig({
-  plugins: [react()],
+  plugins: [
+    react(),
+    {
+      name: 'aiteam-friendly-url',
+      configureServer(server) {
+        server.httpServer?.once('listening', () => {
+          const port = (server.httpServer?.address() as { port: number } | null)?.port;
+          setTimeout(() => {
+            server.config.logger.info(`\n  \x1b[32m➜\x1b[0m  AI 개발팀:  \x1b[36mhttp://${HOSTNAME}:${port}/\x1b[0m\n`);
+          }, 60);
+        });
+      },
+    },
+  ],
   server: {
     port: Number(process.env.WEB_PORT) || 5173,
+    // bind to all interfaces so the named host reaches the dev server, and
+    // explicitly trust it (Vite rejects unknown Host headers otherwise)
+    host: true,
+    allowedHosts: [HOSTNAME, 'localhost'],
     proxy: {
       '/api': {
         target: SERVER_ORIGIN,

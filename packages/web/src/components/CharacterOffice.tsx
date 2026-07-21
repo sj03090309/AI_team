@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import { ROSTER, type Persona } from '../agents';
+import { ROSTER, withParticle, type Persona } from '../agents';
 import { useRunStore, type StageUiStatus } from '../store/runStore';
 import { AgentSprite, isPassingFrame, type Accessory, type Facing, type Pose } from './PixelAgent';
 
@@ -45,19 +45,94 @@ interface Mover extends Pt {
 /** Clear lanes between the wall, the two desk rows, and the front of the room. */
 const AISLES = [92, 138, 176];
 
+/** Small random offset, so no two trips trace the exact same line. */
+const jitter = (n: number) => (Math.random() - 0.5) * n;
+
 /**
- * Builds an L-shaped route through the nearest aisle so characters walk around
- * the desk rows instead of straight through them.
+ * Routes through the nearest aisle so characters walk around the desk rows
+ * instead of through them. Waypoints are deliberately offset rather than
+ * perfectly axis-aligned: a strict L-shape is what made the walking read as
+ * machinery on rails, so each leg leaves and lands slightly off-square and
+ * the corner is taken on a diagonal, like someone cutting a corner.
  */
 function routeTo(from: Pt, to: Pt): Pt[] {
-  if (Math.abs(from.y - to.y) < 8) return [to];
+  if (Math.abs(from.y - to.y) < 8) return [{ x: to.x, y: to.y + jitter(3) }];
   const mid = (from.y + to.y) / 2;
-  const aisle = AISLES.reduce((a, b) => (Math.abs(b - mid) < Math.abs(a - mid) ? b : a));
+  const aisle =
+    AISLES.reduce((a, b) => (Math.abs(b - mid) < Math.abs(a - mid) ? b : a)) + jitter(6);
   const legs: Pt[] = [];
-  if (Math.abs(from.y - aisle) > 4) legs.push({ x: from.x, y: aisle });
-  legs.push({ x: to.x, y: aisle });
+  if (Math.abs(from.y - aisle) > 4) legs.push({ x: from.x + jitter(16), y: aisle });
+  legs.push({ x: to.x + jitter(12), y: aisle });
   legs.push(to);
   return legs;
+}
+
+const STORAGE_KEY = 'aiteam.office.v1';
+/** Older snapshots start the office fresh instead of resuming a stale scene. */
+const RESUME_MAX_AGE_MS = 6 * 60 * 60_000;
+
+/** Everyone at their desk — the cold-start office. */
+function freshMovers(): Record<string, Mover> {
+  return Object.fromEntries(
+    ROSTER.map((p, idx) => [
+      p.name,
+      {
+        x: p.desk.x,
+        y: p.desk.y,
+        tx: p.desk.x,
+        ty: p.desk.y,
+        path: [] as Pt[],
+        dir: 1 as 1 | -1,
+        frame: 0,
+        step: Math.floor(Math.random() * 8),
+        accel: 0,
+        actFrame: Math.floor(Math.random() * 20),
+        // random, not idx-derived: identical phases made everyone's gait and
+        // speed wobble line up, which is a big part of the "machine" feel
+        phase: Math.random() * Math.PI * 2,
+        pauseTicks: 0,
+        intent: { kind: 'work' as IntentKind, label: '자리에 있음' },
+        waitUntil: Date.now() + 8_000 + idx * 3_000 + Math.random() * 18_000,
+      },
+    ]),
+  );
+}
+
+/**
+ * Restores the office exactly where it was left. Without this every page load
+ * reset all seven people to their desks and replayed the same opening — the
+ * office looked like it only existed while the tab was focused, instead of
+ * being a place that carries on.
+ */
+function loadMovers(): Record<string, Mover> {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return freshMovers();
+    const saved = JSON.parse(raw) as { savedAt: number; movers: Record<string, Mover> };
+    if (!saved?.movers || Date.now() - saved.savedAt > RESUME_MAX_AGE_MS) return freshMovers();
+    // The roster can change between versions — anyone missing starts at their desk.
+    const base = freshMovers();
+    const now = Date.now();
+    const restored: Record<string, Mover> = {};
+    for (const p of ROSTER) {
+      const m = saved.movers[p.name];
+      if (!m || typeof m.x !== 'number' || typeof m.y !== 'number') {
+        restored[p.name] = base[p.name];
+        continue;
+      }
+      restored[p.name] = {
+        ...base[p.name],
+        ...m,
+        path: Array.isArray(m.path) ? m.path : [],
+        // Every saved waitUntil is in the past after any real absence, which
+        // would send all seven off at the identical tick. Re-stagger.
+        waitUntil: Math.max(m.waitUntil, now + 1_200 + Math.random() * 12_000),
+      };
+    }
+    return restored;
+  } catch {
+    return freshMovers();
+  }
 }
 
 /** Different errands move at different paces — a hand-off is brisk, a coffee run is not. */
@@ -645,31 +720,32 @@ export function CharacterOffice() {
   const stateRef = useRef(stateOf);
   stateRef.current = stateOf;
 
-  const [movers, setMovers] = useState<Record<string, Mover>>(() =>
-    Object.fromEntries(
-      ROSTER.map((p, idx) => [
-        p.name,
-        {
-          x: p.desk.x,
-          y: p.desk.y,
-          tx: p.desk.x,
-          ty: p.desk.y,
-          path: [] as Pt[],
-          dir: 1 as const,
-          frame: 0,
-          step: idx * 3,
-          accel: 0,
-          actFrame: idx * 5,
-          phase: idx * 0.9,
-          pauseTicks: 0,
-          intent: { kind: 'work' as IntentKind, label: '자리에 있음' },
-          // stagger first departures wide — the office should open calm,
-          // with people already settled in, not a synchronised exodus
-          waitUntil: Date.now() + 8_000 + idx * 3_000 + Math.random() * 18_000,
-        },
-      ]),
-    ),
-  );
+  const [movers, setMovers] = useState<Record<string, Mover>>(loadMovers);
+
+  // Persist the scene so a reload resumes it instead of restarting it. Written
+  // on a slow timer (the 130ms tick would thrash localStorage) plus on the way
+  // out, which is the case that actually matters for a refresh.
+  const moversRef = useRef(movers);
+  moversRef.current = movers;
+  useEffect(() => {
+    const save = () => {
+      try {
+        localStorage.setItem(
+          STORAGE_KEY,
+          JSON.stringify({ savedAt: Date.now(), movers: moversRef.current }),
+        );
+      } catch {
+        /* private mode / quota — the office just cold-starts next time */
+      }
+    };
+    const id = setInterval(save, 2_000);
+    window.addEventListener('pagehide', save);
+    return () => {
+      clearInterval(id);
+      window.removeEventListener('pagehide', save);
+      save();
+    };
+  }, []);
 
   function decide(p: Persona, prev: Intent): { pt: Pt; intent: Intent } {
     if (prev.kind === 'handoff') return { pt: p.desk, intent: { kind: 'return', label: '자리로 돌아가는 중' } };
@@ -700,14 +776,21 @@ export function CharacterOffice() {
       { pt: WINDOW, intent: { kind: 'window', label: '창밖 보는 중' } },
       { pt: PLANT, intent: { kind: 'plant', label: '화분에 물 주는 중' } },
       { pt: BOARD, intent: { kind: 'board', label: '아이디어 정리' } },
-      { pt: { x: mate.desk.x - 28, y: mate.desk.y }, intent: { kind: 'chat', label: `${mate.role}와 얘기 중` } },
+      {
+        pt: { x: mate.desk.x - 28, y: mate.desk.y },
+        intent: { kind: 'chat', label: `${withParticle(mate.role, '과', '와')} 얘기 중` },
+      },
     ];
     // favourites get a second ticket in the draw
     const pool = options.concat(options.filter((o) => trait.favorites.includes(o.intent.kind)));
     const pick = pool[Math.floor(Math.random() * pool.length)];
-    // shared spots get a personal offset so nobody stands on the same pixel
+    // Shared spots get a personal offset so nobody stands on the same pixel,
+    // plus a little per-trip jitter — standing on an identical pixel every
+    // single visit is another thing that reads as scripted.
     const shared = pick.intent.kind !== 'chat';
-    const pt = shared ? { x: pick.pt.x + trait.spot.x, y: pick.pt.y + trait.spot.y } : pick.pt;
+    const pt = shared
+      ? { x: pick.pt.x + trait.spot.x + jitter(7), y: pick.pt.y + trait.spot.y + jitter(5) }
+      : { x: pick.pt.x + jitter(5), y: pick.pt.y + jitter(4) };
     return { pt, intent: pick.intent };
   }
 
@@ -762,10 +845,19 @@ export function CharacterOffice() {
 
           if (dist > 0.5) {
             m.accel = Math.min(1, m.accel + 0.18 + trait.pace * 0.05);
-            // only ease into the *final* leg — corners keep their pace
-            const arrive = m.path.length === 0 && dist < 18 ? Math.max(0.35, dist / 18) : 1;
-            // gentle per-person wobble so nobody glides at a constant rate
-            const wobble = 1 + Math.sin(m.step * 0.32 + m.phase) * 0.09;
+            // Smoothstep into the final leg instead of a linear ramp — a
+            // straight-line decel is the tell that something is on rails.
+            let arrive = 1;
+            if (m.path.length === 0 && dist < 22) {
+              const t = dist / 22;
+              arrive = 0.3 + 0.7 * (t * t * (3 - 2 * t));
+            }
+            // Two out-of-phase waves read as an uneven human pace; a single
+            // sine is a visibly regular pulse.
+            const wobble =
+              1 +
+              Math.sin(m.step * 0.32 + m.phase) * 0.07 +
+              Math.sin(m.step * 0.113 + m.phase * 2.3) * 0.05;
             const speed =
               BASE_STEP * (SPEED[m.intent.kind] ?? 1) * trait.pace * m.accel * arrive * wobble;
 
@@ -823,7 +915,12 @@ export function CharacterOffice() {
             // parked *and* doing something visible — drive its little animation
             m.actFrame += 1;
             m.step += 1;
-            if (m.step % 4 === 0) m.frame = m.frame === 1 ? 0 : 1;
+            // Per-person cadence: a shared `% 4` had everyone's hands moving
+            // in lockstep, which looked like one animation played seven times.
+            const beat = 3 + (Math.round(m.phase * 2) % 3);
+            if (m.step % beat === 0) m.frame = m.frame === 1 ? 0 : 1;
+            // an occasional glance away from the screen
+            if (st !== 'working' && Math.random() < 0.005) m.dir = m.dir === 1 ? -1 : 1;
           }
 
           next[p.name] = m;

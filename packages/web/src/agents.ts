@@ -118,3 +118,16 @@ export function personaFor(name: string): Persona | undefined {
 export function roleKo(name: string): string {
   return personaFor(name)?.role ?? name;
 }
+
+/**
+ * Picks the right Korean particle for `word` — the choice depends on whether
+ * the last syllable ends in a consonant (받침). Hard-coding one form gives
+ * "코딩와" instead of "코딩과", which reads as broken Korean.
+ */
+export function withParticle(word: string, withBatchim: string, withoutBatchim: string): string {
+  const last = word.trim().slice(-1);
+  const code = last.charCodeAt(0);
+  // Hangul syllables are laid out so (code - 0xac00) % 28 is the final-consonant index; 0 = none.
+  const hasBatchim = code >= 0xac00 && code <= 0xd7a3 && (code - 0xac00) % 28 !== 0;
+  return `${word}${hasBatchim ? withBatchim : withoutBatchim}`;
+}
