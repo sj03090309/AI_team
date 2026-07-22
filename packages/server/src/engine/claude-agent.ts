@@ -291,7 +291,31 @@ function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
     };
   }
 
-  writeFileSync(join(params.cwd, `${params.stage}.txt`), `[fake ${params.stage}] ${params.promptText.slice(0, 40)}\n`);
+  // Test hook: make the fake tech lead reject once, so the rework loop can be
+  // exercised without spending tokens.
+  const rejectStage = process.env.AITEAM_TEST_REJECT_STAGE;
+  if (rejectStage && params.stage === rejectStage) {
+    writeFileSync(join(params.cwd, `${params.stage}.txt`), `[fake ${params.stage}]\n`);
+    return {
+      text: '조건부 승인 — 한글 파일명 처리에 버그가 있어 수정 후 병합 필요합니다.',
+      usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 },
+      totalCostUsd: 0,
+      rateLimit: { status: 'allowed', resetsAt: null },
+      authError: false,
+      isError: false,
+      transientError: false,
+      maxTurnsReached: false,
+      errorDetail: null,
+    };
+  }
+
+  // AITEAM_TEST_BIG_DIFF makes fake stages write a diff large enough to clear
+  // the small-diff auto-approve threshold, so verification stages actually run.
+  const body =
+    process.env.AITEAM_TEST_BIG_DIFF === '1'
+      ? Array.from({ length: 40 }, (_, i) => `line ${i} of fake ${params.stage}`).join('\n')
+      : `[fake ${params.stage}] ${params.promptText.slice(0, 40)}`;
+  writeFileSync(join(params.cwd, `${params.stage}.txt`), `${body}\n`);
   return {
     text: `[fake ${params.stage}] done`,
     usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 },

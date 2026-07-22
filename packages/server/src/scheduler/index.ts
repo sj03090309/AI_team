@@ -3,6 +3,7 @@ import { getQuotaState, updateQuotaState } from '../db/quota.js';
 import { findActiveRun, listRuns, updateRunStatus } from '../db/runs.js';
 import { findNextTask, listTasks, updateTask } from '../db/tasks.js';
 import { createRun, runPipeline, type RunPipelineResult } from '../orchestrator/pipeline.js';
+import { planTask } from '../presets/compose.js';
 import { resolvePreset } from '../presets/index.js';
 import { broadcast } from '../ws/hub.js';
 
@@ -156,7 +157,9 @@ function haltAuth(taskId: string | null, runId: string | null, message: string):
 }
 
 async function runTask(task: Task): Promise<void> {
-  const preset = resolvePreset(task.preset);
+  // 'auto' composes a pipeline from the task text. Deterministic for a given
+  // prompt, so a resumed task rebuilds the identical stage list.
+  const preset = task.preset === 'auto' ? planTask(task.prompt).preset : resolvePreset(task.preset);
   if (!preset) {
     console.error(`[scheduler] task ${task.id} references unknown preset "${task.preset}"`);
     updateTask(task.id, { status: 'failed' });

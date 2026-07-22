@@ -3,7 +3,7 @@ import { z } from 'zod';
 /**
  * Artifact type discriminator shared across the pipeline.
  */
-export const artifactTypeSchema = z.enum(['plan', 'design', 'diff', 'review', 'test-result']);
+export const artifactTypeSchema = z.enum(['plan', 'design', 'diff', 'ui-diff', 'review', 'test-result', 'rework']);
 export type ArtifactType = z.infer<typeof artifactTypeSchema>;
 
 /**
@@ -84,6 +84,11 @@ export const payloadSchemaByType = {
   plan: planPayloadSchema,
   design: designPayloadSchema,
   diff: diffPayloadSchema,
+  // Same shape as 'diff'; a separate type so one fullstack run can carry a
+  // backend code artifact AND a frontend one without either shadowing the other.
+  'ui-diff': diffPayloadSchema,
   review: reviewPayloadSchema,
   'test-result': testResultPayloadSchema,
+  // Engineer's fix pass after a 반려/조건부 승인 verdict — a git diff, same shape as 'diff'.
+  rework: diffPayloadSchema,
 } as const satisfies Record<ArtifactType, z.ZodTypeAny>;

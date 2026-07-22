@@ -7,7 +7,7 @@ import { insertArtifact, listArtifactsByRun } from '../db/artifacts.js';
 import { getRun, insertRun, updateRunCurrentStage, updateRunStatus } from '../db/runs.js';
 import { runAgentStage } from '../engine/claude-agent.js';
 import { buildAgentInput, summaryCapFor, truncate, type ParentArtifactRef } from './context.js';
-import { buildDifficultyPreset, type MissionPreset } from '../presets/feature-dev.js';
+import { buildDifficultyPreset, type MissionPreset, type StageDefinition } from '../presets/feature-dev.js';
 import { assessWorkload, enforceModelPolicy, resolveModel } from '../router/index.js';
 import { recordUsage } from '../wallet/index.js';
 
@@ -70,6 +70,21 @@ const GIT_COMMIT_AUTHOR = ['-c', 'user.name=AITeam Bot', '-c', 'user.email=aitea
 
 /** Diffs at or below this many changed lines skip the review session entirely (see the quota-saver block in runPipeline). */
 const SMALL_DIFF_AUTO_APPROVE_LINES = 25;
+
+/** Types whose payload is a git diff — 'ui-diff' is the frontend's own code artifact. */
+const CODE_ARTIFACTS: ReadonlySet<ArtifactType> = new Set<ArtifactType>(['diff', 'ui-diff', 'rework']);
+
+/**
+ * Detects a tech-lead verdict that asks for changes. A run used to just STOP
+ * at "조건부 승인 — fix this bug then merge", leaving the named bug sitting in
+ * the workspace for a human to notice; unattended, nobody ever did. One
+ * automatic fix pass closes that loop. Deliberately capped at one — a
+ * review/fix ping-pong overnight is exactly how a quota disappears.
+ */
+function verdictNeedsRework(reviewText: string): boolean {
+  const head = reviewText.slice(0, 600);
+  return /반려/.test(head) || /조건부\s*승인/.test(head);
+}
 
 function git(cwd: string, args: string[]): string {
   return execFileSync('git', args, { cwd, encoding: 'utf-8' }).trim();
@@ -192,7 +207,10 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     });
   }
 
-  for (const stageDef of preset.stages) {
+  // Mutable: a rejected review appends one fix stage (see the end of the loop).
+  const stages: StageDefinition[] = [...preset.stages];
+  for (let stageIndex = 0; stageIndex < stages.length; stageIndex++) {
+    const stageDef = stages[stageIndex];
     const agent = loadAgentDefinition(stageDef.stage);
     if (!agent) {
       return failRun(runId, emit, `No agent definition found for stage "${stageDef.stage}"`);
@@ -225,7 +243,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     // Verification/planning stages always stay on Sonnet — reviewing heavy
     // work is much cheaper than producing it.
     let chosenTier = resolved.tier;
-    if (stageDef.produces === 'diff') {
+    if (CODE_ARTIFACTS.has(stageDef.produces)) {
       const spec = artifactsByType.get('plan');
       const specChars = ((spec?.payload as { summary?: string } | null)?.summary ?? '').length;
       if (assessWorkload(task, specChars) === 'heavy') chosenTier = 'opus';
@@ -266,12 +284,13 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     // threshold, auto-approve and skip the session entirely; the git
     // checkpoint still allows a human look in the morning.
     if (stageDef.produces === 'review' || stageDef.produces === 'test-result') {
-      const diffParent = parentEntries.find((p) => p.type === 'diff');
-      const patch = diffParent ? (((diffParent.payload as DiffPayload).patch ?? '') as string) : '';
-      const changedLines = patch
+      const codeParents = parentEntries.filter((p) => CODE_ARTIFACTS.has(p.type));
+      const changedLines = codeParents
+        .map((p) => ((p.payload as DiffPayload).patch ?? '') as string)
+        .join('\n')
         .split('\n')
         .filter((l) => /^\+(?!\+\+)|^-(?!--)/.test(l)).length;
-      if (diffParent && changedLines > 0 && changedLines <= SMALL_DIFF_AUTO_APPROVE_LINES) {
+      if (codeParents.length > 0 && changedLines > 0 && changedLines <= SMALL_DIFF_AUTO_APPROVE_LINES) {
         const artifactId = randomUUID();
         const skipped = stageDef.produces === 'review' ? '리뷰' : 'QA';
         const payload = {
@@ -447,7 +466,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
 
     const softNote = softStop ? '\n\n(턴 제한에 도달해 여기까지 진행했어요)' : '';
     const payload: unknown =
-      stageDef.produces === 'diff'
+      CODE_ARTIFACTS.has(stageDef.produces)
         ? ({
             summary: (result.text ? truncate(result.text) : `${filesChanged.length} file(s) changed`) + softNote,
             baseSha,
@@ -494,6 +513,32 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
       status: 'completed',
       completedAt: new Date().toISOString(),
     });
+
+    // Close the review loop: if the tech lead asked for changes, hand the
+    // findings straight back to the engineer who wrote the code instead of
+    // ending the run with a known bug still in the workspace.
+    if (
+      stageDef.produces === 'review' &&
+      !artifactsByType.has('rework') &&
+      !stages.some((s) => s.produces === 'rework') &&
+      verdictNeedsRework(((payload as { summary?: string }).summary ?? ''))
+    ) {
+      const codeStage =
+        stages.find((s) => s.produces === 'diff') ?? stages.find((s) => s.produces === 'ui-diff');
+      if (codeStage) {
+        const consumes: ArtifactType[] = ['review'];
+        if (artifactsByType.has('diff')) consumes.push('diff');
+        if (artifactsByType.has('ui-diff')) consumes.push('ui-diff');
+        stages.push({
+          stage: codeStage.stage,
+          consumes,
+          produces: 'rework',
+          permissionMode: 'acceptEdits',
+          maxTurns: 24,
+        });
+        console.log(`[pipeline] 리뷰가 수정을 요구 — "${codeStage.stage}"에게 재작업 1회 배정`);
+      }
+    }
   }
 
   updateRunCurrentStage(runId, null);

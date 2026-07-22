@@ -1,6 +1,13 @@
 import { useEffect, useState } from 'react';
 import type { TaskStatus } from '@aiteam/shared';
-import { createTask, getWorkspaces, removeTask, type WorkspaceOptions } from '../api/client';
+import {
+  createTask,
+  getWorkspaces,
+  previewPlan,
+  removeTask,
+  type PlanPreview,
+  type WorkspaceOptions,
+} from '../api/client';
 import { useRunStore } from '../store/runStore';
 
 /** Sentinel select value that reveals the manual path input. */
@@ -30,9 +37,16 @@ const STATUS_LABEL: Record<TaskStatus, string> = {
  * which team members handle the task.
  */
 const PRESET_KO: Record<string, { label: string; flow: string }> = {
-  'feature-dev': { label: '기능 개발', flow: 'PM → 백엔드 → QA → 테크리드' },
-  'frontend-dev': { label: 'UI 개발', flow: 'PM → 디자이너 → 프론트엔드 → 테크리드' },
-  'build-fix': { label: '빌드/설정 수리', flow: 'PM → 데브옵스 → 테크리드' },
+  auto: { label: '자동 (권장)', flow: '작업 내용을 보고 팀을 알아서 배정해요' },
+  'feature-dev': { label: '기능 개발 (고정)', flow: 'PM → 백엔드 → QA → 테크리드' },
+  'frontend-dev': { label: 'UI 개발 (고정)', flow: 'PM → 디자이너 → 프론트엔드 → 테크리드' },
+  'build-fix': { label: '빌드/설정 수리 (고정)', flow: 'PM → 데브옵스 → 테크리드' },
+};
+
+/** Korean labels for the auto-assigned stage names shown in the preview. */
+const STAGE_KO: Record<string, string> = {
+  pm: 'PM', designer: '디자이너', backend: '백엔드',
+  frontend: '프론트엔드', qa: 'QA', techlead: '테크리드', devops: '데브옵스',
 };
 
 /**
@@ -81,7 +95,28 @@ export function TaskQueue() {
     };
   }, []);
 
-  const effectivePreset = preset || presets[0]?.name || '';
+  const effectivePreset = preset || 'auto';
+
+  // Live "who will work on this" preview. Automatic assignment shouldn't be a
+  // black box — the operator sees the team before queueing. Debounced because
+  // it fires on every keystroke in the prompt box.
+  const [plan, setPlan] = useState<PlanPreview | null>(null);
+  useEffect(() => {
+    if (effectivePreset !== 'auto' || !prompt.trim()) {
+      setPlan(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      previewPlan(prompt.trim())
+        .then((p) => !cancelled && setPlan(p))
+        .catch(() => !cancelled && setPlan(null));
+    }, 350);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [prompt, effectivePreset]);
 
   async function handleAdd() {
     if (!prompt.trim()) {
@@ -162,14 +197,23 @@ export function TaskQueue() {
             onChange={(e) => setPreset(e.target.value)}
             disabled={submitting}
           >
+            <option value="auto">{PRESET_KO.auto.label}</option>
             {presets.map((p) => (
               <option key={p.name} value={p.name}>
                 {PRESET_KO[p.name]?.label ?? p.name}
               </option>
             ))}
           </select>
-          {PRESET_KO[effectivePreset] && (
-            <span className="text-[11px] text-slate-500">{PRESET_KO[effectivePreset].flow}</span>
+          {effectivePreset === 'auto' ? (
+            <span className="text-[11px] text-slate-500">
+              {plan
+                ? `${plan.stages.map((s) => STAGE_KO[s] ?? s).join(' → ')}`
+                : PRESET_KO.auto.flow}
+            </span>
+          ) : (
+            PRESET_KO[effectivePreset] && (
+              <span className="text-[11px] text-slate-500">{PRESET_KO[effectivePreset].flow}</span>
+            )
           )}
         </div>
 

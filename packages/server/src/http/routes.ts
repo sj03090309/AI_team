@@ -13,6 +13,7 @@ import { findActiveRun, getRun, updateRunStatus } from '../db/runs.js';
 import { deleteTask, insertTask, listRecentWorkspaces, listTasks, updateTask } from '../db/tasks.js';
 import { createRun, runPipeline } from '../orchestrator/pipeline.js';
 import { featureDevPreset } from '../presets/feature-dev.js';
+import { planTask } from '../presets/compose.js';
 import { listPresets, resolvePreset } from '../presets/index.js';
 import { discoverWorkspaces } from '../workspaces/discover.js';
 import { broadcast } from '../ws/hub.js';
@@ -180,9 +181,12 @@ export function registerHttpRoutes(app: FastifyInstance): void {
       return reply.code(400).send({ error: 'Invalid request body', issues: parsed.error.issues });
     }
 
-    const presetName = parsed.data.preset ?? featureDevPreset.name;
-    const preset = resolvePreset(presetName);
-    if (!preset) {
+    // 'auto' (the default) means the runner picks the pipeline itself from
+    // the task text — the operator shouldn't have to know whether their ask
+    // is a UI job, a backend job, or both. Stored as 'auto' so the scheduler
+    // re-derives the same pipeline deterministically on resume.
+    const presetName = parsed.data.preset ?? 'auto';
+    if (presetName !== 'auto' && !resolvePreset(presetName)) {
       return reply.code(400).send({ error: `Unknown preset "${presetName}"` });
     }
 
@@ -195,7 +199,7 @@ export function registerHttpRoutes(app: FastifyInstance): void {
       id: randomUUID(),
       title: parsed.data.title,
       prompt: parsed.data.prompt,
-      preset: preset.name,
+      preset: presetName,
       workspacePath: parsed.data.workspacePath,
       priority: parsed.data.priority,
     });
@@ -214,6 +218,24 @@ export function registerHttpRoutes(app: FastifyInstance): void {
 
   app.get('/api/tasks', async () => {
     return { tasks: listTasks() };
+  });
+
+  /**
+   * Live preview of the pipeline 'auto' would build for a given prompt, so
+   * the form can show which teammates will work on it before it's queued —
+   * automatic shouldn't mean opaque.
+   */
+  app.post('/api/plan-preview', async (request, reply) => {
+    const body = request.body as { prompt?: unknown };
+    const prompt = typeof body?.prompt === 'string' ? body.prompt.trim() : '';
+    if (!prompt) return reply.code(400).send({ error: 'prompt is required' });
+    const plan = planTask(prompt);
+    return {
+      kind: plan.kind,
+      size: plan.size,
+      reason: plan.reason,
+      stages: plan.preset.stages.map((s) => s.stage),
+    };
   });
 
   /**

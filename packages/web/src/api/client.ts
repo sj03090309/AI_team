@@ -140,6 +140,26 @@ export async function removeTask(id: string): Promise<void> {
   }
 }
 
+// --- auto pipeline preview ---
+
+export interface PlanPreview {
+  kind: 'ui' | 'backend' | 'fullstack' | 'build';
+  size: 'small' | 'medium' | 'large';
+  reason: string;
+  stages: string[];
+}
+
+/** POST /api/plan-preview — which teammates 'auto' would assign to this prompt. */
+export async function previewPlan(prompt: string): Promise<PlanPreview> {
+  const res = await fetch(`${API_BASE}/plan-preview`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ prompt }),
+  });
+  if (!res.ok) throw new Error(`Failed to preview plan (HTTP ${res.status})`);
+  return (await res.json()) as PlanPreview;
+}
+
 // --- workspace pick-list ---
 
 export interface WorkspaceOption {
