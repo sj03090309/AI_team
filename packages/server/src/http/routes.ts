@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { taskStatusSchema, type WsEvent } from '@aiteam/shared';
@@ -10,10 +10,11 @@ import { listArtifactsByRun } from '../db/artifacts.js';
 import { listLedgerByRun } from '../db/ledger.js';
 import { getQuotaState } from '../db/quota.js';
 import { findActiveRun, getRun, updateRunStatus } from '../db/runs.js';
-import { deleteTask, insertTask, listTasks, updateTask } from '../db/tasks.js';
+import { deleteTask, insertTask, listRecentWorkspaces, listTasks, updateTask } from '../db/tasks.js';
 import { createRun, runPipeline } from '../orchestrator/pipeline.js';
 import { featureDevPreset } from '../presets/feature-dev.js';
 import { listPresets, resolvePreset } from '../presets/index.js';
+import { discoverWorkspaces } from '../workspaces/discover.js';
 import { broadcast } from '../ws/hub.js';
 
 const createRunBodySchema = z.object({
@@ -30,6 +31,12 @@ const createTaskBodySchema = z.object({
   workspacePath: z.string().min(1, 'workspacePath is required'),
   priority: z.number().optional(),
 });
+
+/** "~/projects/app" form for display — full absolute paths are noisy in a list. */
+function toDisplayPath(p: string): string {
+  const home = homedir();
+  return p.startsWith(home) ? `~${p.slice(home.length)}` : p;
+}
 
 /**
  * A task's workspacePath is where unattended agents will write files and where
@@ -207,6 +214,31 @@ export function registerHttpRoutes(app: FastifyInstance): void {
 
   app.get('/api/tasks', async () => {
     return { tasks: listTasks() };
+  });
+
+  /**
+   * Workspace pick-list for the task form: previously used paths + git repos
+   * discovered under the home directory, so a path never has to be hunted
+   * down and typed by hand.
+   *
+   * Loopback-only: the server binds all interfaces (for IPv6 localhost), and
+   * enumerating someone's project folders is not something a device on the
+   * same Wi-Fi should be able to do.
+   */
+  app.get('/api/workspaces', async (request, reply) => {
+    const ip = request.ip;
+    const isLoopback = ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
+    if (!isLoopback) {
+      return reply.code(403).send({ error: 'workspace listing is available on this machine only' });
+    }
+
+    const recent = listRecentWorkspaces().filter((p) => existsSync(join(p, '.git')));
+    const recentSet = new Set(recent);
+    const discovered = discoverWorkspaces().filter((w) => !recentSet.has(w.path));
+    return {
+      recent: recent.map((p) => ({ path: p, name: basename(p), display: toDisplayPath(p) })),
+      discovered: discovered.map(({ path, name, display }) => ({ path, name, display })),
+    };
   });
 
   // --- M8: quota / sleep state (read-only snapshot for the dashboard) ---

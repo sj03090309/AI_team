@@ -1,7 +1,12 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { TaskStatus } from '@aiteam/shared';
-import { createTask, removeTask } from '../api/client';
+import { createTask, getWorkspaces, removeTask, type WorkspaceOptions } from '../api/client';
 import { useRunStore } from '../store/runStore';
+
+/** Sentinel select value that reveals the manual path input. */
+const MANUAL = '__manual__';
+/** Remembers the last picked folder so the next task defaults to it. */
+const LAST_WORKSPACE_KEY = 'aiteam.lastWorkspace';
 
 const STATUS_DOT: Record<TaskStatus, string> = {
   pending: 'bg-slate-500',
@@ -50,6 +55,32 @@ export function TaskQueue() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Folder pick-list: previously used paths + git repos found under home, so
+  // an absolute path never has to be hunted down and typed by hand.
+  const [workspaces, setWorkspaces] = useState<WorkspaceOptions>({ recent: [], discovered: [] });
+  const [manualPath, setManualPath] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    getWorkspaces()
+      .then((options) => {
+        if (cancelled) return;
+        setWorkspaces(options);
+        // Default to the last folder used, else the most recent/active one.
+        const remembered = localStorage.getItem(LAST_WORKSPACE_KEY);
+        const all = [...options.recent, ...options.discovered];
+        const preferred = all.find((w) => w.path === remembered) ?? all[0];
+        if (preferred) setWorkspacePath((current) => current || preferred.path);
+      })
+      .catch(() => {
+        // Discovery is a convenience — fall back to typing the path.
+        if (!cancelled) setManualPath(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const effectivePreset = preset || presets[0]?.name || '';
 
   async function handleAdd() {
@@ -58,7 +89,7 @@ export function TaskQueue() {
       return;
     }
     if (!workspacePath.trim()) {
-      setError('workspace 경로를 입력하세요.');
+      setError('작업 폴더를 선택하세요.');
       return;
     }
     setSubmitting(true);
@@ -71,9 +102,12 @@ export function TaskQueue() {
         workspacePath: workspacePath.trim(),
         priority: priority ? Number(priority) : undefined,
       });
+      // Keep the folder selected — queueing several tasks against one project
+      // is the normal case, and re-picking it every time is the annoyance
+      // this picker exists to remove.
+      localStorage.setItem(LAST_WORKSPACE_KEY, workspacePath.trim());
       setTitle('');
       setPrompt('');
-      setWorkspacePath('');
       setPriority('');
       await loadTasks();
     } catch (err) {
@@ -148,14 +182,75 @@ export function TaskQueue() {
         />
 
         <div className="flex flex-wrap items-center gap-2">
-          <input
-            className="field flex-1 font-mono text-xs"
-            placeholder="작업 폴더 절대경로 (git 저장소)"
-            value={workspacePath}
-            onChange={(e) => setWorkspacePath(e.target.value)}
-            disabled={submitting}
-          />
-          <button type="button" className="btn-primary" onClick={handleAdd} disabled={submitting}>
+          <label className="text-[11px] text-slate-500" htmlFor="workspace-select">
+            작업 폴더
+          </label>
+
+          {manualPath ? (
+            <input
+              id="workspace-select"
+              className="field min-w-0 flex-1 font-mono text-xs"
+              placeholder="작업 폴더 절대경로 (git 저장소)"
+              value={workspacePath}
+              onChange={(e) => setWorkspacePath(e.target.value)}
+              disabled={submitting}
+              autoFocus
+            />
+          ) : (
+            <select
+              id="workspace-select"
+              className="field min-w-0 flex-1"
+              value={workspacePath}
+              onChange={(e) => {
+                if (e.target.value === MANUAL) {
+                  setManualPath(true);
+                  setWorkspacePath('');
+                  return;
+                }
+                setWorkspacePath(e.target.value);
+              }}
+              disabled={submitting}
+            >
+              {workspaces.recent.length === 0 && workspaces.discovered.length === 0 && (
+                <option value="">프로젝트를 찾는 중…</option>
+              )}
+              {workspaces.recent.length > 0 && (
+                <optgroup label="최근 사용">
+                  {workspaces.recent.map((w) => (
+                    <option key={w.path} value={w.path}>
+                      {w.name} — {w.display}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {workspaces.discovered.length > 0 && (
+                <optgroup label="내 프로젝트">
+                  {workspaces.discovered.map((w) => (
+                    <option key={w.path} value={w.path}>
+                      {w.name} — {w.display}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              <option value={MANUAL}>직접 입력…</option>
+            </select>
+          )}
+
+          {manualPath && (
+            <button
+              type="button"
+              className="btn-ghost shrink-0"
+              onClick={() => {
+                setManualPath(false);
+                setWorkspacePath(workspaces.recent[0]?.path ?? workspaces.discovered[0]?.path ?? '');
+              }}
+              disabled={submitting}
+            >
+              목록에서 고르기
+            </button>
+          )}
+
+          <button type="button" className="btn-primary shrink-0" onClick={handleAdd} disabled={submitting}>
             {submitting ? '추가 중…' : '큐에 추가'}
           </button>
         </div>

@@ -21,7 +21,11 @@ await app.register(websocket);
 const webDist = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'web', 'dist');
 const serveWeb = existsSync(join(webDist, 'index.html'));
 if (serveWeb) {
-  await app.register(fastifyStatic, { root: webDist, wildcard: false });
+  // NOTE: `wildcard: false` here was a real bug — it registers a route per
+  // file at boot, so after any rebuild the new hashed asset names 404 until
+  // the server is restarted. The default wildcard resolves from disk per
+  // request. Explicit /api/* routes are more specific, so they still win.
+  await app.register(fastifyStatic, { root: webDist });
 }
 
 app.get('/api/health', async () => {

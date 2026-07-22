@@ -140,6 +140,27 @@ export async function removeTask(id: string): Promise<void> {
   }
 }
 
+// --- workspace pick-list ---
+
+export interface WorkspaceOption {
+  path: string;
+  name: string;
+  /** "~/projects/app" — compact form for the list. */
+  display: string;
+}
+
+export interface WorkspaceOptions {
+  recent: WorkspaceOption[];
+  discovered: WorkspaceOption[];
+}
+
+/** GET /api/workspaces — recently used paths + git repos found under home. */
+export async function getWorkspaces(): Promise<WorkspaceOptions> {
+  const res = await fetch(`${API_BASE}/workspaces`);
+  if (!res.ok) throw new Error(`Failed to fetch workspaces (HTTP ${res.status})`);
+  return (await res.json()) as WorkspaceOptions;
+}
+
 // --- M8/M9 quota ---
 
 /** GET /api/quota — current rate-limit window + sleep state snapshot. */

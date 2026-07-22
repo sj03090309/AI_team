@@ -83,6 +83,22 @@ export function listTasks(): Task[] {
   return rows.map(rowToTask);
 }
 
+/**
+ * Distinct workspace paths this queue has used, most recently first — the
+ * "내가 쓰던 프로젝트" quick-picks in the task form, so a returning path
+ * never has to be typed twice.
+ */
+export function listRecentWorkspaces(limit = 8): string[] {
+  const rows = getDb()
+    .prepare(
+      `SELECT workspace_path, MAX(created_at) AS last_used
+         FROM tasks GROUP BY workspace_path
+         ORDER BY last_used DESC LIMIT ?`,
+    )
+    .all(limit) as Array<{ workspace_path: string }>;
+  return rows.map((r) => r.workspace_path);
+}
+
 export interface UpdateTaskInput {
   title?: string;
   priority?: number;
