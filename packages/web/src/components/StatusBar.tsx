@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { roleKo } from '../agents';
+import { usePageVisible } from '../usePageVisible';
 import { useRunStore, type StageUiStatus } from '../store/runStore';
 
 const STAGE_LABEL: Record<StageUiStatus, string> = {
@@ -17,10 +18,14 @@ const STAGE_DOT: Record<StageUiStatus, string> = {
 
 function useNow(ms = 1000): number {
   const [now, setNow] = useState(() => Date.now());
+  const visible = usePageVisible();
   useEffect(() => {
+    // No point ticking a countdown nobody can see; re-sync on return.
+    if (!visible) return;
+    setNow(Date.now());
     const id = setInterval(() => setNow(Date.now()), ms);
     return () => clearInterval(id);
-  }, [ms]);
+  }, [ms, visible]);
   return now;
 }
 

@@ -6,6 +6,7 @@ import fastifyStatic from '@fastify/static';
 import websocket from '@fastify/websocket';
 import { config } from './config.js';
 import { getDb } from './db/index.js';
+import { registerLoopbackGuard } from './http/loopback.js';
 import { registerHttpRoutes } from './http/routes.js';
 import { startScheduler } from './scheduler/index.js';
 import { registerClient } from './ws/hub.js';
@@ -27,6 +28,10 @@ if (serveWeb) {
   // request. Explicit /api/* routes are more specific, so they still win.
   await app.register(fastifyStatic, { root: webDist });
 }
+
+// Before anything else: this API can make the host run code, so it is
+// restricted to this machine unless explicitly opened.
+registerLoopbackGuard(app);
 
 app.get('/api/health', async () => {
   // Touch the DB connection so schema.sql is applied on boot.

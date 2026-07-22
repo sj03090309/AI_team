@@ -30,9 +30,12 @@ export default defineConfig({
   ],
   server: {
     port: Number(process.env.WEB_PORT) || 5173,
-    // bind to all interfaces so the named host reaches the dev server, and
-    // explicitly trust it (Vite rejects unknown Host headers otherwise)
-    host: true,
+    // Loopback only. `host: true` put the dev server on every LAN interface,
+    // which matters because Vite's esbuild dev endpoint lets any origin that
+    // can reach it read source files. *.localhost resolves to 127.0.0.1, so
+    // the friendly hostname still works; allowedHosts just tells Vite to
+    // trust that Host header.
+    host: '127.0.0.1',
     allowedHosts: [HOSTNAME, 'localhost'],
     proxy: {
       '/api': {

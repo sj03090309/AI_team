@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { ROSTER, withParticle, type Persona } from '../agents';
+import { usePageVisible } from '../usePageVisible';
 import { useRunStore, type StageUiStatus } from '../store/runStore';
 import { AgentSprite, isPassingFrame, type Accessory, type Facing, type Pose } from './PixelAgent';
 
@@ -750,6 +751,7 @@ export function CharacterOffice() {
   stateRef.current = stateOf;
 
   const [movers, setMovers] = useState<Record<string, Mover>>(loadMovers);
+  const visible = usePageVisible();
 
   // Persist the scene so a reload resumes it instead of restarting it. Written
   // on a slow timer (the 130ms tick would thrash localStorage) plus on the way
@@ -767,14 +769,14 @@ export function CharacterOffice() {
         /* private mode / quota — the office just cold-starts next time */
       }
     };
-    const id = setInterval(save, 2_000);
+    const id = visible ? setInterval(save, 2_000) : undefined;
     window.addEventListener('pagehide', save);
     return () => {
-      clearInterval(id);
+      if (id) clearInterval(id);
       window.removeEventListener('pagehide', save);
       save();
     };
-  }, []);
+  }, [visible]);
 
   function decide(p: Persona, prev: Intent): { pt: Pt; intent: Intent } {
     if (prev.kind === 'handoff') return { pt: p.desk, intent: { kind: 'return', label: '자리로 돌아가는 중' } };
@@ -824,6 +826,30 @@ export function CharacterOffice() {
   }
 
   useEffect(() => {
+    // The office is decoration. While the tab is hidden there is nothing to
+    // animate for, so the timer stops entirely rather than computing seven
+    // people's movement 7.7x a second all night.
+    if (!visible) return;
+
+    // Everyone's waitUntil is wall-clock, so after a long hidden stretch they
+    // are all overdue and would set off on the same tick. Re-stagger first —
+    // the same synchronised-exodus problem the localStorage restore has.
+    setMovers((prev) => {
+      const now = Date.now();
+      let changed = false;
+      const next: Record<string, Mover> = {};
+      for (const p of ROSTER) {
+        const m = prev[p.name];
+        if (m.waitUntil < now) {
+          next[p.name] = { ...m, waitUntil: now + 800 + Math.random() * 9_000 };
+          changed = true;
+        } else {
+          next[p.name] = m;
+        }
+      }
+      return changed ? next : prev;
+    });
+
     const id = setInterval(() => {
       const now = Date.now();
       setMovers((prev) => {
@@ -976,7 +1002,7 @@ export function CharacterOffice() {
       });
     }, TICK);
     return () => clearInterval(id);
-  }, []);
+  }, [visible]);
 
   const lastArtifact = artifacts[artifacts.length - 1];
   const [bubble, setBubble] = useState<{ agent: string; text: string } | null>(null);

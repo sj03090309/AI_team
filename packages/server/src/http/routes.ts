@@ -281,19 +281,10 @@ export function registerHttpRoutes(app: FastifyInstance): void {
   /**
    * Workspace pick-list for the task form: previously used paths + git repos
    * discovered under the home directory, so a path never has to be hunted
-   * down and typed by hand.
-   *
-   * Loopback-only: the server binds all interfaces (for IPv6 localhost), and
-   * enumerating someone's project folders is not something a device on the
-   * same Wi-Fi should be able to do.
+   * down and typed by hand. (Loopback-only, like the whole API — see
+   * http/loopback.ts.)
    */
-  app.get('/api/workspaces', async (request, reply) => {
-    const ip = request.ip;
-    const isLoopback = ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
-    if (!isLoopback) {
-      return reply.code(403).send({ error: 'workspace listing is available on this machine only' });
-    }
-
+  app.get('/api/workspaces', async () => {
     const recent = listRecentWorkspaces().filter((p) => existsSync(join(p, '.git')));
     const recentSet = new Set(recent);
     const discovered = discoverWorkspaces().filter((w) => !recentSet.has(w.path));

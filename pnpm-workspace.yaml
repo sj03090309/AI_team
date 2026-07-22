@@ -5,3 +5,11 @@ packages:
 allowBuilds:
   better-sqlite3: true
   esbuild: true
+
+# Security: patched versions of transitive deps flagged by `pnpm audit`.
+# Scoped per consumer so each stays on its own major line — a bare
+# ">=3.1.4" would let ajv jump to fast-uri 4.x and break it.
+overrides:
+  ajv>fast-uri: '^3.1.4'
+  '@fastify/ajv-compiler>fast-uri': '^3.1.4'
+  fast-json-stringify>fast-uri: '^4.1.1'
