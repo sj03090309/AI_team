@@ -74,6 +74,7 @@ function runMigrationsWithBackup(database: Database.Database): void {
   const pending: Array<(d: Database.Database) => void> = [];
   if (needsPausedMigration(database)) pending.push(migrateRunsStatusAddPaused);
   if (needsCurrentStageMigration(database)) pending.push(migrateRunsAddCurrentStage);
+  if (needsParentTaskMigration(database)) pending.push(migrateTasksAddParentTaskId);
   if (pending.length === 0) return;
 
   // Only snapshot when a migration will actually run — not on every boot.
@@ -93,6 +94,18 @@ function needsPausedMigration(database: Database.Database): boolean {
     .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'runs'")
     .get() as { sql: string } | undefined;
   return row != null && !row.sql.includes("'paused'");
+}
+
+/** M10: `tasks.parent_task_id` links a follow-up task to the task it continues. */
+function migrateTasksAddParentTaskId(database: Database.Database): void {
+  const columns = database.prepare('PRAGMA table_info(tasks)').all() as Array<{ name: string }>;
+  if (columns.some((c) => c.name === 'parent_task_id')) return;
+  database.exec('ALTER TABLE tasks ADD COLUMN parent_task_id TEXT');
+}
+
+function needsParentTaskMigration(database: Database.Database): boolean {
+  const columns = database.prepare('PRAGMA table_info(tasks)').all() as Array<{ name: string }>;
+  return columns.length > 0 && !columns.some((c) => c.name === 'parent_task_id');
 }
 
 function needsCurrentStageMigration(database: Database.Database): boolean {

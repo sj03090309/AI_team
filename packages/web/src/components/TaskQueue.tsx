@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { TaskStatus } from '@aiteam/shared';
 import {
+  createFollowUp,
   createTask,
   getWorkspaces,
   previewPlan,
@@ -74,6 +75,10 @@ export function TaskQueue() {
   const [workspaces, setWorkspaces] = useState<WorkspaceOptions>({ recent: [], discovered: [] });
   const [manualPath, setManualPath] = useState(false);
 
+  // "기능 추가": which finished task the inline follow-up box is open for.
+  const [followUpFor, setFollowUpFor] = useState<string | null>(null);
+  const [followUpText, setFollowUpText] = useState('');
+
   useEffect(() => {
     let cancelled = false;
     getWorkspaces()
@@ -144,6 +149,22 @@ export function TaskQueue() {
       setTitle('');
       setPrompt('');
       setPriority('');
+      await loadTasks();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleFollowUp(taskId: string) {
+    if (!followUpText.trim()) return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      await createFollowUp(taskId, followUpText.trim());
+      setFollowUpFor(null);
+      setFollowUpText('');
       await loadTasks();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -307,13 +328,31 @@ export function TaskQueue() {
           <p className="px-5 py-6 text-center text-xs text-slate-500">큐가 비어 있어요.</p>
         )}
         {tasks.map((task) => (
-          <div key={task.id} className="group flex items-center gap-3 px-5 py-2.5 text-sm">
+          <div key={task.id} className="group px-5 py-2.5 text-sm">
+            <div className="flex items-center gap-3">
             <span className={`h-2 w-2 shrink-0 rounded-full ${STATUS_DOT[task.status]}`} title={STATUS_LABEL[task.status]} />
             <div className="min-w-0 flex-1">
-              <div className="truncate text-slate-200">{task.title || task.prompt.slice(0, 60)}</div>
+              <div className="truncate text-slate-200">
+                {task.parentTaskId && <span className="mr-1 text-violet-300/70">↳</span>}
+                {task.title || task.prompt.slice(0, 60)}
+              </div>
               <div className="truncate font-mono text-[11px] text-slate-600">{task.workspacePath}</div>
             </div>
             <span className="shrink-0 text-[11px] text-slate-500">{STATUS_LABEL[task.status]}</span>
+            {/* Finished work can be extended: the result is remembered, so a
+                new feature starts with the previous context already attached. */}
+            {task.status === 'completed' && (
+              <button
+                type="button"
+                className="btn-ghost shrink-0"
+                onClick={() => {
+                  setFollowUpFor(followUpFor === task.id ? null : task.id);
+                  setFollowUpText('');
+                }}
+              >
+                기능 추가
+              </button>
+            )}
             <button
               type="button"
               className="shrink-0 text-[11px] text-slate-600 opacity-0 transition hover:text-red-400 group-hover:opacity-100"
@@ -321,6 +360,28 @@ export function TaskQueue() {
             >
               삭제
             </button>
+            </div>
+
+            {followUpFor === task.id && (
+              <div className="mt-2.5 flex flex-wrap items-start gap-2 border-l-2 border-violet-400/30 pl-3">
+                <textarea
+                  className="field min-h-[52px] flex-1 resize-y text-[13px]"
+                  placeholder="이 결과물에 어떤 기능을 더 넣을까요? (이전 작업 내용은 자동으로 전달돼요)"
+                  value={followUpText}
+                  onChange={(e) => setFollowUpText(e.target.value)}
+                  disabled={submitting}
+                  autoFocus
+                />
+                <button
+                  type="button"
+                  className="btn-primary shrink-0"
+                  onClick={() => handleFollowUp(task.id)}
+                  disabled={submitting || !followUpText.trim()}
+                >
+                  {submitting ? '추가 중…' : '이어서 작업'}
+                </button>
+              </div>
+            )}
           </div>
         ))}
       </div>

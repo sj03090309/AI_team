@@ -224,3 +224,21 @@ export async function dismissBacklogItem(id: string): Promise<void> {
   const res = await fetch(`${API_BASE}/backlog/${id}/dismiss`, { method: 'POST' });
   if (!res.ok) throw new Error(`Failed to dismiss item (HTTP ${res.status})`);
 }
+
+/**
+ * POST /api/tasks/:id/follow-up — queue a new feature on top of a finished
+ * task's result. The server prepends the earlier request, the files it
+ * produced, and the last review verdict, so the team extends the existing
+ * work instead of starting over.
+ */
+export async function createFollowUp(taskId: string, prompt: string): Promise<Task> {
+  const res = await fetch(`${API_BASE}/tasks/${taskId}/follow-up`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ prompt }),
+  });
+  if (!res.ok) {
+    throw new Error(await parseErrorMessage(res, `Failed to create follow-up (HTTP ${res.status})`));
+  }
+  return (await res.json()) as Task;
+}

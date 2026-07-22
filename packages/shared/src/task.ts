@@ -23,6 +23,12 @@ export interface Task {
   status: TaskStatus;
   /** The most recent run this task kicked off, if any. */
   runId: string | null;
+  /**
+   * Set when this task continues an earlier one ("이어서 작업"): the finished
+   * task whose result it builds on. Lets the UI show a chain, and marks the
+   * prompt as a follow-up rather than a from-scratch build.
+   */
+  parentTaskId: string | null;
   createdAt: string;
   updatedAt: string;
 }

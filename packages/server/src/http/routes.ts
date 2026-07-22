@@ -11,7 +11,8 @@ import { getBacklogItem, listBacklog, updateBacklogStatus } from '../db/backlog.
 import { listLedgerByRun } from '../db/ledger.js';
 import { getQuotaState } from '../db/quota.js';
 import { findActiveRun, getRun, updateRunStatus } from '../db/runs.js';
-import { deleteTask, insertTask, listRecentWorkspaces, listTasks, updateTask } from '../db/tasks.js';
+import { deleteTask, getTask, insertTask, listRecentWorkspaces, listTasks, updateTask } from '../db/tasks.js';
+import { buildFollowUpPrompt } from '../orchestrator/followup.js';
 import { createRun, runPipeline } from '../orchestrator/pipeline.js';
 import { featureDevPreset } from '../presets/feature-dev.js';
 import { planTask } from '../presets/compose.js';
@@ -69,6 +70,11 @@ function validateWorkspacePath(p: string): string | null {
   }
   return null;
 }
+
+const followUpBodySchema = z.object({
+  prompt: z.string().min(1, '추가할 내용을 입력하세요'),
+  title: z.string().optional(),
+});
 
 const ownerProfileSchema = z.object({
   principles: z
@@ -275,6 +281,46 @@ export function registerHttpRoutes(app: FastifyInstance): void {
       recent: recent.map((p) => ({ path: p, name: basename(p), display: toDisplayPath(p) })),
       discovered: discovered.map(({ path, name, display }) => ({ path, name, display })),
     };
+  });
+
+  /**
+   * "이어서 작업": add a new feature on top of a finished task's result.
+   *
+   * The workspace still holds the code, but a bare prompt like "알림 기능도
+   * 넣어줘" reads as a fresh project — so the previous request, the files it
+   * produced, and the last review verdict are prepended as context. Runs in
+   * the same workspace, and links back via parentTaskId.
+   */
+  app.post('/api/tasks/:id/follow-up', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const parsed = followUpBodySchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'Invalid request body', issues: parsed.error.issues });
+    }
+
+    const parent = getTask(id);
+    if (!parent) return reply.code(404).send({ error: `Task "${id}" not found` });
+
+    const workspaceError = validateWorkspacePath(parent.workspacePath);
+    if (workspaceError) return reply.code(400).send({ error: workspaceError });
+
+    const task = insertTask({
+      id: randomUUID(),
+      title: parsed.data.title?.trim() || `${parent.title || '이전 작업'} — 이어서`,
+      prompt: buildFollowUpPrompt(parent, parsed.data.prompt),
+      preset: 'auto',
+      workspacePath: parent.workspacePath,
+      parentTaskId: parent.id,
+    });
+
+    broadcast({
+      type: 'task-queued',
+      taskId: task.id,
+      title: task.title,
+      status: task.status,
+      createdAt: task.createdAt,
+    });
+    return reply.code(201).send(task);
   });
 
   // --- improvement backlog: what to come back and fix later ---

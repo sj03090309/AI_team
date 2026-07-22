@@ -11,6 +11,7 @@ interface TaskRow {
   position: number;
   status: TaskStatus;
   run_id: string | null;
+  parent_task_id: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -26,6 +27,7 @@ function rowToTask(row: TaskRow): Task {
     position: row.position,
     status: row.status,
     runId: row.run_id,
+    parentTaskId: row.parent_task_id,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -38,6 +40,8 @@ export interface CreateTaskInput {
   preset: string;
   workspacePath: string;
   priority?: number;
+  /** Set for a follow-up task that continues a finished one. */
+  parentTaskId?: string | null;
 }
 
 function nextPosition(): number {
@@ -53,8 +57,8 @@ export function insertTask(input: CreateTaskInput): Task {
   const position = nextPosition();
   getDb()
     .prepare(
-      `INSERT INTO tasks (id, title, prompt, preset, workspace_path, priority, position, status, run_id, created_at, updated_at)
-       VALUES (@id, @title, @prompt, @preset, @workspacePath, @priority, @position, 'pending', NULL, @createdAt, @updatedAt)`,
+      `INSERT INTO tasks (id, title, prompt, preset, workspace_path, priority, position, status, run_id, parent_task_id, created_at, updated_at)
+       VALUES (@id, @title, @prompt, @preset, @workspacePath, @priority, @position, 'pending', NULL, @parentTaskId, @createdAt, @updatedAt)`,
     )
     .run({
       id: input.id,
@@ -63,6 +67,7 @@ export function insertTask(input: CreateTaskInput): Task {
       preset: input.preset,
       workspacePath: input.workspacePath,
       priority: input.priority ?? 0,
+      parentTaskId: input.parentTaskId ?? null,
       position,
       createdAt: now,
       updatedAt: now,
