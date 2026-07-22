@@ -246,6 +246,13 @@ type SDKResultMsg = Extract<SDKMessage, { type: 'result' }>;
  * and writes a real file to cwd on success so git checkpoints and the
  * resume-skip path exercise real code. Spends zero tokens.
  */
+async function fakeDelay(): Promise<void> {
+  // UI/demo hook: real stages take minutes, fake ones finish instantly, which
+  // makes it impossible to look at (or capture) the dashboard mid-run.
+  const ms = Number(process.env.AITEAM_TEST_STAGE_DELAY_MS ?? '0');
+  if (ms > 0) await new Promise((r) => setTimeout(r, ms));
+}
+
 function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
   const zeroUsage: StageUsage = {
     inputTokens: 0,
@@ -362,6 +369,7 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
   // zero token spend. Guarded by an env var so it is impossible to trigger
   // outside a test run.
   if (process.env.AITEAM_TEST_FAKE_ENGINE === '1') {
+    await fakeDelay();
     return fakeRunAgentStage(params);
   }
 
