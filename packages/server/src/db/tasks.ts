@@ -134,6 +134,23 @@ export function updateTask(id: string, input: UpdateTaskInput): Task | undefined
   return getTask(id);
 }
 
+/**
+ * Every task pointing at a workspace. The delete flow uses this twice: to warn
+ * that other queued work shares the folder (follow-up tasks always do), and to
+ * clear those rows once the folder is gone.
+ */
+export function listTasksByWorkspace(workspacePath: string): Task[] {
+  const rows = getDb()
+    .prepare('SELECT * FROM tasks WHERE workspace_path = ? ORDER BY position ASC')
+    .all(workspacePath) as TaskRow[];
+  return rows.map(rowToTask);
+}
+
+/** Removes every task row for a workspace. Returns how many were deleted. */
+export function deleteTasksByWorkspace(workspacePath: string): number {
+  return getDb().prepare('DELETE FROM tasks WHERE workspace_path = ?').run(workspacePath).changes;
+}
+
 export function deleteTask(id: string): boolean {
   const result = getDb().prepare('DELETE FROM tasks WHERE id = ?').run(id);
   return result.changes > 0;

@@ -9,6 +9,7 @@ import {
   type PlanPreview,
   type WorkspaceOptions,
 } from '../api/client';
+import { DeleteWorkspaceDialog } from './DeleteWorkspaceDialog';
 import { useRunStore } from '../store/runStore';
 
 /** Sentinel select value that reveals the manual path input. */
@@ -78,6 +79,9 @@ export function TaskQueue() {
   // "기능 추가": which finished task the inline follow-up box is open for.
   const [followUpFor, setFollowUpFor] = useState<string | null>(null);
   const [followUpText, setFollowUpText] = useState('');
+
+  /** Task whose workspace the destructive-delete dialog is open for. */
+  const [deleteFor, setDeleteFor] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -355,10 +359,19 @@ export function TaskQueue() {
             )}
             <button
               type="button"
-              className="shrink-0 text-[11px] text-slate-600 opacity-0 transition hover:text-red-400 group-hover:opacity-100"
+              className="shrink-0 text-[11px] text-slate-600 opacity-0 transition hover:text-slate-300 group-hover:opacity-100"
               onClick={() => handleDelete(task.id)}
+              title="큐 목록에서만 제거해요 (파일은 그대로)"
             >
-              삭제
+              목록에서 제거
+            </button>
+            <button
+              type="button"
+              className="shrink-0 text-[11px] text-slate-600 opacity-0 transition hover:text-red-400 group-hover:opacity-100"
+              onClick={() => setDeleteFor(task.id)}
+              title="작업 폴더를 통째로 휴지통으로 보내요"
+            >
+              결과물 삭제
             </button>
             </div>
 
@@ -385,6 +398,17 @@ export function TaskQueue() {
           </div>
         ))}
       </div>
+
+      {deleteFor && (
+        <DeleteWorkspaceDialog
+          taskId={deleteFor}
+          onClose={() => setDeleteFor(null)}
+          onDeleted={() => {
+            setDeleteFor(null);
+            void loadTasks();
+          }}
+        />
+      )}
     </section>
   );
 }

@@ -99,6 +99,11 @@ export function listBacklog(all = false): BacklogItem[] {
   return (getDb().prepare(sql).all() as BacklogRow[]).map(rowToItem);
 }
 
+/** Drops backlog items for a workspace that no longer exists. */
+export function deleteBacklogByWorkspace(workspacePath: string): number {
+  return getDb().prepare('DELETE FROM backlog WHERE workspace_path = ?').run(workspacePath).changes;
+}
+
 export function updateBacklogStatus(
   id: string,
   status: BacklogStatus,

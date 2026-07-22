@@ -242,3 +242,34 @@ export async function createFollowUp(taskId: string, prompt: string): Promise<Ta
   }
   return (await res.json()) as Task;
 }
+
+// --- destructive: workspace deletion ---
+
+export interface DeleteInfo {
+  workspacePath: string;
+  folderName: string;
+  /** null = deletable; otherwise why it is refused outright. */
+  blockedReason: string | null;
+  /** Every task that loses its result — follow-ups share their parent's folder. */
+  affectedTasks: { id: string; title: string; status: string }[];
+  githubUrl: string | null;
+}
+
+/** GET /api/tasks/:id/delete-info — what deleting this workspace would destroy. */
+export async function getDeleteInfo(taskId: string): Promise<DeleteInfo> {
+  const res = await fetch(`${API_BASE}/tasks/${taskId}/delete-info`);
+  if (!res.ok) throw new Error(`Failed to fetch delete info (HTTP ${res.status})`);
+  return (await res.json()) as DeleteInfo;
+}
+
+/** POST /api/tasks/:id/delete-workspace — move it to the Trash. `confirm` must be the folder name. */
+export async function deleteWorkspace(taskId: string, confirm: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/tasks/${taskId}/delete-workspace`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ confirm }),
+  });
+  if (!res.ok) {
+    throw new Error(await parseErrorMessage(res, `Failed to delete workspace (HTTP ${res.status})`));
+  }
+}

@@ -7,11 +7,25 @@ import { z } from 'zod';
 import { taskStatusSchema, type WsEvent } from '@aiteam/shared';
 import { config } from '../config.js';
 import { listArtifactsByRun } from '../db/artifacts.js';
-import { getBacklogItem, listBacklog, updateBacklogStatus } from '../db/backlog.js';
+import {
+  deleteBacklogByWorkspace,
+  getBacklogItem,
+  listBacklog,
+  updateBacklogStatus,
+} from '../db/backlog.js';
 import { listLedgerByRun } from '../db/ledger.js';
 import { getQuotaState } from '../db/quota.js';
 import { findActiveRun, getRun, updateRunStatus } from '../db/runs.js';
-import { deleteTask, getTask, insertTask, listRecentWorkspaces, listTasks, updateTask } from '../db/tasks.js';
+import {
+  deleteTask,
+  deleteTasksByWorkspace,
+  getTask,
+  insertTask,
+  listRecentWorkspaces,
+  listTasks,
+  listTasksByWorkspace,
+  updateTask,
+} from '../db/tasks.js';
 import { buildFollowUpPrompt } from '../orchestrator/followup.js';
 import { createRun, runPipeline } from '../orchestrator/pipeline.js';
 import { featureDevPreset } from '../presets/feature-dev.js';
@@ -19,6 +33,7 @@ import { planTask } from '../presets/compose.js';
 import { listPresets, resolvePreset } from '../presets/index.js';
 import { getOwnerPrinciples, saveOwnerPrinciples } from '../owner/profile.js';
 import { discoverWorkspaces } from '../workspaces/discover.js';
+import { checkDeletable, folderNameOf, githubUrlOf, moveToTrash } from '../workspaces/remove.js';
 import { broadcast } from '../ws/hub.js';
 
 const createRunBodySchema = z.object({
@@ -70,6 +85,11 @@ function validateWorkspacePath(p: string): string | null {
   }
   return null;
 }
+
+const deleteWorkspaceBodySchema = z.object({
+  /** The folder name, typed back by the operator. */
+  confirm: z.string().min(1),
+});
 
 const followUpBodySchema = z.object({
   prompt: z.string().min(1, '추가할 내용을 입력하세요'),
@@ -321,6 +341,71 @@ export function registerHttpRoutes(app: FastifyInstance): void {
       createdAt: task.createdAt,
     });
     return reply.code(201).send(task);
+  });
+
+  /**
+   * What deleting this task's workspace would actually destroy. The UI shows
+   * this BEFORE offering the button, because the dangerous case is invisible
+   * otherwise: follow-up tasks share their parent's folder, so removing one
+   * row can take several tasks' results with it.
+   */
+  app.get('/api/tasks/:id/delete-info', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const task = getTask(id);
+    if (!task) return reply.code(404).send({ error: `Task "${id}" not found` });
+
+    const blocked = checkDeletable(task.workspacePath);
+    const sharing = listTasksByWorkspace(task.workspacePath);
+    return {
+      workspacePath: task.workspacePath,
+      folderName: folderNameOf(task.workspacePath),
+      /** null = deletable; otherwise the reason it is refused outright. */
+      blockedReason: blocked,
+      /** Every task that would lose its result, including this one. */
+      affectedTasks: sharing.map((t) => ({ id: t.id, title: t.title, status: t.status })),
+      githubUrl: githubUrlOf(task.workspacePath),
+    };
+  });
+
+  /**
+   * Moves the workspace to the Trash and clears the queue rows that pointed at
+   * it. Requires the folder name typed back verbatim — this button destroys a
+   * whole project, and it sits next to routine controls.
+   */
+  app.post('/api/tasks/:id/delete-workspace', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const parsed = deleteWorkspaceBodySchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'Invalid request body', issues: parsed.error.issues });
+    }
+
+    const task = getTask(id);
+    if (!task) return reply.code(404).send({ error: `Task "${id}" not found` });
+
+    const blocked = checkDeletable(task.workspacePath);
+    if (blocked) return reply.code(400).send({ error: blocked });
+
+    const expected = folderNameOf(task.workspacePath);
+    if (parsed.data.confirm.trim() !== expected) {
+      return reply.code(400).send({ error: `확인을 위해 폴더명 "${expected}"을 정확히 입력하세요` });
+    }
+
+    // Never delete a folder out from under a run that is mid-flight.
+    const active = findActiveRun();
+    const sharing = listTasksByWorkspace(task.workspacePath);
+    if (active && sharing.some((t) => t.runId === active.id)) {
+      return reply.code(409).send({ error: '이 폴더에서 작업이 진행 중이에요 — 끝난 뒤에 삭제하세요' });
+    }
+
+    try {
+      moveToTrash(task.workspacePath);
+    } catch (err) {
+      return reply.code(500).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+
+    const removedTasks = deleteTasksByWorkspace(task.workspacePath);
+    const removedBacklog = deleteBacklogByWorkspace(task.workspacePath);
+    return { trashed: task.workspacePath, removedTasks, removedBacklog };
   });
 
   // --- improvement backlog: what to come back and fix later ---
