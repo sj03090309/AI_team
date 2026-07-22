@@ -16,6 +16,20 @@ export interface Persona {
  */
 export const ROSTER: Persona[] = [
   {
+    name: 'ceo',
+    role: 'CEO',
+    // sharp suit, silver-streaked hair — the corner desk by the window
+    colors: { hair: '#4a4a52', shirt: '#2f3b52', accent: '#8fa6c8' },
+    accessory: [
+      { x: 6, y: 8, c: '#c4544f' },
+      { x: 7, y: 8, c: '#c4544f' },
+      { x: 7, y: 9, c: '#a83f3b' },
+      { x: 4, y: 2, c: '#8b8684' },
+      { x: 11, y: 2, c: '#8b8684' },
+    ],
+    desk: { x: 344, y: 138 },
+  },
+  {
     name: 'pm',
     role: 'PM',
     // neat side-part + a pair of glasses — the one with the roadmap

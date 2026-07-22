@@ -100,3 +100,25 @@ CREATE TABLE IF NOT EXISTS quota_state (
   consecutive_failures INTEGER NOT NULL DEFAULT 0,
   updated_at TEXT NOT NULL
 );
+
+-- Improvement backlog: things the CEO (or a review) flagged as worth doing
+-- later. Kept separate from `tasks` on purpose — a backlog item is a
+-- suggestion, and only becomes a task when the owner promotes it. Added in
+-- M10; CREATE TABLE IF NOT EXISTS is applied on every boot, so existing
+-- databases pick it up without a migration.
+CREATE TABLE IF NOT EXISTS backlog (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  detail TEXT NOT NULL,
+  -- Where it came from, so the owner can trace a suggestion back.
+  source TEXT NOT NULL,
+  run_id TEXT REFERENCES runs(id),
+  workspace_path TEXT NOT NULL,
+  -- 'open' until promoted to a task ('queued') or dismissed.
+  status TEXT NOT NULL CHECK (status IN ('open', 'queued', 'dismissed')),
+  task_id TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_backlog_status ON backlog(status);

@@ -4,11 +4,13 @@ import type { ArtifactType, DiffPayload, Run, RunStatus, WsEvent } from '@aiteam
 import { loadAgentDefinition } from '../agents/loader.js';
 import { config } from '../config.js';
 import { insertArtifact, listArtifactsByRun } from '../db/artifacts.js';
+import { insertBacklogItem } from '../db/backlog.js';
 import { getRun, insertRun, updateRunCurrentStage, updateRunStatus } from '../db/runs.js';
 import { runAgentStage } from '../engine/claude-agent.js';
 import { buildAgentInput, summaryCapFor, truncate, type ParentArtifactRef } from './context.js';
 import { buildDifficultyPreset, type MissionPreset, type StageDefinition } from '../presets/feature-dev.js';
 import { assessWorkload, enforceModelPolicy, resolveModel } from '../router/index.js';
+import { renderPrinciplesForPrompt } from '../owner/profile.js';
 import { recordUsage } from '../wallet/index.js';
 
 export interface CreateRunParams {
@@ -84,6 +86,31 @@ const CODE_ARTIFACTS: ReadonlySet<ArtifactType> = new Set<ArtifactType>(['diff',
 function verdictNeedsRework(reviewText: string): boolean {
   const head = reviewText.slice(0, 600);
   return /반려/.test(head) || /조건부\s*승인/.test(head);
+}
+
+/**
+ * Pulls `- [개선] 제목 :: 상세` lines out of a stage's report into backlog
+ * items. This is what makes a finished run leave behind a to-do list instead
+ * of a wall of prose nobody re-reads — the owner asked to be able to come
+ * back and improve things later, and that only works if "later" has a queue.
+ */
+function collectBacklogItems(
+  text: string,
+  source: string,
+  runId: string,
+  workspacePath: string,
+): number {
+  let filed = 0;
+  for (const line of text.split('\n')) {
+    const match = /^\s*[-*]\s*\[개선\]\s*(.+?)\s*::\s*(.+)$/.exec(line);
+    if (!match) continue;
+    const title = match[1].trim().slice(0, 120);
+    const detail = match[2].trim().slice(0, 2000);
+    if (!title || !detail) continue;
+    insertBacklogItem({ title, detail, source, runId, workspacePath });
+    filed += 1;
+  }
+  return filed;
 }
 
 function git(cwd: string, args: string[]): string {
@@ -325,8 +352,15 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
       }
     }
 
+    // The CEO judges against the OWNER's principles, not generic best
+    // practice — without them injected it is just another reviewer.
+    const stageSystemPrompt =
+      stageDef.stage === 'ceo'
+        ? `${agent.systemPrompt}\n\n${renderPrinciplesForPrompt()}`
+        : agent.systemPrompt;
+
     const { systemPrompt, promptText } = buildAgentInput({
-      systemPrompt: agent.systemPrompt,
+      systemPrompt: stageSystemPrompt,
       task,
       parentArtifacts,
     });
@@ -513,6 +547,13 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
       status: 'completed',
       completedAt: new Date().toISOString(),
     });
+
+    // File whatever the CEO (or any stage) flagged for later.
+    const reportText = (payload as { summary?: string }).summary ?? '';
+    const filed = collectBacklogItems(reportText, stageDef.stage, runId, workspacePath);
+    if (filed > 0) {
+      console.log(`[pipeline] "${stageDef.stage}"가 개선 항목 ${filed}건을 백로그에 등록`);
+    }
 
     // Close the review loop: if the tech lead asked for changes, hand the
     // findings straight back to the engineer who wrote the code instead of

@@ -12,6 +12,8 @@ const ARTIFACT_VERB: Record<string, string> = {
   design: '디자인 시안을 공유해요',
   diff: '코드를 작성했어요',
   review: '리뷰 결과를 공유해요',
+  direction: '방향을 판정했어요',
+  rework: '지적사항을 수정했어요',
   'test-result': '테스트를 돌렸어요',
 };
 

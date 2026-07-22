@@ -173,6 +173,7 @@ interface Trait {
 }
 
 const TRAITS: Record<string, Trait> = {
+  ceo: { pace: 0.8, stride: 1.24, restless: 1.6, favorites: ['window', 'board'], spot: { x: 5, y: -5 } },
   pm: { pace: 0.92, stride: 1.12, restless: 1.3, favorites: ['board', 'chat'], spot: { x: -9, y: -3 } },
   backend: { pace: 1.08, stride: 0.94, restless: 1.15, favorites: ['coffee'], spot: { x: 7, y: 2 } },
   frontend: { pace: 1.13, stride: 0.9, restless: 0.85, favorites: ['board', 'window'], spot: { x: -3, y: 4 } },
@@ -326,6 +327,15 @@ const DOT_COLOR: Record<AgentUiState, string> = {
 /** Role-specific clutter that sits on the right of each desk. */
 function DeskProp({ name, x, y }: { name: string; x: number; y: number }) {
   switch (name) {
+    case 'ceo': // desk nameplate + a single decisive coffee
+      return (
+        <g>
+          <rect x={x + 14} y={y - 3} width={13} height={3} fill="#8a6b3f" />
+          <rect x={x + 15} y={y - 2} width={11} height={1} fill="#e6d9b8" />
+          <rect x={x + 16} y={y - 8} width={5} height={5} fill="#dfe4f0" />
+          <rect x={x + 17} y={y - 9} width={3} height={1} fill="#8f5a3c" />
+        </g>
+      );
     case 'pm': // kanban mini-board + sticky notes
       return (
         <g>

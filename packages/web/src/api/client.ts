@@ -189,3 +189,38 @@ export async function getQuota(): Promise<QuotaState> {
   if (!res.ok) throw new Error(`Failed to fetch quota (HTTP ${res.status})`);
   return (await res.json()) as QuotaState;
 }
+
+// --- improvement backlog ---
+
+export interface BacklogItem {
+  id: string;
+  title: string;
+  detail: string;
+  source: string;
+  runId: string | null;
+  workspacePath: string;
+  status: 'open' | 'queued' | 'dismissed';
+  taskId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** GET /api/backlog — improvement items the CEO/review flagged for later. */
+export async function getBacklog(): Promise<BacklogItem[]> {
+  const res = await fetch(`${API_BASE}/backlog`);
+  if (!res.ok) throw new Error(`Failed to fetch backlog (HTTP ${res.status})`);
+  return ((await res.json()) as { backlog: BacklogItem[] }).backlog;
+}
+
+/** POST /api/backlog/:id/queue — promote a suggestion into a real task. */
+export async function queueBacklogItem(id: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/backlog/${id}/queue`, { method: 'POST' });
+  if (!res.ok) {
+    throw new Error(await parseErrorMessage(res, `Failed to queue item (HTTP ${res.status})`));
+  }
+}
+
+export async function dismissBacklogItem(id: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/backlog/${id}/dismiss`, { method: 'POST' });
+  if (!res.ok) throw new Error(`Failed to dismiss item (HTTP ${res.status})`);
+}

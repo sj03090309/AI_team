@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { taskStatusSchema, type WsEvent } from '@aiteam/shared';
 import { config } from '../config.js';
 import { listArtifactsByRun } from '../db/artifacts.js';
+import { getBacklogItem, listBacklog, updateBacklogStatus } from '../db/backlog.js';
 import { listLedgerByRun } from '../db/ledger.js';
 import { getQuotaState } from '../db/quota.js';
 import { findActiveRun, getRun, updateRunStatus } from '../db/runs.js';
@@ -15,6 +16,7 @@ import { createRun, runPipeline } from '../orchestrator/pipeline.js';
 import { featureDevPreset } from '../presets/feature-dev.js';
 import { planTask } from '../presets/compose.js';
 import { listPresets, resolvePreset } from '../presets/index.js';
+import { getOwnerPrinciples, saveOwnerPrinciples } from '../owner/profile.js';
 import { discoverWorkspaces } from '../workspaces/discover.js';
 import { broadcast } from '../ws/hub.js';
 
@@ -67,6 +69,18 @@ function validateWorkspacePath(p: string): string | null {
   }
   return null;
 }
+
+const ownerProfileSchema = z.object({
+  principles: z
+    .array(
+      z.object({
+        title: z.string().min(1),
+        rule: z.string().min(1),
+        evidence: z.string().default(''),
+      }),
+    )
+    .min(1, '원칙은 최소 1개 필요해요'),
+});
 
 const updateTaskBodySchema = z.object({
   title: z.string().optional(),
@@ -261,6 +275,72 @@ export function registerHttpRoutes(app: FastifyInstance): void {
       recent: recent.map((p) => ({ path: p, name: basename(p), display: toDisplayPath(p) })),
       discovered: discovered.map(({ path, name, display }) => ({ path, name, display })),
     };
+  });
+
+  // --- improvement backlog: what to come back and fix later ---
+
+  app.get('/api/backlog', async (request) => {
+    const { all } = request.query as { all?: string };
+    return { backlog: listBacklog(all === '1' || all === 'true') };
+  });
+
+  /**
+   * Promotes a backlog item into a real queued task. This is the "언제든지
+   * 수정 가능" loop: a finished run leaves suggestions behind, and one click
+   * turns any of them into the next night's work — no retyping the context.
+   */
+  app.post('/api/backlog/:id/queue', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const item = getBacklogItem(id);
+    if (!item) return reply.code(404).send({ error: `Backlog item "${id}" not found` });
+    if (item.status === 'queued') {
+      return reply.code(409).send({ error: '이미 작업으로 등록된 항목이에요', taskId: item.taskId });
+    }
+
+    const workspaceError = validateWorkspacePath(item.workspacePath);
+    if (workspaceError) return reply.code(400).send({ error: workspaceError });
+
+    const task = insertTask({
+      id: randomUUID(),
+      title: item.title,
+      // Carry the CEO's reasoning into the prompt so the next run starts with
+      // the context that produced the suggestion, not just its headline.
+      prompt: `${item.title}\n\n${item.detail}`,
+      preset: 'auto',
+      workspacePath: item.workspacePath,
+    });
+    updateBacklogStatus(id, 'queued', task.id);
+
+    broadcast({
+      type: 'task-queued',
+      taskId: task.id,
+      title: task.title,
+      status: task.status,
+      createdAt: task.createdAt,
+    });
+    return reply.code(201).send(task);
+  });
+
+  app.post('/api/backlog/:id/dismiss', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const updated = updateBacklogStatus(id, 'dismissed');
+    if (!updated) return reply.code(404).send({ error: `Backlog item "${id}" not found` });
+    return updated;
+  });
+
+  // --- owner profile: what the CEO judges against ---
+
+  app.get('/api/owner/profile', async () => {
+    return { principles: getOwnerPrinciples() };
+  });
+
+  app.put('/api/owner/profile', async (request, reply) => {
+    const parsed = ownerProfileSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'Invalid request body', issues: parsed.error.issues });
+    }
+    saveOwnerPrinciples(parsed.data.principles);
+    return { principles: getOwnerPrinciples() };
   });
 
   // --- M8: quota / sleep state (read-only snapshot for the dashboard) ---

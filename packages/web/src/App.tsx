@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { connectWs } from './api/ws';
+import { Backlog } from './components/Backlog';
 import { CharacterOffice } from './components/CharacterOffice';
 import { StatusBar } from './components/StatusBar';
 import { TaskQueue } from './components/TaskQueue';
@@ -53,6 +54,7 @@ export function App() {
           <CharacterOffice />
           <StatusBar />
           <TaskQueue />
+          <Backlog />
         </div>
 
         <div className="lg:sticky lg:top-5 lg:h-[calc(100vh-6.5rem)]">

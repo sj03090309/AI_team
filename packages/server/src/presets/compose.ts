@@ -126,6 +126,21 @@ const qa = (consumes: StageDefinition['consumes']): StageDefinition => ({
   maxTurns: 26,
 });
 
+/**
+ * Direction check, large tasks only. Correctness is already covered by QA and
+ * the tech lead; this asks the question none of them do — "is this what the
+ * owner actually wanted?" — and files improvement items. Kept off small and
+ * medium work because a verdict session on a two-file change costs more than
+ * the change did, which would violate the owner's own first principle.
+ */
+const ceo = (consumes: StageDefinition['consumes']): StageDefinition => ({
+  stage: 'ceo',
+  consumes,
+  produces: 'direction',
+  permissionMode: 'plan',
+  maxTurns: 14,
+});
+
 const techlead = (consumes: StageDefinition['consumes']): StageDefinition => ({
   stage: 'techlead',
   consumes,
@@ -178,6 +193,7 @@ export function composePipeline(kind: TaskKind, size: TaskSize): MissionPreset {
     stages.push(frontend(large ? ['plan', 'design'] : ['plan'], large ? 34 : 26));
     if (large) stages.push(qa(['plan', 'diff', 'ui-diff']));
     stages.push(techlead(large ? ['diff', 'ui-diff', 'test-result'] : ['diff', 'ui-diff']));
+    if (large) stages.push(ceo(['plan', 'review']));
     return { name: `auto-fullstack-${size}`, stages };
   }
 
@@ -186,12 +202,14 @@ export function composePipeline(kind: TaskKind, size: TaskSize): MissionPreset {
     stages.push(frontend(large ? ['plan', 'design'] : ['plan'], large ? 34 : 26));
     if (large) stages.push(qa(['plan', 'ui-diff']));
     stages.push(techlead(large ? ['ui-diff', 'test-result'] : ['ui-diff']));
+    if (large) stages.push(ceo(['plan', 'review']));
     return { name: `auto-ui-${size}`, stages };
   }
 
   stages.push(backend(['plan'], large ? 34 : 26));
   if (large) stages.push(qa(['plan', 'diff']));
   stages.push(techlead(large ? ['diff', 'test-result'] : ['diff']));
+  if (large) stages.push(ceo(['plan', 'review']));
   return { name: `auto-backend-${size}`, stages };
 }
 

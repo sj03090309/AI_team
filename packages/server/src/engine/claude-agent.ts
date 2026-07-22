@@ -291,6 +291,27 @@ function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
     };
   }
 
+  // Test hook: fake CEO verdict that files backlog items.
+  if (process.env.AITEAM_TEST_CEO_ITEMS === '1' && params.stage === 'ceo') {
+    writeFileSync(join(params.cwd, 'ceo.txt'), 'verdict\n');
+    return {
+      text: [
+        '부분적으로 어긋남 — 동작은 하지만 오너 원칙 4(마감)에 미치지 못함.',
+        '',
+        '- [개선] 한글 파일명 빈 문자열 처리 :: remember.md:44에서 한글 토픽이 전부 제거되면 파일명이 비어 실패한다. 폴백 규칙 추가 필요.',
+        '- [개선] 에러 메시지 사용자 친화적으로 :: 실패 시 스택만 노출된다. 무엇을 해야 하는지 한 줄로 안내할 것.',
+      ].join('\n'),
+      usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 },
+      totalCostUsd: 0,
+      rateLimit: { status: 'allowed', resetsAt: null },
+      authError: false,
+      isError: false,
+      transientError: false,
+      maxTurnsReached: false,
+      errorDetail: null,
+    };
+  }
+
   // Test hook: make the fake tech lead reject once, so the rework loop can be
   // exercised without spending tokens.
   const rejectStage = process.env.AITEAM_TEST_REJECT_STAGE;

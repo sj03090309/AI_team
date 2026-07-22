@@ -79,6 +79,7 @@ export interface ActivityEntry {
 }
 
 const AGENT_KO: Record<string, string> = {
+  ceo: 'CEO',
   pm: 'PM',
   backend: '백엔드',
   frontend: '프론트엔드',
@@ -92,6 +93,8 @@ const ARTIFACT_KO: Record<string, string> = {
   design: '디자인 시안',
   diff: '코드 변경',
   review: '리뷰',
+  direction: '방향 판정',
+  rework: '수정 작업',
   'test-result': '테스트 결과',
 };
 
