@@ -183,8 +183,18 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
     const [presets, tasks, quota] = await Promise.all([getPresets(), getTasks(), getQuota()]);
     set({ presets, tasks, quota });
 
+    // Restore the most relevant run so a refresh doesn't look like a reset.
+    // Priority: a run in progress > a napping one > the most recently touched
+    // task that has a run. The last case is the common one people hit — you
+    // come back after a task FINISHED, and without it the office and team
+    // chat would be blank even though the work is done and in the queue.
+    const withRun = [...tasks]
+      .filter((t) => t.runId)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     const active =
-      tasks.find((t) => t.status === 'running') ?? tasks.find((t) => t.status === 'paused');
+      tasks.find((t) => t.status === 'running') ??
+      tasks.find((t) => t.status === 'paused') ??
+      withRun[0];
     const runId = active?.runId ?? quota.activeRunId ?? null;
     if (!runId) return;
 

@@ -122,6 +122,22 @@ pnpm start                  # 빌드 + 서버 (단일 프로세스)
 
 개발 중에는 `pnpm dev` (Vite HMR + API 서버).
 
+### 계속 켜두기 (권장)
+
+`pnpm start`는 터미널을 닫으면 함께 꺼집니다. **로그인할 때 자동으로 켜지고
+죽어도 다시 살아나게** 하려면 서비스로 등록하세요 — 이게 "항상 대기하는
+AI 팀"의 실제 모습입니다.
+
+```bash
+bash scripts/install-service.sh          # 등록 + 시작
+bash scripts/install-service.sh stop     # 잠깐 멈춤
+bash scripts/install-service.sh uninstall  # 완전 제거
+```
+
+등록 후에는 새로고침해도, 재부팅해도, 서버가 죽어도 하던 작업이 그대로
+남아 있습니다(모든 상태는 `data/aiteam.db`에 저장). 로그는
+`data/service.log`에서 볼 수 있어요.
+
 ### 사용법
 
 1. **작업 폴더** 선택 — 홈 아래 git 저장소를 자동으로 찾아 목록에 띄웁니다
