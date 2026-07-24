@@ -37,6 +37,23 @@ const BACKEND_WEAK = /인증|로그인|회원가입|라우트|모델|캐시|큐\
 const BACKEND_HINT = new RegExp(`${BACKEND_STRONG.source}|${BACKEND_WEAK.source}`, 'i');
 const BUILD_HINT =
   /빌드|번들|의존성|패키지|설정 파일|tsconfig|eslint|prettier|ci\b|배포 설정|스크립트 오류|install|dependency|build (error|fail)|lint|webpack|vite 설정/i;
+/**
+ * The 'build' preset is for FIXING build/config/tooling, not for building
+ * software. A real task — "memory-keeper 플러그인을 만들어줘" — was misrouted
+ * to devops (no QA, wrong persona) because it mentioned "패키지/의존성".
+ * So build only wins when a repair signal is present too; a creation verb
+ * ("만들어/구현/추가") means it's real development, not a tooling fix.
+ */
+const REPAIR_HINT =
+  /고쳐|고치|수리|실패|에러|안\s?(돼|됨|나와|열려)|깨졌|충돌|문제(야|가|다|없)|error|fail|broken|fix|issue|conflict/i;
+const CREATE_HINT =
+  /만들|구현|추가|작성|생성|플러그인|플러그 ?인|plugin|implement|create|add|build a/i;
+
+function isBuildTask(prompt: string): boolean {
+  if (!BUILD_HINT.test(prompt)) return false;
+  if (CREATE_HINT.test(prompt)) return false; // creating something → real dev, not a fix
+  return REPAIR_HINT.test(prompt); // a build keyword alone isn't enough — need a repair signal
+}
 const APP_HINT =
   /사이트|웹\s?사이트|웹\s?앱|앱을 만들|서비스|플랫폼|대시보드|website|web app|dashboard|full[- ]?stack/i;
 
@@ -49,7 +66,7 @@ const SMALL_HINT =
 
 /** Classifies what kind of work the prompt describes. */
 export function classifyKind(prompt: string): TaskKind {
-  if (BUILD_HINT.test(prompt) && !APP_HINT.test(prompt)) return 'build';
+  if (isBuildTask(prompt) && !APP_HINT.test(prompt)) return 'build';
 
   // "캘린더 웹사이트를 만들어줘" names neither layer explicitly but obviously
   // needs both — an app-shaped ask is fullstack regardless of keywords.
@@ -65,10 +82,22 @@ export function classifyKind(prompt: string): TaskKind {
   return 'backend';
 }
 
+/** Deliverables that are inherently multi-file, so never a one-engineer job. */
+const MULTIFILE_DELIVERABLE = /플러그인|plugin|익스텐션|extension|라이브러리|library|\bcli\b|패키지를 만들|npm 패키지/i;
+
 /** Estimates how much work the prompt implies. */
 export function classifySize(prompt: string): TaskSize {
   if (SMALL_HINT.test(prompt) && prompt.length < 160) return 'small';
-  if (LARGE_HINT.test(prompt) || APP_HINT.test(prompt) || prompt.length > 600) return 'large';
+  // A plugin/library/CLI means manifest + code + commands + tests even when
+  // phrased in one line — it must get the full team, not a lone engineer.
+  if (
+    LARGE_HINT.test(prompt) ||
+    APP_HINT.test(prompt) ||
+    MULTIFILE_DELIVERABLE.test(prompt) ||
+    prompt.length > 600
+  ) {
+    return 'large';
+  }
   if (prompt.length < 120) return 'small';
   return 'medium';
 }

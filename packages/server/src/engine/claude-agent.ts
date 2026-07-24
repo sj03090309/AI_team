@@ -358,6 +358,22 @@ function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
 }
 
 /**
+ * A dropped/incomplete connection, not a real failure — should pause and
+ * retry, not kill the task. Shared by both the thrown-error path and the
+ * result-message path (the SDK reports the same failure through either).
+ *
+ * "connection closed mid-response" was caught in a real overnight run: the
+ * task resumed after a rate-limit sleep, hit a truncated response, and — because
+ * only the throw path checked for transients — hard-failed instead of retrying.
+ */
+const TRANSIENT_RE =
+  /ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EPIPE|EHOSTUNREACH|ENETDOWN|ENETUNREACH|socket hang up|fetch failed|network error|premature close|terminated|connection closed|closed mid-response|response .{0,24}incomplete|\b50[234]\b|overloaded|upstream/i;
+
+export function isTransientMessage(msg: string): boolean {
+  return TRANSIENT_RE.test(msg);
+}
+
+/**
  * Runs one agentic (tool-using) Claude Code session for a single pipeline
  * stage via the Claude Agent SDK, scoped to `cwd`. Collects assistant text,
  * the latest rate_limit_event, and the terminal result's usage/error info.
@@ -479,13 +495,7 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
     const isRate = /\b429\b|rate[ _-]?limit|quota|usage limit/i.test(msg);
     // the SDK reports the turn cap by throwing too, not only via result.subtype
     const isMaxTurns = /maximum number of turns/i.test(msg);
-    const isTransient =
-      !isAuth &&
-      !isRate &&
-      !isMaxTurns &&
-      /ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EPIPE|EHOSTUNREACH|ENETDOWN|ENETUNREACH|socket hang up|fetch failed|network error|premature close|terminated|\b50[234]\b|overloaded|upstream/i.test(
-        msg,
-      );
+    const isTransient = !isAuth && !isRate && !isMaxTurns && isTransientMessage(msg);
 
     return {
       text: textParts.join(''),
@@ -548,8 +558,12 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
     rateLimit,
     authError,
     isError: resultMessage.is_error,
-    transientError: false,
-      maxTurnsReached: resultMessage.subtype === 'error_max_turns',
+    // A truncated/dropped connection can also surface as an error RESULT (not
+    // just a throw) — classify it here too so it pauses-and-retries instead
+    // of hard-failing the task.
+    transientError:
+      resultMessage.is_error && !authError && isTransientMessage(errorDetail ?? ''),
+    maxTurnsReached: resultMessage.subtype === 'error_max_turns',
     errorDetail,
   };
 }

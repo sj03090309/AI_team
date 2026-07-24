@@ -45,6 +45,23 @@ test('빌드 문제는 데브옵스에게 가고 QA는 생략된다', () => {
   assert.ok(!stages.includes('qa'), `빌드 수리에 QA 불필요: ${stages}`);
 });
 
+test('"만들어줘"는 build 수리가 아니라 실제 개발이다 (실전에서 오분류됐던 케이스)', () => {
+  // "패키지/의존성"이 들어가도 생성 작업이면 devops가 아니라 backend + QA로.
+  const plugin = stagesOf(
+    '클로드 코드 플러그인을 만들어줘. 의존성 없는 훅 스크립트로. 외부 패키지 설치 금지.',
+  );
+  assert.ok(!plugin.includes('devops'), `플러그인 생성이 devops로 갔음: ${plugin}`);
+  assert.ok(plugin.includes('backend'), `백엔드 없음: ${plugin}`);
+  assert.ok(plugin.includes('qa'), `생성 작업엔 QA가 있어야: ${plugin}`);
+});
+
+test('build는 수리 신호가 있을 때만 (빌드 키워드 단독으로는 부족)', () => {
+  // 수리 신호 없는 순수 언급은 build가 아님
+  assert.ok(!stagesOf('의존성 목록을 정리하는 유틸을 만들어줘').includes('devops'));
+  // 수리 신호가 있으면 build
+  assert.ok(stagesOf('eslint 설정이 깨졌어 고쳐줘').includes('devops'));
+});
+
 test('모든 파이프라인에서 산출물 타입이 유일하다 (재개 정확성)', () => {
   const prompts = [
     '캘린더 웹사이트 만들어줘',
