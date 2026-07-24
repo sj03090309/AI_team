@@ -202,12 +202,26 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
     if (!run) return;
     const artifacts = await getArtifacts(runId);
 
+    // 'auto' runs compose a pipeline whose name (e.g. "auto-fullstack-large")
+    // is NOT in the static /api/presets list, so preset lookup returns
+    // undefined and no desk would light up on refresh. Fall back to what we
+    // can still know from the run itself: every artifact already produced is a
+    // finished stage, and run.currentStage is the one in progress. That's
+    // enough to light the right desk even without the full stage list.
     const preset = presets.find((p) => p.name === run.preset);
-    const stages: StageState[] = (preset?.stages ?? []).map((s) => {
-      const done = artifacts.some((a) => a.type === s.produces);
-      const status: StageUiStatus = done ? 'done' : run.currentStage === s.stage ? 'running' : 'pending';
-      return { stage: s.stage, agent: s.stage, status };
-    });
+    let stages: StageState[];
+    if (preset) {
+      stages = preset.stages.map((s) => {
+        const done = artifacts.some((a) => a.type === s.produces);
+        const status: StageUiStatus = done ? 'done' : run.currentStage === s.stage ? 'running' : 'pending';
+        return { stage: s.stage, agent: s.stage, status };
+      });
+    } else {
+      const byStage = new Map<string, StageUiStatus>();
+      for (const a of artifacts) byStage.set(a.producedBy, 'done');
+      if (run.currentStage && run.status === 'running') byStage.set(run.currentStage, 'running');
+      stages = [...byStage].map(([stage, status]) => ({ stage, agent: stage, status }));
+    }
 
     // The activity feed is live-only (WS has no replay), so a refresh would
     // show it empty. Seed a short summary of the current state so the "진행
