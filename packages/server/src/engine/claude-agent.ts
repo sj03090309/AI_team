@@ -362,12 +362,15 @@ function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
  * retry, not kill the task. Shared by both the thrown-error path and the
  * result-message path (the SDK reports the same failure through either).
  *
- * "connection closed mid-response" was caught in a real overnight run: the
- * task resumed after a rate-limit sleep, hit a truncated response, and — because
- * only the throw path checked for transients — hard-failed instead of retrying.
+ * Both patterns here were caught in real overnight runs, and both share the
+ * same trigger: the task resumes right after a rate-limit sleep and the first
+ * request is flaky — once a truncated "connection closed mid-response", once a
+ * "Request timed out". Neither is a real failure; both must pause-and-retry.
+ * "timed out"/"timeout" is deliberately broad (covers the SDK's own wording,
+ * not just the ETIMEDOUT errno).
  */
 const TRANSIENT_RE =
-  /ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EPIPE|EHOSTUNREACH|ENETDOWN|ENETUNREACH|socket hang up|fetch failed|network error|premature close|terminated|connection closed|closed mid-response|response .{0,24}incomplete|\b50[234]\b|overloaded|upstream/i;
+  /ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EPIPE|EHOSTUNREACH|ENETDOWN|ENETUNREACH|socket hang up|fetch failed|network error|premature close|terminated|connection closed|closed mid-response|response .{0,24}incomplete|timed out|time ?out|deadline exceeded|\b50[234]\b|overloaded|upstream/i;
 
 export function isTransientMessage(msg: string): boolean {
   return TRANSIENT_RE.test(msg);

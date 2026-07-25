@@ -18,6 +18,9 @@ test('기존 네트워크 오류들도 계속 잡는다', () => {
     'upstream connect error',
     'HTTP 503 Service Unavailable',
     'premature close',
+    'Request timed out',
+    'request timeout',
+    'deadline exceeded',
   ]) {
     assert.equal(isTransientMessage(m), true, m);
   }
