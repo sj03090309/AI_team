@@ -182,6 +182,9 @@ const TRAITS: Record<string, Trait> = {
   designer: { pace: 1.04, stride: 0.97, restless: 0.9, favorites: ['window', 'plant'], spot: { x: -13, y: 3 } },
   qa: { pace: 1.0, stride: 1.0, restless: 0.65, favorites: ['coffee', 'chat'], spot: { x: 3, y: -4 } },
   devops: { pace: 0.84, stride: 1.2, restless: 1.35, favorites: ['coffee', 'board'], spot: { x: -7, y: 5 } },
+  // 청소부: 브리스크하게 사무실 곳곳을 계속 도는 배경 캐릭터. restless를
+  // 아주 낮게(=자리에 오래 안 머묾) 두고 목적지를 넓게 퍼뜨려 늘 이동한다.
+  cleaner: { pace: 1.1, stride: 1.05, restless: 0.35, favorites: ['plant', 'coffee', 'window', 'board'], spot: { x: 0, y: 6 } },
 };
 const DEFAULT_TRAIT: Trait = { pace: 1, stride: 1, restless: 1, favorites: [], spot: { x: 0, y: 0 } };
 const traitOf = (name: string): Trait => TRAITS[name] ?? DEFAULT_TRAIT;
@@ -717,7 +720,7 @@ const Room = memo(function Room({ activeKey }: { activeKey: string }) {
       <rect x={265} y={94} width={4} height={3} fill="#4ab07a" />
       <rect x={271} y={95} width={4} height={3} fill="#3f9e6a" />
 
-      {ROSTER.map((p) => (
+      {ROSTER.filter((p) => p.name !== 'cleaner').map((p) => (
         <DeskBack key={`deskb-${p.name}`} x={p.desk.x} y={p.desk.y} on={activeDesks.has(p.name)} />
       ))}
     </g>
@@ -728,7 +731,7 @@ const Room = memo(function Room({ activeKey }: { activeKey: string }) {
 const DeskFronts = memo(function DeskFronts() {
   return (
     <g>
-      {ROSTER.map((p) => (
+      {ROSTER.filter((p) => p.name !== 'cleaner').map((p) => (
         <DeskFront key={`deskf-${p.name}`} name={p.name} x={p.desk.x} y={p.desk.y} />
       ))}
     </g>
@@ -789,7 +792,8 @@ export function CharacterOffice() {
     // coffee → window → plant like a tourist.
     const wasAway = !DESK_KINDS.has(prev.kind);
     if (wasAway) return { pt: p.desk, intent: { kind: 'return', label: '자리로 돌아가는 중' } };
-    if (Math.random() < 0.72) {
+    // The cleaner has no desk to sit at — always send them on the move.
+    if (p.name !== 'cleaner' && Math.random() < 0.72) {
       const deskChoices: Intent[] = [
         { kind: 'sip', label: '커피 홀짝이는 중' },
         { kind: 'stretch', label: '기지개 켜는 중' },
@@ -822,6 +826,11 @@ export function CharacterOffice() {
     const pt = shared
       ? { x: pick.pt.x + trait.spot.x + jitter(7), y: pick.pt.y + trait.spot.y + jitter(5) }
       : { x: pick.pt.x + jitter(5), y: pick.pt.y + jitter(4) };
+    // The cleaner walks the same routes but is tidying, not socialising — keep
+    // the destination (for the walk + animation) but relabel what they're doing.
+    if (p.name === 'cleaner') {
+      return { pt, intent: { kind: pick.intent.kind, label: '청소하는 중' } };
+    }
     return { pt, intent: pick.intent };
   }
 
