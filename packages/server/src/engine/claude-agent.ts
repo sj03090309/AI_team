@@ -233,6 +233,11 @@ const UNATTENDED_NOTE = [
   '- Every path you touch must stay inside the current working directory. Prefer relative paths.',
   '- Bash: ONE simple command per call — no pipes, no &&/;, no redirection (>), no $VAR, no `-c`/`-e` inline code. Denied commands will not work on retry; use Read/Write/Edit tools for file content instead.',
   '- The workspace may be empty; that is normal. Just create what the task asks for.',
+  // Per-agent md files ask for Korean but it did not always take (designer/
+  // backend/frontend still opened in English). Enforce it once, here, for
+  // every stage. Only the prose the human reads must be Korean — code,
+  // identifiers, and file contents stay in whatever the codebase uses.
+  '- 한국어로 답하세요. 진행 상황·설명·요약·보고 등 사람이 읽는 모든 문장은 한국어로 작성합니다. (코드·식별자·파일 내용은 예외)',
 ].join('\n');
 
 const AUTH_ERROR_CODES = new Set(['authentication_failed', 'oauth_org_not_allowed']);
@@ -323,7 +328,7 @@ function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
   // exercised without spending tokens.
   const rejectStage = process.env.AITEAM_TEST_REJECT_STAGE;
   if (rejectStage && params.stage === rejectStage) {
-    writeFileSync(join(params.cwd, `${params.stage}.txt`), `[fake ${params.stage}]\n`);
+  writeFileSync(join(params.cwd, `${params.stage}.txt`), `[fake ${params.stage}]\n`);
     return {
       text: '조건부 승인 — 한글 파일명 처리에 버그가 있어 수정 후 병합 필요합니다.',
       usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 },

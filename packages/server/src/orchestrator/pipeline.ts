@@ -11,6 +11,7 @@ import { buildAgentInput, summaryCapFor, truncate, type ParentArtifactRef } from
 import { buildDifficultyPreset, type MissionPreset, type StageDefinition } from '../presets/feature-dev.js';
 import { assessWorkload, enforceModelPolicy, resolveModel } from '../router/index.js';
 import { renderPrinciplesForPrompt } from '../owner/profile.js';
+import { addLessons, extractLessons, renderLessonsForPrompt } from '../owner/lessons.js';
 import { recordUsage } from '../wallet/index.js';
 
 export interface CreateRunParams {
@@ -352,12 +353,18 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
       }
     }
 
-    // The CEO judges against the OWNER's principles, not generic best
-    // practice — without them injected it is just another reviewer.
-    const stageSystemPrompt =
-      stageDef.stage === 'ceo'
-        ? `${agent.systemPrompt}\n\n${renderPrinciplesForPrompt()}`
-        : agent.systemPrompt;
+    // Two injections make the team grow:
+    // - CEO judges against the OWNER's principles (not generic best practice).
+    // - PM sees the lessons the team accumulated in past runs, so the whole
+    //   team starts each task already knowing what bit them before.
+    let stageSystemPrompt = agent.systemPrompt;
+    if (stageDef.stage === 'ceo') {
+      stageSystemPrompt = `${stageSystemPrompt}\n\n${renderPrinciplesForPrompt()}`;
+    }
+    if (stageDef.stage === 'pm') {
+      const lessons = renderLessonsForPrompt();
+      if (lessons) stageSystemPrompt = `${stageSystemPrompt}\n\n${lessons}`;
+    }
 
     const { systemPrompt, promptText } = buildAgentInput({
       systemPrompt: stageSystemPrompt,
@@ -553,6 +560,14 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     const filed = collectBacklogItems(reportText, stageDef.stage, runId, workspacePath);
     if (filed > 0) {
       console.log(`[pipeline] "${stageDef.stage}"가 개선 항목 ${filed}건을 백로그에 등록`);
+    }
+
+    // Harvest reusable lessons (self-growth): the tech lead and CEO leave
+    // "- [교훈] ..." lines when a run teaches something; the next task's PM
+    // gets them injected. This is what makes the team improve over time.
+    const learned = addLessons(extractLessons(reportText, stageDef.stage));
+    if (learned > 0) {
+      console.log(`[pipeline] "${stageDef.stage}"가 팀 교훈 ${learned}건을 축적`);
     }
 
     // Close the review loop: if the tech lead asked for changes, hand the

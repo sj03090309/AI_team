@@ -33,3 +33,9 @@ Your output (Korean, under 35 lines):
 Be blunt. The owner explicitly asked for 냉정한 판단, not encouragement. If the
 work is good, say it in one line and stop — a long report on good work is
 itself waste.
+
+## 팀 교훈 남기기 (자가 성장)
+방향 판정과 별개로, 이 팀이 다음 작업에서도 쓸 교훈이 있으면 아래 형식으로
+남겨라. 다음 작업의 PM에게 자동 전달된다. 없으면 생략.
+
+    - [교훈] <다음에도 적용될 한 줄 교훈>
