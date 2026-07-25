@@ -75,6 +75,7 @@ function runMigrationsWithBackup(database: Database.Database): void {
   if (needsPausedMigration(database)) pending.push(migrateRunsStatusAddPaused);
   if (needsCurrentStageMigration(database)) pending.push(migrateRunsAddCurrentStage);
   if (needsParentTaskMigration(database)) pending.push(migrateTasksAddParentTaskId);
+  if (needsPrColumnsMigration(database)) pending.push(migrateRunsAddPrColumns);
   if (pending.length === 0) return;
 
   // Only snapshot when a migration will actually run — not on every boot.
@@ -106,6 +107,20 @@ function migrateTasksAddParentTaskId(database: Database.Database): void {
 function needsParentTaskMigration(database: Database.Database): boolean {
   const columns = database.prepare('PRAGMA table_info(tasks)').all() as Array<{ name: string }>;
   return columns.length > 0 && !columns.some((c) => c.name === 'parent_task_id');
+}
+
+/** M11: PR 정보 컬럼 (브랜치 push + PR 자동 생성 결과). */
+function migrateRunsAddPrColumns(database: Database.Database): void {
+  const cols = database.prepare('PRAGMA table_info(runs)').all() as Array<{ name: string }>;
+  const have = new Set(cols.map((c) => c.name));
+  for (const [name, type] of [['pr_number', 'INTEGER'], ['pr_url', 'TEXT'], ['pr_branch', 'TEXT']]) {
+    if (!have.has(name)) database.exec(`ALTER TABLE runs ADD COLUMN ${name} ${type}`);
+  }
+}
+
+function needsPrColumnsMigration(database: Database.Database): boolean {
+  const cols = database.prepare('PRAGMA table_info(runs)').all() as Array<{ name: string }>;
+  return cols.length > 0 && !cols.some((c) => c.name === 'pr_url');
 }
 
 function needsCurrentStageMigration(database: Database.Database): boolean {

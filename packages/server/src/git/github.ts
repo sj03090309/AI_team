@@ -1,0 +1,149 @@
+import { execFileSync } from 'node:child_process';
+import { getGithubToken } from '../config.js';
+
+/**
+ * Branch push + PR creation, run by the ORCHESTRATOR only.
+ *
+ * Agents never touch any of this: `git push` stays denied in their Bash guard
+ * and the token is deleted from process.env at boot, so an agent session
+ * cannot reach it even by reading its own environment. Everything here runs
+ * in the server process, after a stage has finished, with the token supplied
+ * per-command and never written to disk.
+ *
+ * Policy, deliberately narrow:
+ * - push only to a generated `aiteam/...` branch, never to the default branch
+ * - open a PR and stop; merging is a human click (see mergePullRequest)
+ */
+
+const API = 'https://api.github.com';
+
+function git(cwd: string, args: string[]): string {
+  return execFileSync('git', args, { cwd, encoding: 'utf-8' }).trim();
+}
+
+export interface RepoRef {
+  owner: string;
+  repo: string;
+}
+
+/** Parses `origin` into owner/repo, or null when there's no GitHub remote. */
+export function parseOrigin(cwd: string): RepoRef | null {
+  try {
+    const url = git(cwd, ['remote', 'get-url', 'origin']);
+    const m = /github\.com[:/]([^/]+)\/(.+?)(?:\.git)?$/.exec(url);
+    return m ? { owner: m[1], repo: m[2] } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Remote's default branch (main/master/…), needed as the PR base. */
+export async function getDefaultBranch(ref: RepoRef, token: string): Promise<string> {
+  const res = await fetch(`${API}/repos/${ref.owner}/${ref.repo}`, {
+    headers: ghHeaders(token),
+  });
+  if (!res.ok) throw new Error(`저장소 정보를 못 읽었어요 (HTTP ${res.status})`);
+  const body = (await res.json()) as { default_branch?: string };
+  return body.default_branch ?? 'main';
+}
+
+function ghHeaders(token: string): Record<string, string> {
+  return {
+    authorization: `Bearer ${token}`,
+    accept: 'application/vnd.github+json',
+    'x-github-api-version': '2022-11-28',
+    'user-agent': 'aiteam-runner',
+  };
+}
+
+/** `aiteam/제목-slug-abc1234` — namespaced so it never collides with human branches. */
+export function branchNameFor(title: string, runId: string): string {
+  const slug = title
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40);
+  return `aiteam/${slug || 'task'}-${runId.slice(0, 7)}`;
+}
+
+/**
+ * Pushes the workspace's current HEAD to `branch` on origin.
+ *
+ * The token is passed inline in the remote URL for this one command instead of
+ * being stored in git config or a credential helper — nothing persists on disk
+ * afterwards, so a later `git push` by a human (or an agent that somehow got
+ * shell access) has no saved credential to reuse.
+ */
+export function pushBranch(cwd: string, ref: RepoRef, branch: string, token: string): void {
+  const authUrl = `https://x-access-token:${token}@github.com/${ref.owner}/${ref.repo}.git`;
+  // `HEAD:refs/heads/<branch>` pushes the current commit without switching
+  // branches locally — the workspace stays exactly as the agents left it.
+  git(cwd, ['push', '--force-with-lease', authUrl, `HEAD:refs/heads/${branch}`]);
+}
+
+export interface PullRequest {
+  number: number;
+  url: string;
+}
+
+export async function createPullRequest(
+  ref: RepoRef,
+  token: string,
+  input: { head: string; base: string; title: string; body: string },
+): Promise<PullRequest> {
+  const res = await fetch(`${API}/repos/${ref.owner}/${ref.repo}/pulls`, {
+    method: 'POST',
+    headers: { ...ghHeaders(token), 'content-type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  if (res.status === 422) {
+    // Most common cause: a PR for this head already exists — reuse it.
+    const existing = await findOpenPr(ref, token, input.head);
+    if (existing) return existing;
+  }
+  if (!res.ok) {
+    const detail = await res.text();
+    throw new Error(`PR 생성 실패 (HTTP ${res.status}): ${detail.slice(0, 200)}`);
+  }
+  const body = (await res.json()) as { number: number; html_url: string };
+  return { number: body.number, url: body.html_url };
+}
+
+async function findOpenPr(ref: RepoRef, token: string, head: string): Promise<PullRequest | null> {
+  const res = await fetch(
+    `${API}/repos/${ref.owner}/${ref.repo}/pulls?state=open&head=${ref.owner}:${head}`,
+    { headers: ghHeaders(token) },
+  );
+  if (!res.ok) return null;
+  const list = (await res.json()) as Array<{ number: number; html_url: string }>;
+  return list[0] ? { number: list[0].number, url: list[0].html_url } : null;
+}
+
+/**
+ * Merges a PR — the one-click "이제 올려줘" the owner asked for.
+ *
+ * Only ever called from an explicit HTTP request the owner triggers in the UI;
+ * nothing in the pipeline calls this. Squash-merges so one task lands as one
+ * commit on the default branch.
+ */
+export async function mergePullRequest(
+  ref: RepoRef,
+  token: string,
+  prNumber: number,
+  commitTitle: string,
+): Promise<void> {
+  const res = await fetch(`${API}/repos/${ref.owner}/${ref.repo}/pulls/${prNumber}/merge`, {
+    method: 'PUT',
+    headers: { ...ghHeaders(token), 'content-type': 'application/json' },
+    body: JSON.stringify({ merge_method: 'squash', commit_title: commitTitle }),
+  });
+  if (!res.ok) {
+    const detail = await res.text();
+    throw new Error(`머지 실패 (HTTP ${res.status}): ${detail.slice(0, 200)}`);
+  }
+}
+
+/** True when a token is configured; callers skip the whole flow otherwise. */
+export function githubEnabled(): boolean {
+  return getGithubToken() != null;
+}

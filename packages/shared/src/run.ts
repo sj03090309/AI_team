@@ -27,6 +27,10 @@ export interface Run {
    * were ever out of sync.
    */
   currentStage: string | null;
+  /** Auto-created pull request for this run's result, when GitHub push is configured. */
+  prNumber: number | null;
+  prUrl: string | null;
+  prBranch: string | null;
   createdAt: string;
   updatedAt: string;
 }

@@ -3,6 +3,9 @@ import type { TaskStatus } from '@aiteam/shared';
 import {
   createFollowUp,
   createTask,
+  getRunPr,
+  mergeRunPr,
+  type RunPr,
   getWorkspaces,
   previewPlan,
   removeTask,
@@ -82,6 +85,34 @@ export function TaskQueue() {
 
   /** Task whose workspace the destructive-delete dialog is open for. */
   const [deleteFor, setDeleteFor] = useState<string | null>(null);
+
+  // PR 정보: 완료된 작업만, runId 기준으로 한 번씩 조회한다.
+  const [prs, setPrs] = useState<Record<string, RunPr>>({});
+  const [merging, setMerging] = useState<string | null>(null);
+  useEffect(() => {
+    const done = tasks.filter((t) => t.status === 'completed' && t.runId);
+    for (const t of done) {
+      const rid = t.runId!;
+      if (prs[rid]) continue;
+      getRunPr(rid)
+        .then((pr) => pr && setPrs((prev) => ({ ...prev, [rid]: pr })))
+        .catch(() => {});
+    }
+  }, [tasks, prs]);
+
+  async function handleMerge(runId: string) {
+    setMerging(runId);
+    setError(null);
+    try {
+      await mergeRunPr(runId);
+      setPrs((prev) => ({ ...prev, [runId]: { ...prev[runId], prNumber: null } }));
+      await loadTasks();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setMerging(null);
+    }
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -343,6 +374,32 @@ export function TaskQueue() {
               <div className="truncate font-mono text-[11px] text-slate-600">{task.workspacePath}</div>
             </div>
             <span className="shrink-0 text-[11px] text-slate-500">{STATUS_LABEL[task.status]}</span>
+
+            {/* The pipeline only ever opens a PR — landing it on the default
+                branch is this one deliberate click. */}
+            {task.runId && prs[task.runId]?.prNumber && (
+              <>
+                <a
+                  className="shrink-0 text-[11px] text-violet-300 underline hover:text-violet-200"
+                  href={prs[task.runId]!.prUrl ?? '#'}
+                  target="_blank"
+                  rel="noreferrer"
+                  title="GitHub에서 변경 내용 확인"
+                >
+                  PR #{prs[task.runId]!.prNumber}
+                </a>
+                <button
+                  type="button"
+                  className="btn-primary shrink-0 px-3 py-1 text-xs"
+                  onClick={() => handleMerge(task.runId!)}
+                  disabled={merging === task.runId}
+                  title="이 PR을 기본 브랜치에 머지해요"
+                >
+                  {merging === task.runId ? '올리는 중…' : 'GitHub에 올리기'}
+                </button>
+              </>
+            )}
+
             {/* Finished work can be extended: the result is remembered, so a
                 new feature starts with the previous context already attached. */}
             {task.status === 'completed' && (

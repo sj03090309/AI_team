@@ -5,7 +5,7 @@ import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { taskStatusSchema, type WsEvent } from '@aiteam/shared';
-import { config } from '../config.js';
+import { config, getGithubToken } from '../config.js';
 import { listArtifactsByRun } from '../db/artifacts.js';
 import {
   deleteBacklogByWorkspace,
@@ -32,6 +32,7 @@ import { featureDevPreset } from '../presets/feature-dev.js';
 import { planTask } from '../presets/compose.js';
 import { listPresets, resolvePreset } from '../presets/index.js';
 import { getOwnerPrinciples, saveOwnerPrinciples } from '../owner/profile.js';
+import { mergePullRequest, parseOrigin } from '../git/github.js';
 import { discoverWorkspaces } from '../workspaces/discover.js';
 import { checkDeletable, folderNameOf, githubUrlOf, moveToTrash } from '../workspaces/remove.js';
 import { broadcast } from '../ws/hub.js';
@@ -397,6 +398,36 @@ export function registerHttpRoutes(app: FastifyInstance): void {
     const removedTasks = deleteTasksByWorkspace(task.workspacePath);
     const removedBacklog = deleteBacklogByWorkspace(task.workspacePath);
     return { trashed: task.workspacePath, removedTasks, removedBacklog };
+  });
+
+  /**
+   * One-click merge — "이제 올려줘".
+   *
+   * The pipeline only ever opens a PR; landing it on the default branch is an
+   * explicit human action, and this is that action. Squash-merges the PR the
+   * run created.
+   */
+  app.post('/api/runs/:id/merge', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const run = getRun(id);
+    if (!run) return reply.code(404).send({ error: `Run "${id}" not found` });
+    if (!run.prNumber) return reply.code(400).send({ error: '이 작업에는 올릴 PR이 없어요' });
+
+    const token = getGithubToken();
+    if (!token) return reply.code(400).send({ error: 'GITHUB_TOKEN이 설정되지 않았어요' });
+
+    // The PR belongs to the workspace of the task that owns this run.
+    const task = listTasks().find((t) => t.runId === id);
+    if (!task) return reply.code(404).send({ error: '이 실행의 작업을 찾을 수 없어요' });
+    const ref = parseOrigin(task.workspacePath);
+    if (!ref) return reply.code(400).send({ error: 'GitHub 원격(origin)이 없어요' });
+
+    try {
+      await mergePullRequest(ref, token, run.prNumber, `[AI팀] ${run.task.split('\n')[0].slice(0, 60)}`);
+    } catch (err) {
+      return reply.code(502).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+    return { merged: true, prUrl: run.prUrl };
   });
 
   // --- improvement backlog: what to come back and fix later ---

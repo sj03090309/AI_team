@@ -273,3 +273,26 @@ export async function deleteWorkspace(taskId: string, confirm: string): Promise<
     throw new Error(await parseErrorMessage(res, `Failed to delete workspace (HTTP ${res.status})`));
   }
 }
+
+// --- GitHub PR: 자동 생성된 PR을 한 번에 머지 ---
+
+export interface RunPr {
+  prNumber: number | null;
+  prUrl: string | null;
+  prBranch: string | null;
+}
+
+/** GET /api/runs/:id — PR 정보만 뽑아 쓰기 위한 얇은 래퍼. */
+export async function getRunPr(runId: string): Promise<RunPr | null> {
+  const run = await getRun(runId);
+  if (!run) return null;
+  return { prNumber: run.prNumber, prUrl: run.prUrl, prBranch: run.prBranch };
+}
+
+/** POST /api/runs/:id/merge — PR을 squash 머지 (원클릭 "올리기"). */
+export async function mergeRunPr(runId: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/runs/${runId}/merge`, { method: 'POST' });
+  if (!res.ok) {
+    throw new Error(await parseErrorMessage(res, `머지 실패 (HTTP ${res.status})`));
+  }
+}

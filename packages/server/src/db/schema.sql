@@ -16,6 +16,10 @@ CREATE TABLE IF NOT EXISTS runs (
   -- M8: name of the stage in progress/next up; observability only — the
   -- actual stage-skip-on-resume decision is driven by existing artifacts.
   current_stage TEXT,
+  -- 브랜치 push + PR 결과 (M11). 사람이 원클릭 머지할 때 쓴다.
+  pr_number INTEGER,
+  pr_url TEXT,
+  pr_branch TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );

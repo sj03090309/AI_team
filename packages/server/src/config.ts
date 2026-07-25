@@ -42,6 +42,21 @@ requireEnvString('CLAUDE_CODE_OAUTH_TOKEN');
 // deleting this is what makes Pro-subscription auth actually take effect.
 delete process.env.ANTHROPIC_API_KEY;
 
+/**
+ * GitHub token for pushing branches / opening PRs — optional, and handled
+ * like a live grenade.
+ *
+ * Read once here and DELETED from process.env immediately. The Claude Agent
+ * SDK spawns agent sessions that inherit this process's environment, and those
+ * sessions run Bash unattended all night; a push token sitting in their env is
+ * one prompt injection away from touching every repo the owner owns. Only the
+ * orchestrator (git/github.ts) ever sees this value, and `git push` stays on
+ * the Bash denylist so agents cannot use it even if they somehow got it.
+ */
+const githubToken = process.env.GITHUB_TOKEN ?? process.env.GH_TOKEN ?? null;
+delete process.env.GITHUB_TOKEN;
+delete process.env.GH_TOKEN;
+
 /** Model ids are loaded from env so they can be swapped without code changes. */
 const models: ModelIdMap = {
   haiku: process.env.MODEL_HAIKU ?? 'claude-haiku-4-5',
@@ -82,6 +97,17 @@ export const config = {
    */
   workspacePath: process.env.WORKSPACE_PATH ?? join(process.cwd(), 'workspace'),
   models,
+  /** Whether branch push / PR creation is available. The token itself is NOT here — see getGithubToken(). */
+  hasGithubToken: githubToken != null && githubToken.length > 0,
 };
 
 export type Config = typeof config;
+
+/**
+ * The GitHub token, for the orchestrator only. Kept out of `config` for the
+ * same reason as the OAuth token: a config object can be logged or serialized
+ * wholesale by accident, and this one can write to the owner's repositories.
+ */
+export function getGithubToken(): string | null {
+  return githubToken;
+}

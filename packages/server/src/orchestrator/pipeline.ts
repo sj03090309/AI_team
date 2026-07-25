@@ -2,16 +2,24 @@ import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import type { ArtifactType, DiffPayload, Run, RunStatus, WsEvent } from '@aiteam/shared';
 import { loadAgentDefinition } from '../agents/loader.js';
-import { config } from '../config.js';
+import { config, getGithubToken } from '../config.js';
 import { insertArtifact, listArtifactsByRun } from '../db/artifacts.js';
 import { insertBacklogItem } from '../db/backlog.js';
-import { getRun, insertRun, updateRunCurrentStage, updateRunStatus } from '../db/runs.js';
+import { getRun, insertRun, updateRunCurrentStage, updateRunPr, updateRunStatus } from '../db/runs.js';
 import { runAgentStage } from '../engine/claude-agent.js';
 import { buildAgentInput, summaryCapFor, truncate, type ParentArtifactRef } from './context.js';
 import { buildDifficultyPreset, type MissionPreset, type StageDefinition } from '../presets/feature-dev.js';
 import { assessWorkload, enforceModelPolicy, resolveModel } from '../router/index.js';
 import { renderPrinciplesForPrompt } from '../owner/profile.js';
 import { addLessons, extractLessons, renderLessonsForPrompt } from '../owner/lessons.js';
+import {
+  branchNameFor,
+  createPullRequest,
+  getDefaultBranch,
+  githubEnabled,
+  parseOrigin,
+  pushBranch,
+} from '../git/github.js';
 import { recordUsage } from '../wallet/index.js';
 
 export interface CreateRunParams {
@@ -598,9 +606,78 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
   }
 
   updateRunCurrentStage(runId, null);
+
+  // Publish the result as a branch + PR — never straight to the default
+  // branch, and only when the tech lead actually approved. A failure here must
+  // not fail the run: the work is already committed locally, and pushing is a
+  // convenience on top.
+  try {
+    await publishIfApproved({ runId, task, workspacePath, artifactsByType });
+  } catch (err) {
+    console.error(`[pipeline] PR 생성 실패 (작업 결과는 로컬에 그대로 있어요): ${errorMessage(err)}`);
+  }
+
   updateRunStatus(runId, 'completed');
   emit({ type: 'run-completed', runId, status: 'completed', completedAt: new Date().toISOString() });
   return { runId, status: 'completed' };
+}
+
+/**
+ * Pushes an `aiteam/...` branch and opens a PR, when:
+ * - a GitHub token is configured,
+ * - the workspace has a GitHub origin,
+ * - the run produced code, and
+ * - the tech lead's verdict was a plain 승인 (반려/조건부 승인 means the code
+ *   is known to need changes — publishing that would just create noise).
+ *
+ * Merging is deliberately NOT done here. The owner merges with one click in
+ * the UI; an unattended overnight run must not land code on the default
+ * branch without a human ever seeing it.
+ */
+async function publishIfApproved(params: {
+  runId: string;
+  task: string;
+  workspacePath: string;
+  artifactsByType: Map<ArtifactType, { id: string; producedBy: string; payload: unknown }>;
+}): Promise<void> {
+  const { runId, task, workspacePath, artifactsByType } = params;
+  if (!githubEnabled()) return;
+
+  const hasCode = [...CODE_ARTIFACTS].some((t) => artifactsByType.has(t));
+  if (!hasCode) return;
+
+  const reviewText = (artifactsByType.get('review')?.payload as { summary?: string } | undefined)?.summary ?? '';
+  const approved = /승인/.test(reviewText) && !verdictNeedsRework(reviewText);
+  if (!approved) {
+    console.log('[pipeline] 테크리드 승인이 아니라 PR을 만들지 않았어요');
+    return;
+  }
+
+  const ref = parseOrigin(workspacePath);
+  if (!ref) return; // no GitHub remote — nothing to push to
+  const token = getGithubToken();
+  if (!token) return;
+
+  const title = task.split('\n')[0].slice(0, 60);
+  const branch = branchNameFor(title, runId);
+  pushBranch(workspacePath, ref, branch, token);
+
+  const base = await getDefaultBranch(ref, token);
+  const body = [
+    '이 PR은 AI 개발팀이 자동으로 만들었어요.',
+    '',
+    `**작업**: ${task.split('\n')[0]}`,
+    '',
+    '### 테크리드 리뷰',
+    truncate(reviewText, 1500),
+    '',
+    '---',
+    '_머지는 사람이 확인 후 진행하세요._',
+  ].join('\n');
+
+  const pr = await createPullRequest(ref, token, { head: branch, base, title: `[AI팀] ${title}`, body });
+  updateRunPr(runId, { number: pr.number, url: pr.url, branch });
+  console.log(`[pipeline] PR 생성 완료: ${pr.url}`);
 }
 
 function errorMessage(err: unknown): string {

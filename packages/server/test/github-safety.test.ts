@@ -1,0 +1,52 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { branchNameFor } from '../src/git/github.js';
+import { guardBashCommand } from '../src/engine/claude-agent.js';
+
+/**
+ * The push token is the most dangerous secret this app can hold — it can write
+ * to the owner's repositories, and agents run Bash unattended all night. These
+ * tests pin the two things that keep it out of their reach.
+ */
+
+test('에이전트는 여전히 git push를 실행할 수 없다', () => {
+  const ws = '/tmp/ws';
+  for (const cmd of [
+    'git push',
+    'git push origin main',
+    'git push --force origin HEAD',
+  ]) {
+    assert.notEqual(guardBashCommand(ws, cmd), null, `허용되면 안 됨: ${cmd}`);
+  }
+});
+
+test('토큰을 훔치려는 셸 시도도 막힌다', () => {
+  const ws = '/tmp/ws';
+  for (const cmd of [
+    'env',                       // 허용리스트 밖
+    'printenv GITHUB_TOKEN',     // 허용리스트 밖
+    'cat ~/.git-credentials',    // 워크스페이스 밖 경로
+    'echo $GITHUB_TOKEN',        // 셸 메타문자($)
+  ]) {
+    assert.notEqual(guardBashCommand(ws, cmd), null, `허용되면 안 됨: ${cmd}`);
+  }
+});
+
+test('브랜치 이름은 항상 aiteam/ 네임스페이스 (기본 브랜치와 충돌 불가)', () => {
+  for (const [title, run] of [
+    ['캘린더 웹사이트 만들어줘', 'abcdef1234'],
+    ['fix login bug', '0000000'],
+    ['!!!', '9999999'],
+  ] as const) {
+    const b = branchNameFor(title, run);
+    assert.ok(b.startsWith('aiteam/'), b);
+    assert.ok(!/\s/.test(b), `공백 있으면 안 됨: ${b}`);
+    assert.notEqual(b, 'main');
+    assert.notEqual(b, 'master');
+  }
+});
+
+test('제목이 비어도 안전한 브랜치명이 나온다', () => {
+  const b = branchNameFor('', 'abc1234');
+  assert.equal(b, 'aiteam/task-abc1234');
+});

@@ -11,6 +11,9 @@ interface RunRow {
   tokens_used: number;
   cost_used_usd: number;
   current_stage: string | null;
+  pr_number: number | null;
+  pr_url: string | null;
+  pr_branch: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -26,6 +29,9 @@ function rowToRun(row: RunRow): Run {
     tokensUsed: row.tokens_used,
     costUsedUsd: row.cost_used_usd,
     currentStage: row.current_stage,
+    prNumber: row.pr_number,
+    prUrl: row.pr_url,
+    prBranch: row.pr_branch,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -88,4 +94,16 @@ export function findActiveRun(): Run | undefined {
     .prepare("SELECT * FROM runs WHERE status IN ('queued', 'running') ORDER BY created_at DESC LIMIT 1")
     .get() as RunRow | undefined;
   return row ? rowToRun(row) : undefined;
+}
+
+/** Records the pull request opened for a finished run (see git/github.ts). */
+export function updateRunPr(
+  id: string,
+  pr: { number: number; url: string; branch: string },
+): void {
+  getDb()
+    .prepare(
+      'UPDATE runs SET pr_number = @number, pr_url = @url, pr_branch = @branch, updated_at = @now WHERE id = @id',
+    )
+    .run({ id, number: pr.number, url: pr.url, branch: pr.branch, now: new Date().toISOString() });
 }
