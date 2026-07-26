@@ -138,7 +138,7 @@ export const ROSTER: Persona[] = [
   },
   {
     name: 'cleaner',
-    role: '청소',
+    role: '이윤서',
     // 사진 속 인물 기반: 짧은 검은 머리 + 차콜 회색 티셔츠 + 손목 구슬 팔찌.
     // 개발 파이프라인엔 안 들어가는 배경 캐릭터 — 사무실을 계속 돌며 청소한다.
     colors: { hair: '#17171c', shirt: '#4a4a52', accent: '#8a8a92' },

@@ -63,7 +63,14 @@ export function StatusBar() {
         <div className="flex min-w-0 flex-1 items-center gap-3">
           {currentRun ? (
             <>
-              <span className="truncate text-[13px] text-slate-200">{currentRun.task}</span>
+              {/* Task prompts are often several paragraphs (a follow-up carries
+                  the whole prior brief). `truncate` cut that to one line, so
+                  you couldn't tell what the team was working on. Two wrapped
+                  lines here; the full text lives in the expanded panel below,
+                  which is what the 자세히 toggle is for. */}
+              <span className="line-clamp-2 min-w-0 break-words text-[13px] leading-relaxed text-slate-200">
+                {currentRun.task}
+              </span>
               {stages.length > 0 && (
                 <span className="flex shrink-0 items-center gap-1">
                   {stages.map((s) => (
@@ -100,6 +107,17 @@ export function StatusBar() {
 
       {open && (
         <div className="border-t border-white/[0.06] px-5 py-4">
+          {/* The header clamps the brief to two lines; this is where you read
+              all of it. Scrolls rather than growing without bound. */}
+          {currentRun && (
+            <div className="mb-4">
+              <p className="mb-1 text-[11px] text-slate-500">맡긴 일</p>
+              <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-black/20 p-3 font-sans text-[12px] leading-relaxed text-slate-300">
+                {currentRun.task}
+              </pre>
+            </div>
+          )}
+
           {authError && (
             <div className="mb-3 rounded-lg border border-red-500/30 bg-red-500/[0.06] p-3 text-xs text-red-200">
               로그인 열쇠 문제로 멈췄어요. <code className="font-mono">claude setup-token</code> 으로 다시 발급받아{' '}
