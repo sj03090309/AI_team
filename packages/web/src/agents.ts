@@ -2,7 +2,14 @@ import type { Accessory, AgentColors } from './components/PixelAgent';
 
 export interface Persona {
   name: string;
+  /**
+   * What this teammate is called on screen. Plain Korean on purpose — "백엔드",
+   * "QA", "데브옵스" mean nothing to someone who doesn't write code, and this
+   * label is the first thing they read in the office and the chat.
+   */
   role: string;
+  /** One-line "what this person actually does", shown on hover. */
+  job: string;
   colors: AgentColors;
   accessory: Accessory;
   /** Home desk position in office pixel-scene units (384x180; x = center, y = feet). */
@@ -12,12 +19,13 @@ export interface Persona {
 /**
  * The agent roster (mirrors .claude/agents/*.md) — a real IT product team.
  * Shared by the office and the chat. Front row = the build pipeline
- * (PM/백엔드/프론트엔드/테크리드), back row = 디자이너/QA/데브옵스.
+ * (기획자/서버 담당/화면 담당/팀장), back row = 디자이너/테스트 담당/환경 담당.
  */
 export const ROSTER: Persona[] = [
   {
     name: 'ceo',
-    role: 'CEO',
+    role: '대표',
+    job: '결과가 원하던 방향인지 마지막으로 봐요',
     // sharp suit, silver-streaked hair — the corner desk by the window
     colors: { hair: '#4a4a52', shirt: '#2f3b52', accent: '#8fa6c8' },
     accessory: [
@@ -31,7 +39,8 @@ export const ROSTER: Persona[] = [
   },
   {
     name: 'pm',
-    role: 'PM',
+    role: '기획자',
+    job: '무엇을 만들지 정리해요',
     // neat side-part + a pair of glasses — the one with the roadmap
     colors: { hair: '#3a3550', shirt: '#6366f1', accent: '#a5b4fc' },
     accessory: [
@@ -44,7 +53,8 @@ export const ROSTER: Persona[] = [
   },
   {
     name: 'backend',
-    role: '백엔드',
+    role: '서버 담당',
+    job: '눈에 안 보이는 속(기능·데이터)을 만들어요',
     // over-ear headphones, deep-focus mode
     colors: { hair: '#2a2f3a', shirt: '#4b83c4', accent: '#7fb2e8' },
     accessory: [
@@ -59,7 +69,8 @@ export const ROSTER: Persona[] = [
   },
   {
     name: 'frontend',
-    role: '프론트엔드',
+    role: '화면 담당',
+    job: '눈에 보이는 화면을 만들어요',
     colors: { hair: '#2f2a3d', shirt: '#cf6f9a', accent: '#e8a6c2' },
     // beanie + a coffee that never leaves the hand
     accessory: [
@@ -76,7 +87,8 @@ export const ROSTER: Persona[] = [
   },
   {
     name: 'techlead',
-    role: '테크리드',
+    role: '팀장',
+    job: '만든 걸 검토하고 통과시켜요',
     // reading glasses pushed up + senior-gray temples
     colors: { hair: '#4a4544', shirt: '#3f9e82', accent: '#8fd7c0' },
     accessory: [
@@ -92,6 +104,7 @@ export const ROSTER: Persona[] = [
   {
     name: 'designer',
     role: '디자이너',
+    job: '화면 모양과 색을 정해요',
     // beret + stylus tucked behind the ear
     colors: { hair: '#33304a', shirt: '#c99a3f', accent: '#e6c877' },
     accessory: [
@@ -107,7 +120,8 @@ export const ROSTER: Persona[] = [
   },
   {
     name: 'qa',
-    role: 'QA',
+    role: '테스트 담당',
+    job: '진짜 잘 되는지 하나씩 눌러봐요',
     // sharp bob cut + a checklist always in reach
     colors: { hair: '#22252e', shirt: '#c4544f', accent: '#e89b97' },
     accessory: [
@@ -122,7 +136,8 @@ export const ROSTER: Persona[] = [
   },
   {
     name: 'devops',
-    role: '데브옵스',
+    role: '환경 담당',
+    job: '프로그램이 잘 돌아가게 설정을 손봐요',
     // backwards cap — the one who reboots the server
     colors: { hair: '#3a3a42', shirt: '#9268c4', accent: '#c6a3e6' },
     accessory: [
@@ -139,6 +154,7 @@ export const ROSTER: Persona[] = [
   {
     name: 'cleaner',
     role: '이윤서',
+    job: '사무실을 치워요 (개발엔 참여 안 해요)',
     // 사진 속 인물 기반: 짧은 검은 머리 + 차콜 회색 티셔츠 + 손목 구슬 팔찌.
     // 개발 파이프라인엔 안 들어가는 배경 캐릭터 — 사무실을 계속 돌며 청소한다.
     colors: { hair: '#17171c', shirt: '#4a4a52', accent: '#8a8a92' },
@@ -172,6 +188,11 @@ export function personaFor(name: string): Persona | undefined {
 
 export function roleKo(name: string): string {
   return personaFor(name)?.role ?? name;
+}
+
+/** Plain-language "what this teammate does", for tooltips and stage lists. */
+export function jobKo(name: string): string {
+  return personaFor(name)?.job ?? '';
 }
 
 /**

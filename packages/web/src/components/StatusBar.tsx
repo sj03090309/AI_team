@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
-import { roleKo } from '../agents';
+import { jobKo, roleKo } from '../agents';
 import { usePageVisible } from '../usePageVisible';
 import { useRunStore, type StageUiStatus } from '../store/runStore';
 
 const STAGE_LABEL: Record<StageUiStatus, string> = {
-  pending: '대기',
-  running: '진행 중',
-  done: '완료',
+  pending: '차례 기다리는 중',
+  running: '하는 중',
+  done: '끝',
   failed: '멈춤',
 };
 const STAGE_DOT: Record<StageUiStatus, string> = {
@@ -87,7 +87,7 @@ export function StatusBar() {
               )}
             </>
           ) : (
-            <span className="text-[13px] text-slate-500">진행 중인 작업이 없어요 — 아래 큐에 추가해 보세요.</span>
+            <span className="text-[13px] text-slate-500">지금은 하는 일이 없어요 — 아래에 할 일을 적어주세요.</span>
           )}
         </div>
 
@@ -97,7 +97,7 @@ export function StatusBar() {
           }`}
         >
           <span className={`h-1.5 w-1.5 rounded-full ${sleeping ? 'bg-violet-400' : 'bg-teal-300'}`} />
-          {sleeping ? (wakeIn ? `${wakeIn} 후 재개` : '휴식 중') : '가동 중'}
+          {sleeping ? (wakeIn ? `${wakeIn} 뒤에 다시 시작` : '쉬는 중') : '일하는 중'}
         </span>
 
         <button type="button" className="btn-ghost shrink-0" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
@@ -111,7 +111,7 @@ export function StatusBar() {
               all of it. Scrolls rather than growing without bound. */}
           {currentRun && (
             <div className="mb-4">
-              <p className="mb-1 text-[11px] text-slate-500">맡긴 일</p>
+              <p className="mb-1 text-[12px] text-slate-500">내가 맡긴 일</p>
               <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-black/20 p-3 font-sans text-[12px] leading-relaxed text-slate-300">
                 {currentRun.task}
               </pre>
@@ -119,9 +119,13 @@ export function StatusBar() {
           )}
 
           {authError && (
-            <div className="mb-3 rounded-lg border border-red-500/30 bg-red-500/[0.06] p-3 text-xs text-red-200">
-              로그인 열쇠 문제로 멈췄어요. <code className="font-mono">claude setup-token</code> 으로 다시 발급받아{' '}
-              <code className="font-mono">.env</code> 를 바꾼 뒤 서버를 재시작하세요.
+            <div className="mb-3 rounded-lg border border-red-500/30 bg-red-500/[0.06] p-3 text-[13px] leading-relaxed text-red-200">
+              <p className="font-medium">로그인이 풀려서 멈췄어요.</p>
+              <p className="mt-1 text-red-200/85">
+                터미널에서 <code className="rounded bg-black/30 px-1 font-mono">claude setup-token</code> 을 실행해 새 열쇠를
+                받고, <code className="rounded bg-black/30 px-1 font-mono">.env</code> 파일에 붙여넣은 뒤 서버를 껐다 켜면
+                다시 이어서 해요.
+              </p>
             </div>
           )}
 
@@ -130,34 +134,36 @@ export function StatusBar() {
               {stages.map((s) => (
                 <li key={s.stage} className="flex items-center gap-3">
                   <span className={`h-2 w-2 shrink-0 rounded-full ${dot(s.status)}`} />
-                  <span className="w-14 text-[13px] text-slate-200">{roleKo(s.stage)}</span>
-                  <span className="font-mono text-[11px] text-slate-500">{s.stage}</span>
-                  <span className="ml-auto text-[11px] text-slate-400">{label(s.status)}</span>
+                  <span className="w-24 shrink-0 text-[13px] text-slate-200">{roleKo(s.stage)}</span>
+                  <span className="truncate text-[12px] text-slate-500">{jobKo(s.stage)}</span>
+                  <span className="ml-auto shrink-0 text-[12px] text-slate-400">{label(s.status)}</span>
                 </li>
               ))}
             </ul>
           ) : (
-            <p className="text-xs text-slate-500">아직 단계 정보가 없어요.</p>
+            <p className="text-[13px] text-slate-500">아직 누가 맡을지 정해지지 않았어요.</p>
           )}
 
-          <div className="mt-4 flex flex-wrap gap-x-6 gap-y-1.5 border-t border-white/[0.05] pt-3 text-[11px] text-slate-500">
+          {/* Quota is the one place raw numbers used to leak through ("토큰",
+              "창", "리셋"). They are still useful to the owner, so keep the
+              numbers but say what they mean in ordinary words. */}
+          <div className="mt-4 flex flex-wrap gap-x-6 gap-y-1.5 border-t border-white/[0.05] pt-3 text-[12px] text-slate-500">
             {currentRun && (
               <>
                 <span>
-                  현재 단계: <span className="text-slate-300">{running ? roleKo(running.stage) : '—'}</span>
+                  지금 일하는 사람: <span className="text-slate-300">{running ? roleKo(running.stage) : '—'}</span>
                 </span>
-                <span>
-                  이 작업 토큰: <span className="font-mono text-slate-300">{currentRun.tokensUsed.toLocaleString()}</span>
+                <span title="이 일을 하면서 지금까지 쓴 사용량이에요">
+                  이 일에 쓴 양: <span className="text-slate-300">{currentRun.tokensUsed.toLocaleString()}</span>
                 </span>
               </>
             )}
-            <span>
-              이번 창 사용:{' '}
-              <span className="font-mono text-slate-300">{(quota?.windowTokensUsed ?? 0).toLocaleString()}</span>
+            <span title="정해진 시간마다 쓸 수 있는 양이 다시 채워져요">
+              이번 시간에 쓴 양: <span className="text-slate-300">{(quota?.windowTokensUsed ?? 0).toLocaleString()}</span>
             </span>
             {resetIn && !sleeping && (
               <span>
-                한도 리셋까지 <span className="font-mono text-slate-300">{resetIn}</span>
+                사용량이 다시 채워지기까지 <span className="text-slate-300">{resetIn}</span>
               </span>
             )}
           </div>

@@ -5,13 +5,9 @@ import {
   queueBacklogItem,
   type BacklogItem,
 } from '../api/client';
+import { roleKo } from '../agents';
 import { useRunStore } from '../store/runStore';
 
-const SOURCE_KO: Record<string, string> = {
-  ceo: 'CEO',
-  techlead: '테크리드',
-  qa: 'QA',
-};
 
 /**
  * The "come back and improve it later" panel. A finished run leaves its
@@ -69,9 +65,12 @@ export function Backlog() {
   return (
     <section className="panel flex flex-col">
       <div className="flex items-center justify-between border-b border-white/[0.06] px-5 py-3">
-        <h2 className="h-label">개선 아이디어</h2>
+        <div>
+          <h2 className="h-label">이렇게 더 하면 좋겠어요</h2>
+          <p className="mt-0.5 text-[12px] text-slate-500">팀이 일하면서 떠올린 제안이에요. 마음에 들면 바로 맡기세요.</p>
+        </div>
         <span className="chip" style={{ color: '#c6bdf0' }}>
-          {items.length}건
+          {items.length}개
         </span>
       </div>
 
@@ -87,10 +86,10 @@ export function Backlog() {
                 >
                   {item.title}
                 </button>
-                <div className="mt-0.5 flex items-center gap-2 text-[11px] text-slate-500">
-                  <span>{SOURCE_KO[item.source] ?? item.source} 제안</span>
+                <div className="mt-0.5 flex items-center gap-2 text-[12px] text-slate-500">
+                  <span>{roleKo(item.source)} 제안</span>
                   <span>·</span>
-                  <span className="truncate font-mono">{item.workspacePath.split('/').pop()}</span>
+                  <span className="truncate">📁 {item.workspacePath.split('/').pop()}</span>
                 </div>
                 {expanded === item.id && (
                   <p className="mt-2 whitespace-pre-wrap text-[12px] leading-relaxed text-slate-400">
@@ -106,7 +105,7 @@ export function Backlog() {
                   onClick={() => handleQueue(item.id)}
                   disabled={busyId === item.id}
                 >
-                  {busyId === item.id ? '…' : '작업으로'}
+                  {busyId === item.id ? '…' : '이거 맡기기'}
                 </button>
                 <button
                   type="button"
@@ -114,7 +113,7 @@ export function Backlog() {
                   onClick={() => handleDismiss(item.id)}
                   disabled={busyId === item.id}
                 >
-                  보류
+                  안 할래요
                 </button>
               </div>
             </div>

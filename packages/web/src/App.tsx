@@ -39,10 +39,10 @@ export function App() {
           </div>
           <div>
             <h1 className="text-sm font-semibold" style={{ color: '#f2eeff' }}>
-              AI 개발팀 · 무인 러너
+              나의 AI 개발팀
             </h1>
-            <p className="text-[11px]" style={{ color: '#8d86a8' }}>
-              작업을 쌓아두면 팀이 한도가 열릴 때마다 이어서 일해요.
+            <p className="text-[12px]" style={{ color: '#8d86a8' }}>
+              만들고 싶은 걸 적어두면 팀이 알아서 만들어요. 쉬는 시간이 끝나면 스스로 이어서 해요.
             </p>
           </div>
         </div>

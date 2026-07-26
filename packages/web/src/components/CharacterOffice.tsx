@@ -1058,7 +1058,10 @@ export function CharacterOffice() {
   return (
     <section className="panel flex flex-col overflow-hidden">
       <div className="flex items-center justify-between border-b border-white/[0.06] px-5 py-3">
-        <h2 className="h-label">사무실</h2>
+        <div>
+          <h2 className="h-label">우리 팀 사무실</h2>
+          <p className="mt-0.5 text-[12px] text-slate-500">이름 아래 글씨가 지금 그 사람이 하는 일이에요.</p>
+        </div>
         <span
           className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium ${
             sleeping ? 'bg-violet-400/10 text-violet-200' : 'bg-teal-400/10 text-teal-200'
@@ -1134,11 +1137,14 @@ export function CharacterOffice() {
               className="pointer-events-none absolute -translate-x-1/2 text-center"
               style={{ left: `${(m.x / W) * 100}%`, top: `${(m.y / H) * 100}%` }}
             >
+              {/* Names are words now ("서버 담당"), not abbreviations, so they
+                  need more room — shrink the labels on narrow screens instead
+                  of letting neighbouring desks collide. */}
               <div className="flex items-center justify-center gap-1 whitespace-nowrap">
                 <span className={`h-1.5 w-1.5 rounded-full ${DOT_COLOR[st]} ${st === 'working' ? 'animate-pulse' : ''}`} />
-                <span className="text-[10px] font-medium text-slate-300">{p.role}</span>
+                <span className="text-[8px] font-medium text-slate-300 sm:text-[10px]">{p.role}</span>
               </div>
-              <div className="whitespace-nowrap text-[9px] text-slate-500">{m.intent.label}</div>
+              <div className="whitespace-nowrap text-[7px] text-slate-500 sm:text-[9px]">{m.intent.label}</div>
             </div>
           );
         })}

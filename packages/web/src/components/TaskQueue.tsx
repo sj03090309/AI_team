@@ -12,6 +12,7 @@ import {
   type PlanPreview,
   type WorkspaceOptions,
 } from '../api/client';
+import { roleKo } from '../agents';
 import { DeleteWorkspaceDialog } from './DeleteWorkspaceDialog';
 import { useRunStore } from '../store/runStore';
 
@@ -29,30 +30,28 @@ const STATUS_DOT: Record<TaskStatus, string> = {
 };
 
 const STATUS_LABEL: Record<TaskStatus, string> = {
-  pending: '대기',
-  running: '진행 중',
-  paused: '휴식',
-  completed: '완료',
+  pending: '기다리는 중',
+  running: '하는 중',
+  paused: '쉬는 중',
+  completed: '다 됐어요',
   failed: '실패',
 };
 
 /**
  * Human names for pipeline presets. The raw select used to show "feature-dev"
  * with no label at all — it read as a dead button, when it actually decides
- * which team members handle the task.
+ * which team members handle the task. The flow text spells out the team in
+ * the same plain names used everywhere else (see agents.ts).
  */
 const PRESET_KO: Record<string, { label: string; flow: string }> = {
-  auto: { label: '자동 (권장)', flow: '작업 내용을 보고 팀을 알아서 배정해요' },
-  'feature-dev': { label: '기능 개발 (고정)', flow: 'PM → 백엔드 → QA → 테크리드' },
-  'frontend-dev': { label: 'UI 개발 (고정)', flow: 'PM → 디자이너 → 프론트엔드 → 테크리드' },
-  'build-fix': { label: '빌드/설정 수리 (고정)', flow: 'PM → 데브옵스 → 테크리드' },
+  auto: { label: '알아서 정해주세요 (추천)', flow: '적어주신 내용을 보고 누가 맡을지 정해요' },
+  'feature-dev': { label: '기능 만들기', flow: '기획자 → 서버 담당 → 테스트 담당 → 팀장' },
+  'frontend-dev': { label: '화면 만들기', flow: '기획자 → 디자이너 → 화면 담당 → 팀장' },
+  'build-fix': { label: '안 되는 것 고치기', flow: '기획자 → 환경 담당 → 팀장' },
 };
 
-/** Korean labels for the auto-assigned stage names shown in the preview. */
-const STAGE_KO: Record<string, string> = {
-  pm: 'PM', designer: '디자이너', backend: '백엔드',
-  frontend: '프론트엔드', qa: 'QA', techlead: '테크리드', devops: '데브옵스',
-};
+/** Priority is a raw number in the DB; the form only offers "먼저" or 보통. */
+const URGENT_PRIORITY = 10;
 
 /**
  * Minimal work-queue UI: an add-task form + a list of queued/running/done
@@ -70,9 +69,11 @@ export function TaskQueue() {
   const [prompt, setPrompt] = useState('');
   const [preset, setPreset] = useState('');
   const [workspacePath, setWorkspacePath] = useState('');
-  const [priority, setPriority] = useState('');
+  const [urgent, setUrgent] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Title/team/urgency are rarely touched — keep them out of the way. */
+  const [showOptions, setShowOptions] = useState(false);
 
   // Folder pick-list: previously used paths + git repos found under home, so
   // an absolute path never has to be hunted down and typed by hand.
@@ -160,11 +161,11 @@ export function TaskQueue() {
 
   async function handleAdd() {
     if (!prompt.trim()) {
-      setError('prompt를 입력하세요.');
+      setError('무엇을 만들지 적어주세요.');
       return;
     }
     if (!workspacePath.trim()) {
-      setError('작업 폴더를 선택하세요.');
+      setError('어느 폴더에서 작업할지 골라주세요.');
       return;
     }
     setSubmitting(true);
@@ -175,7 +176,7 @@ export function TaskQueue() {
         prompt: prompt.trim(),
         preset: effectivePreset || undefined,
         workspacePath: workspacePath.trim(),
-        priority: priority ? Number(priority) : undefined,
+        priority: urgent ? URGENT_PRIORITY : undefined,
       });
       // Keep the folder selected — queueing several tasks against one project
       // is the normal case, and re-picking it every time is the annoyance
@@ -183,7 +184,7 @@ export function TaskQueue() {
       localStorage.setItem(LAST_WORKSPACE_KEY, workspacePath.trim());
       setTitle('');
       setPrompt('');
-      setPriority('');
+      setUrgent(false);
       await loadTasks();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -220,77 +221,45 @@ export function TaskQueue() {
   return (
     <section className="panel flex flex-col">
       <div className="border-b border-white/[0.06] px-5 py-3">
-        <h2 className="h-label">작업 큐</h2>
+        <h2 className="h-label">할 일 목록</h2>
       </div>
 
-      <div className="flex flex-col gap-2.5 border-b border-white/[0.06] p-4">
-        <div className="flex flex-wrap gap-2">
-          <input
-            className="field flex-1"
-            placeholder="제목 (선택)"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            disabled={submitting}
-          />
-          <input
-            className="field w-24"
-            type="number"
-            placeholder="우선순위"
-            value={priority}
-            onChange={(e) => setPriority(e.target.value)}
-            disabled={submitting}
-          />
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <label className="text-[11px] text-slate-500" htmlFor="preset-select">
-            작업 종류
+      {/* The form is ordered the way a person thinks about it: what do I want,
+          where does it go, hand it over. Title/team/urgency are real options
+          but nobody needs them on the first try, so they live behind 더보기. */}
+      <div className="flex flex-col gap-3 border-b border-white/[0.06] p-4">
+        <div>
+          <label className="mb-1.5 block text-[13px] text-slate-300" htmlFor="task-prompt">
+            무엇을 만들어 드릴까요?
           </label>
-          <select
-            id="preset-select"
-            className="field min-w-[150px]"
-            value={effectivePreset}
-            onChange={(e) => setPreset(e.target.value)}
+          <textarea
+            id="task-prompt"
+            className="field min-h-[76px] w-full resize-y"
+            placeholder="예) 가계부 앱을 만들어줘. 날짜별로 쓴 돈을 적고, 이번 달 합계를 보여주면 좋겠어."
+            value={prompt}
+            onChange={(e) => setPrompt(e.target.value)}
             disabled={submitting}
-          >
-            <option value="auto">{PRESET_KO.auto.label}</option>
-            {presets.map((p) => (
-              <option key={p.name} value={p.name}>
-                {PRESET_KO[p.name]?.label ?? p.name}
-              </option>
-            ))}
-          </select>
-          {effectivePreset === 'auto' ? (
-            <span className="text-[11px] text-slate-500">
-              {plan
-                ? `${plan.stages.map((s) => STAGE_KO[s] ?? s).join(' → ')}`
-                : PRESET_KO.auto.flow}
-            </span>
-          ) : (
-            PRESET_KO[effectivePreset] && (
-              <span className="text-[11px] text-slate-500">{PRESET_KO[effectivePreset].flow}</span>
-            )
-          )}
+          />
+          {/* Who picks this up shouldn't be a black box — say it in a sentence. */}
+          <p className="mt-1.5 text-[12px] text-slate-500">
+            {effectivePreset !== 'auto'
+              ? `${PRESET_KO[effectivePreset]?.flow ?? ''} 순서로 일해요.`
+              : plan
+                ? `${plan.stages.map((s) => roleKo(s)).join(' → ')} 순서로 일할 것 같아요.`
+                : '적어주시면 누가 맡을지 여기서 알려드려요.'}
+          </p>
         </div>
 
-        <textarea
-          className="field min-h-[64px] resize-y"
-          placeholder="이 작업이 할 일을 적어주세요"
-          value={prompt}
-          onChange={(e) => setPrompt(e.target.value)}
-          disabled={submitting}
-        />
-
         <div className="flex flex-wrap items-center gap-2">
-          <label className="text-[11px] text-slate-500" htmlFor="workspace-select">
-            작업 폴더
+          <label className="w-full text-[13px] text-slate-300 sm:w-auto" htmlFor="workspace-select">
+            어느 폴더에 만들까요?
           </label>
 
           {manualPath ? (
             <input
               id="workspace-select"
-              className="field min-w-0 flex-1 font-mono text-xs"
-              placeholder="작업 폴더 절대경로 (git 저장소)"
+              className="field min-w-[180px] flex-1 font-mono text-xs"
+              placeholder="폴더 주소를 붙여넣어 주세요 (예: /Users/이름/projects/myapp)"
               value={workspacePath}
               onChange={(e) => setWorkspacePath(e.target.value)}
               disabled={submitting}
@@ -299,7 +268,7 @@ export function TaskQueue() {
           ) : (
             <select
               id="workspace-select"
-              className="field min-w-0 flex-1"
+              className="field min-w-[180px] flex-1"
               value={workspacePath}
               onChange={(e) => {
                 if (e.target.value === MANUAL) {
@@ -332,7 +301,7 @@ export function TaskQueue() {
                   ))}
                 </optgroup>
               )}
-              <option value={MANUAL}>직접 입력…</option>
+              <option value={MANUAL}>목록에 없어요 (직접 입력)</option>
             </select>
           )}
 
@@ -349,18 +318,78 @@ export function TaskQueue() {
               목록에서 고르기
             </button>
           )}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            className="text-[12px] text-slate-500 transition hover:text-slate-300"
+            onClick={() => setShowOptions((v) => !v)}
+            aria-expanded={showOptions}
+          >
+            {showOptions ? '설정 접기 ▴' : '이름·순서·팀 정하기 ▾'}
+          </button>
 
           <button type="button" className="btn-primary shrink-0" onClick={handleAdd} disabled={submitting}>
-            {submitting ? '추가 중…' : '큐에 추가'}
+            {submitting ? '맡기는 중…' : '일 맡기기'}
           </button>
         </div>
 
-        {error && <p className="text-xs text-red-400">{error}</p>}
+        {showOptions && (
+          <div className="flex flex-col gap-2.5 rounded-xl border border-white/[0.07] bg-white/[0.02] p-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="w-24 shrink-0 text-[12px] text-slate-400" htmlFor="task-title">
+                일 이름
+              </label>
+              <input
+                id="task-title"
+                className="field min-w-0 flex-1"
+                placeholder="안 적으면 내용 앞부분을 이름으로 써요"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                disabled={submitting}
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="w-24 shrink-0 text-[12px] text-slate-400" htmlFor="preset-select">
+                누가 맡을까요
+              </label>
+              <select
+                id="preset-select"
+                className="field min-w-0 flex-1"
+                value={effectivePreset}
+                onChange={(e) => setPreset(e.target.value)}
+                disabled={submitting}
+              >
+                <option value="auto">{PRESET_KO.auto.label}</option>
+                {presets.map((p) => (
+                  <option key={p.name} value={p.name}>
+                    {PRESET_KO[p.name]?.label ?? p.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <label className="flex cursor-pointer items-center gap-2 text-[12px] text-slate-400">
+              <input
+                type="checkbox"
+                className="h-3.5 w-3.5 accent-violet-400"
+                checked={urgent}
+                onChange={(e) => setUrgent(e.target.checked)}
+                disabled={submitting}
+              />
+              기다리는 일보다 이걸 먼저 해주세요
+            </label>
+          </div>
+        )}
+
+        {error && <p className="text-[13px] text-red-400">{error}</p>}
       </div>
 
       <div className="flex flex-col divide-y divide-white/[0.04]">
         {tasks.length === 0 && (
-          <p className="px-5 py-6 text-center text-xs text-slate-500">큐가 비어 있어요.</p>
+          <p className="px-5 py-6 text-center text-[13px] text-slate-500">아직 맡긴 일이 없어요.</p>
         )}
         {tasks.map((task) => (
           <div key={task.id} className="group px-5 py-2.5 text-sm">
@@ -371,31 +400,39 @@ export function TaskQueue() {
                 {task.parentTaskId && <span className="mr-1 text-violet-300/70">↳</span>}
                 {task.title || task.prompt.slice(0, 60)}
               </div>
-              <div className="truncate font-mono text-[11px] text-slate-600">{task.workspacePath}</div>
+              {/* Only the folder name — the full path is noise in a list, and
+                  it's already chosen right above. */}
+              <div
+                className="truncate text-[12px] text-slate-600"
+                title={task.workspacePath}
+              >
+                📁 {task.workspacePath.split('/').pop()}
+              </div>
             </div>
-            <span className="shrink-0 text-[11px] text-slate-500">{STATUS_LABEL[task.status]}</span>
+            <span className="shrink-0 text-[12px] text-slate-500">{STATUS_LABEL[task.status]}</span>
 
             {/* The pipeline only ever opens a PR — landing it on the default
-                branch is this one deliberate click. */}
+                branch is this one deliberate click. "PR"/"머지"/"브랜치" are
+                the words we hide here: 확인하고, 반영한다. */}
             {task.runId && prs[task.runId]?.prNumber && (
               <>
                 <a
-                  className="shrink-0 text-[11px] text-violet-300 underline hover:text-violet-200"
+                  className="shrink-0 text-[12px] text-violet-300 underline hover:text-violet-200"
                   href={prs[task.runId]!.prUrl ?? '#'}
                   target="_blank"
                   rel="noreferrer"
-                  title="GitHub에서 변경 내용 확인"
+                  title="새 창에서 바뀐 부분을 하나하나 볼 수 있어요"
                 >
-                  PR #{prs[task.runId]!.prNumber}
+                  바뀐 내용 보기
                 </a>
                 <button
                   type="button"
                   className="btn-primary shrink-0 px-3 py-1 text-xs"
                   onClick={() => handleMerge(task.runId!)}
                   disabled={merging === task.runId}
-                  title="이 PR을 기본 브랜치에 머지해요"
+                  title="확인한 변경 내용을 진짜 프로젝트에 합쳐요"
                 >
-                  {merging === task.runId ? '올리는 중…' : 'GitHub에 올리기'}
+                  {merging === task.runId ? '반영 중…' : '이대로 반영하기'}
                 </button>
               </>
             )}
@@ -411,22 +448,22 @@ export function TaskQueue() {
                   setFollowUpText('');
                 }}
               >
-                기능 추가
+                여기에 더 만들기
               </button>
             )}
             <button
               type="button"
-              className="shrink-0 text-[11px] text-slate-600 opacity-0 transition hover:text-slate-300 group-hover:opacity-100"
+              className="shrink-0 text-[12px] text-slate-600 opacity-0 transition hover:text-slate-300 group-hover:opacity-100"
               onClick={() => handleDelete(task.id)}
-              title="큐 목록에서만 제거해요 (파일은 그대로)"
+              title="이 목록에서만 지워요. 만들어진 파일은 그대로 남아요"
             >
-              목록에서 제거
+              목록에서 지우기
             </button>
             <button
               type="button"
-              className="shrink-0 text-[11px] text-slate-600 opacity-0 transition hover:text-red-400 group-hover:opacity-100"
+              className="shrink-0 text-[12px] text-slate-600 opacity-0 transition hover:text-red-400 group-hover:opacity-100"
               onClick={() => setDeleteFor(task.id)}
-              title="작업 폴더를 통째로 휴지통으로 보내요"
+              title="만들어진 폴더를 통째로 휴지통으로 보내요"
             >
               결과물 삭제
             </button>
@@ -436,7 +473,7 @@ export function TaskQueue() {
               <div className="mt-2.5 flex flex-wrap items-start gap-2 border-l-2 border-violet-400/30 pl-3">
                 <textarea
                   className="field min-h-[52px] flex-1 resize-y text-[13px]"
-                  placeholder="이 결과물에 어떤 기능을 더 넣을까요? (이전 작업 내용은 자동으로 전달돼요)"
+                  placeholder="여기에 뭘 더 넣을까요? 앞에서 만든 내용은 팀이 이미 알고 있어요."
                   value={followUpText}
                   onChange={(e) => setFollowUpText(e.target.value)}
                   disabled={submitting}
@@ -448,7 +485,7 @@ export function TaskQueue() {
                   onClick={() => handleFollowUp(task.id)}
                   disabled={submitting || !followUpText.trim()}
                 >
-                  {submitting ? '추가 중…' : '이어서 작업'}
+                  {submitting ? '맡기는 중…' : '이어서 맡기기'}
                 </button>
               </div>
             )}

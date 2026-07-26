@@ -8,6 +8,7 @@ import {
   getTasks,
   type PresetSummary,
 } from '../api/client';
+import { roleKo } from '../agents';
 
 export type StageUiStatus = 'pending' | 'running' | 'done' | 'failed';
 
@@ -78,29 +79,9 @@ export interface ActivityEntry {
   at: string;
 }
 
-const AGENT_KO: Record<string, string> = {
-  ceo: 'CEO',
-  pm: 'PM',
-  backend: '백엔드',
-  frontend: '프론트엔드',
-  techlead: '테크리드',
-  designer: '디자이너',
-  qa: 'QA',
-  devops: '데브옵스',
-};
-const ARTIFACT_KO: Record<string, string> = {
-  plan: '요구사항 명세',
-  design: '디자인 시안',
-  diff: '코드 변경',
-  review: '리뷰',
-  direction: '방향 판정',
-  rework: '수정 작업',
-  'test-result': '테스트 결과',
-};
+/** Single source of truth for teammate names lives in agents.ts (the roster). */
+const agentKo = roleKo;
 
-function agentKo(name: string): string {
-  return AGENT_KO[name] ?? name;
-}
 function timeKo(iso: string): string {
   return new Date(iso).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
 }
@@ -112,33 +93,33 @@ function shortTask(task: string): string {
 function narrate(e: WsEvent): { icon: string; text: string } | null {
   switch (e.type) {
     case 'run-started':
-      return { icon: '🚀', text: `새 작업 시작 — "${shortTask(e.task)}"` };
+      return { icon: '🚀', text: `새 일을 시작했어요 — "${shortTask(e.task)}"` };
     case 'stage-started':
       return { icon: '✏️', text: `${agentKo(e.agent)}가 일을 시작했어요` };
     // A completed stage speaks for itself in the team chat (its artifact
     // becomes the agent's message), so only narrate the abnormal case.
     case 'stage-completed':
-      return e.status === 'completed' ? null : { icon: '⏸️', text: `${agentKo(e.agent)} 작업을 멈췄어요` };
+      return e.status === 'completed' ? null : { icon: '⏸️', text: `${agentKo(e.agent)}가 하던 일을 멈췄어요` };
     case 'artifact-created':
       return null;
     case 'run-completed':
       return e.status === 'completed'
-        ? { icon: '🎉', text: '작업을 끝냈어요!' }
-        : { icon: '❌', text: '작업이 실패했어요' };
+        ? { icon: '🎉', text: '일을 다 끝냈어요!' }
+        : { icon: '❌', text: '일이 중간에 잘못됐어요' };
     case 'quota-exhausted':
-      return { icon: '🔴', text: '토큰 한도를 다 썼어요 — 잠깐 쉬어요' };
+      return { icon: '🔴', text: '오늘 쓸 수 있는 양을 다 썼어요 — 잠깐 쉬어요' };
     case 'sleeping':
-      return { icon: '😴', text: `쉬는 중 — ${timeKo(e.sleepUntil)}에 깨어나 이어서 해요` };
+      return { icon: '😴', text: `쉬는 중 — ${timeKo(e.sleepUntil)}에 일어나 이어서 해요` };
     case 'waking':
-      return { icon: '⏰', text: '한도가 열렸어요 — 깨어나는 중' };
+      return { icon: '⏰', text: '다시 쓸 수 있게 됐어요 — 일어나는 중' };
     case 'resumed':
-      return { icon: '▶️', text: '하던 곳부터 이어서 작업해요' };
+      return { icon: '▶️', text: '하던 곳부터 이어서 해요' };
     case 'auth-error':
-      return { icon: '🔑', text: '로그인 열쇠 문제로 멈췄어요' };
+      return { icon: '🔑', text: '로그인이 풀려서 멈췄어요' };
     case 'task-queued':
-      return { icon: '➕', text: '새 작업이 큐에 추가됐어요' };
+      return { icon: '➕', text: '새 일이 목록에 들어왔어요' };
     case 'task-completed':
-      return e.status === 'completed' ? { icon: '🏁', text: '큐 작업 하나를 끝냈어요' } : null;
+      return e.status === 'completed' ? { icon: '🏁', text: '맡긴 일 하나를 끝냈어요' } : null;
     default:
       return null;
   }
@@ -235,11 +216,11 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
     });
     const seed: ActivityEntry[] = [];
     if (quota.sleeping && quota.sleepUntil) {
-      seed.push(entry('😴', `쉬는 중 — ${timeKo(quota.sleepUntil)}에 깨어나 이어서 해요`));
+      seed.push(entry('😴', `쉬는 중 — ${timeKo(quota.sleepUntil)}에 일어나 이어서 해요`));
     } else if (run.status === 'running' && run.currentStage) {
-      seed.push(entry('▶️', `${agentKo(run.currentStage)}가 작업 중이에요`));
+      seed.push(entry('▶️', `${agentKo(run.currentStage)}가 일하는 중이에요`));
     } else if (run.status === 'completed') {
-      seed.push(entry('🎉', '지난 작업을 끝냈어요'));
+      seed.push(entry('🎉', '지난 일을 끝냈어요'));
     }
     set({
       currentRun: {

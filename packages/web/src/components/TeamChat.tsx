@@ -8,13 +8,13 @@ type ChatItem =
   | { kind: 'system'; id: string; at: string; icon: string; text: string };
 
 const ARTIFACT_VERB: Record<string, string> = {
-  plan: '요구사항 명세를 넘겼어요',
-  design: '디자인 시안을 공유해요',
-  diff: '코드를 작성했어요',
-  review: '리뷰 결과를 공유해요',
-  direction: '방향을 판정했어요',
-  rework: '지적사항을 수정했어요',
-  'test-result': '테스트를 돌렸어요',
+  plan: '무엇을 만들지 정리했어요',
+  design: '화면을 어떻게 만들지 그렸어요',
+  diff: '실제로 만들었어요',
+  review: '만든 걸 검토했어요',
+  direction: '원하던 방향이 맞는지 봤어요',
+  rework: '지적받은 곳을 고쳤어요',
+  'test-result': '잘 되는지 하나씩 확인했어요',
 };
 
 function timeLabel(iso: string): string {
@@ -66,9 +66,9 @@ export function TeamChat() {
 
       {items.length === 0 ? (
         <div className="flex flex-1 items-center justify-center px-5 text-center text-xs leading-relaxed text-slate-500">
-          작업이 시작되면 팀원들이 주고받는
+          일이 시작되면 팀원들이 주고받는
           <br />
-          내용이 여기에 실시간으로 떠요.
+          이야기가 여기에 바로바로 올라와요.
         </div>
       ) : (
         <div ref={scrollRef} className="flex flex-1 flex-col gap-2.5 overflow-y-auto px-4 py-3">
@@ -117,7 +117,9 @@ function AgentMessage({
       />
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline gap-1.5">
-          <span className="text-[12px] font-medium text-slate-200">{persona?.role ?? artifact.producedBy}</span>
+          <span className="text-[12px] font-medium text-slate-200" title={persona?.job}>
+            {persona?.role ?? artifact.producedBy}
+          </span>
           {to && <span className="text-[10px] text-slate-500">→ {to}</span>}
           <span className="ml-auto text-[10px] tabular-nums text-slate-600">{timeLabel(artifact.createdAt)}</span>
         </div>
@@ -129,10 +131,7 @@ function AgentMessage({
           </p>
 
           {diff && diff.filesChanged.length > 0 && (
-            <p className="mt-1.5 font-mono text-[10px] text-slate-500">
-              {diff.filesChanged.length}개 파일 변경 · {diff.filesChanged.slice(0, 2).join(', ')}
-              {diff.filesChanged.length > 2 ? ' …' : ''}
-            </p>
+            <p className="mt-1.5 text-[11px] text-slate-500">파일 {diff.filesChanged.length}개를 고쳤어요</p>
           )}
 
           <button type="button" className="mt-1.5 text-[10px] text-slate-500 hover:text-slate-300" onClick={onToggle}>
@@ -143,15 +142,18 @@ function AgentMessage({
             <div className="mt-2 border-t border-white/[0.06] pt-2">
               {diff ? (
                 <>
-                  <p className="font-mono text-[10px] text-slate-500">
-                    {diff.baseSha.slice(0, 7)} → {diff.commitSha.slice(0, 7)}
-                  </p>
+                  {/* The base/commit hashes used to sit here. They mean nothing
+                      to a non-developer, and the file list already answers
+                      "what changed?" — so only the file list stays. */}
                   {diff.filesChanged.length > 0 && (
-                    <ul className="mt-1 font-mono text-[10px] text-slate-400">
-                      {diff.filesChanged.map((f) => (
-                        <li key={f}>· {f}</li>
-                      ))}
-                    </ul>
+                    <>
+                      <p className="text-[10px] text-slate-500">고친 파일</p>
+                      <ul className="mt-1 font-mono text-[10px] text-slate-400">
+                        {diff.filesChanged.map((f) => (
+                          <li key={f}>· {f}</li>
+                        ))}
+                      </ul>
+                    </>
                   )}
                   {diff.patch && (
                     <pre className="mt-2 max-h-48 overflow-auto rounded-lg bg-black/30 p-2 text-[10px] leading-snug text-slate-400">
