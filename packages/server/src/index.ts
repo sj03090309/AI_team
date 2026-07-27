@@ -53,7 +53,7 @@ app
   .listen({ port: config.port, host: '::' })
   .then(() => {
     if (serveWeb) {
-      console.log(`\n  ➜  AI 개발팀:  http://aiteam.localhost:${config.port}/\n`);
+      console.log(`\n  ➜  나의 AI 개발팀:  http://aiteam.localhost:${config.port}/\n`);
     }
     // M8: quota-aware task-queue scheduler — drains the queue, sleeps through
     // Claude Pro rate-limit windows, and auto-resumes (see scheduler/index.ts).
