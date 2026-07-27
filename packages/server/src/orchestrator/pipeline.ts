@@ -323,16 +323,16 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
 
     // Two injections make the team grow:
     // - CEO judges against the OWNER's principles (not generic best practice).
-    // - PM sees the lessons the team accumulated in past runs, so the whole
-    //   team starts each task already knowing what bit them before.
+    // - EVERY agent sees the lessons relevant to its own craft in this project.
+    //   This used to go to the PM alone, which meant the engineers who actually
+    //   make the mistakes never saw what the team had already learned; a spec
+    //   is a poor place to relay "the frontend keeps forgetting focus states".
     let stageSystemPrompt = agent.systemPrompt;
     if (stageDef.stage === 'ceo') {
       stageSystemPrompt = `${stageSystemPrompt}\n\n${renderPrinciplesForPrompt()}`;
     }
-    if (stageDef.stage === 'pm') {
-      const lessons = renderLessonsForPrompt();
-      if (lessons) stageSystemPrompt = `${stageSystemPrompt}\n\n${lessons}`;
-    }
+    const lessons = renderLessonsForPrompt(stageDef.stage, workspacePath);
+    if (lessons) stageSystemPrompt = `${stageSystemPrompt}\n\n${lessons}`;
 
     const { systemPrompt, promptText } = buildAgentInput({
       systemPrompt: stageSystemPrompt,
@@ -530,12 +530,20 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
       console.log(`[pipeline] "${stageDef.stage}"가 개선 항목 ${filed}건을 백로그에 등록`);
     }
 
-    // Harvest reusable lessons (self-growth): the tech lead and CEO leave
-    // "- [교훈] ..." lines when a run teaches something; the next task's PM
-    // gets them injected. This is what makes the team improve over time.
-    const learned = addLessons(extractLessons(reportText, stageDef.stage));
-    if (learned > 0) {
-      console.log(`[pipeline] "${stageDef.stage}"가 팀 교훈 ${learned}건을 축적`);
+    // Harvest reusable lessons (self-growth): any agent may leave
+    // "- [교훈] ..." lines when a run teaches something, and later runs get the
+    // relevant ones injected into the agent they apply to. A lesson the team
+    // re-learns is reinforced rather than discarded, so what keeps biting rises
+    // to the top of what gets injected. See owner/lessons.ts.
+    const { added, reinforced } = addLessons(
+      extractLessons(reportText, stageDef.stage),
+      workspacePath,
+    );
+    if (added > 0 || reinforced > 0) {
+      console.log(
+        `[pipeline] "${stageDef.stage}" 교훈: 새로 ${added}건` +
+          (reinforced > 0 ? `, 다시 확인된 것 ${reinforced}건 (반복되는 문제)` : ''),
+      );
     }
 
     // Close the review loop: if the tech lead asked for changes, hand the
