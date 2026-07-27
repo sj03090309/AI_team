@@ -29,9 +29,10 @@ export function Backlog() {
       .catch(() => setItems([]));
   }, []);
 
-  useEffect(refresh, [refresh]);
-  // A run that just finished may have filed new items — re-poll when the
-  // task list changes rather than adding another socket message type.
+  // Runs on mount and whenever the task list changes — a run that just
+  // finished may have filed new items, and reacting to the list we already
+  // have avoids adding another socket message type. (This used to be two
+  // separate effects with the same callback, which fetched twice on mount.)
   useEffect(refresh, [tasks, refresh]);
 
   async function handleQueue(id: string) {

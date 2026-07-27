@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import type { ArtifactType, DiffPayload, Run, RunStatus, WsEvent } from '@aiteam/shared';
 import { loadAgentDefinition } from '../agents/loader.js';
@@ -8,6 +7,12 @@ import { insertBacklogItem } from '../db/backlog.js';
 import { getRun, insertRun, updateRunCurrentStage, updateRunPr, updateRunStatus } from '../db/runs.js';
 import { runAgentStage } from '../engine/claude-agent.js';
 import { buildAgentInput, summaryCapFor, truncate, type ParentArtifactRef } from './context.js';
+import {
+  ensureGitWorkspace,
+  gitCheckpoint,
+  gitDiff,
+  gitHeadSha,
+} from './workspace-git.js';
 import { buildDifficultyPreset, type MissionPreset, type StageDefinition } from '../presets/feature-dev.js';
 import { assessWorkload, enforceModelPolicy, resolveModel } from '../router/index.js';
 import { renderPrinciplesForPrompt } from '../owner/profile.js';
@@ -77,8 +82,6 @@ export interface RunPipelineResult {
   reason?: string;
 }
 
-const GIT_COMMIT_AUTHOR = ['-c', 'user.name=AITeam Bot', '-c', 'user.email=aiteam-bot@localhost'];
-
 /** Diffs at or below this many changed lines skip the review session entirely (see the quota-saver block in runPipeline). */
 const SMALL_DIFF_AUTO_APPROVE_LINES = 25;
 
@@ -122,50 +125,7 @@ function collectBacklogItems(
   return filed;
 }
 
-function git(cwd: string, args: string[]): string {
-  return execFileSync('git', args, { cwd, encoding: 'utf-8' }).trim();
-}
-
-function gitHeadSha(cwd: string): string {
-  return git(cwd, ['rev-parse', 'HEAD']);
-}
-
-function gitHasChanges(cwd: string): boolean {
-  return git(cwd, ['status', '--porcelain']).length > 0;
-}
-
-/**
- * Validates the workspace is usable as a git checkpoint target and returns
- * its current HEAD sha. A freshly `git init`'d repo has no commits yet (HEAD
- * doesn't resolve) — in that case an empty root commit is created so every
- * stage always has a valid baseSha to diff against. Throws if `cwd` isn't a
- * git repository at all.
- */
-function ensureGitWorkspace(cwd: string): string {
-  try {
-    return gitHeadSha(cwd);
-  } catch {
-    git(cwd, [...GIT_COMMIT_AUTHOR, 'commit', '--allow-empty', '-m', '[init] empty root commit']);
-    return gitHeadSha(cwd);
-  }
-}
-
-/** Stages and commits all current changes, if any. No-op (no commit) when the workspace is already clean. */
-function gitCheckpoint(cwd: string, message: string): { committed: boolean } {
-  if (!gitHasChanges(cwd)) return { committed: false };
-  git(cwd, ['add', '-A']);
-  git(cwd, [...GIT_COMMIT_AUTHOR, 'commit', '-m', message]);
-  return { committed: true };
-}
-
-function gitDiff(cwd: string, baseSha: string, headSha: string): { filesChanged: string[]; patch: string } {
-  if (baseSha === headSha) return { filesChanged: [], patch: '' };
-  const filesChanged = git(cwd, ['diff', '--name-only', `${baseSha}..${headSha}`])
-    .split('\n')
-    .filter(Boolean);
-  const patch = git(cwd, ['diff', `${baseSha}..${headSha}`]);
-  return { filesChanged, patch };
-}
+// Git plumbing for the per-stage checkpoints lives in workspace-git.ts.
 
 /**
  * Runs a mission preset's stages in order (e.g. planner -> coder -> reviewer

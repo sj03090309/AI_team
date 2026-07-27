@@ -14,7 +14,7 @@ import {
   updateBacklogStatus,
 } from '../db/backlog.js';
 import { listLedgerByRun } from '../db/ledger.js';
-import { getQuotaState } from '../db/quota.js';
+import { rolloverWindowIfElapsed } from '../db/quota.js';
 import { findActiveRun, getRun, updateRunStatus } from '../db/runs.js';
 import {
   deleteTask,
@@ -497,8 +497,10 @@ export function registerHttpRoutes(app: FastifyInstance): void {
   });
 
   // --- M8: quota / sleep state (read-only snapshot for the dashboard) ---
+  // Rolls the window over first, so the dashboard never shows a spent window
+  // whose reset time has already passed (see db/quota.ts).
   app.get('/api/quota', async () => {
-    return getQuotaState();
+    return rolloverWindowIfElapsed();
   });
 
   app.patch('/api/tasks/:id', async (request, reply) => {
@@ -526,10 +528,25 @@ export function registerHttpRoutes(app: FastifyInstance): void {
 
   app.delete('/api/tasks/:id', async (request, reply) => {
     const { id } = request.params as { id: string };
+    // Read the row before it's gone: the broadcast needs its last status, and
+    // the event schema requires one.
+    const existing = getTask(id);
     const deleted = deleteTask(id);
     if (!deleted) {
       return reply.code(404).send({ error: `Task "${id}" not found` });
     }
+
+    // Every other mutation announces itself, but this one used to delete
+    // silently — so a second open tab (or a phone left on the dashboard) kept
+    // showing the removed row until some unrelated event forced a refetch.
+    // 'task-updated' is the right carrier: every client handles it by
+    // refetching the list, which is exactly the correction needed here.
+    broadcast({
+      type: 'task-updated',
+      taskId: id,
+      status: existing?.status ?? 'failed',
+      updatedAt: new Date().toISOString(),
+    });
     return reply.code(204).send();
   });
 }

@@ -1,5 +1,5 @@
 import type { Task, TaskStatus, WsEvent } from '@aiteam/shared';
-import { getQuotaState, updateQuotaState } from '../db/quota.js';
+import { getQuotaState, rolloverWindowIfElapsed, updateQuotaState } from '../db/quota.js';
 import { findActiveRun, listRuns, updateRunStatus } from '../db/runs.js';
 import { findNextTask, listTasks, updateTask } from '../db/tasks.js';
 import { createRun, runPipeline, type RunPipelineResult } from '../orchestrator/pipeline.js';
@@ -81,8 +81,10 @@ async function tick(): Promise<void> {
   if (haltedAuth) return; // hard stop until the token is fixed + process restarted
   if (draining) return; // re-entrancy guard: never overlap two ticks
 
-  // Honor an active sleep window before touching the queue.
-  const quota = getQuotaState();
+  // Honor an active sleep window before touching the queue. Roll the spend
+  // counter over first: waking up from a rate limit is exactly the moment a
+  // new window begins, and the broadcasts below should carry the fresh number.
+  const quota = rolloverWindowIfElapsed();
   if (quota.sleeping) {
     const untilMs = quota.sleepUntil ? new Date(quota.sleepUntil).getTime() : 0;
     const remaining = untilMs - Date.now();

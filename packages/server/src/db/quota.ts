@@ -117,9 +117,43 @@ export function updateQuotaState(patch: QuotaStatePatch): QuotaState {
   return next;
 }
 
+/**
+ * Starts a new rate-limit window once the previous one's reset time has passed.
+ *
+ * A Claude rate-limit window is rolling: at `windowResetAt` the allowance
+ * refills and the next window's spending starts from zero. Nothing used to do
+ * this, so `window_tokens_used` was never a *window* total — it was a lifetime
+ * total that only ever grew (4.7M tokens across four days in one real DB), and
+ * `window_reset_at` stayed pinned in the past, which made the dashboard's
+ * reset countdown read "곧" forever.
+ *
+ * Deliberately lazy rather than timer-driven: it is called on every read the
+ * UI sees and before every increment, so the rollover happens the first time
+ * anyone looks, with no background timer to keep alive or recover after a
+ * restart.
+ *
+ * `windowResetAt` is cleared rather than advanced because the next reset time
+ * is only ever learned from a rate-limit response (see scheduler handlePause) —
+ * inventing one here would put a made-up countdown on screen.
+ *
+ * NOTE: must not be called from getQuotaState(). updateQuotaState() reads
+ * current state first, so a rollover-on-read would recurse forever.
+ */
+export function rolloverWindowIfElapsed(): QuotaState {
+  const current = getQuotaState();
+  if (!current.windowResetAt) return current;
+  if (new Date(current.windowResetAt).getTime() > Date.now()) return current;
+  return updateQuotaState({
+    windowTokensUsed: 0,
+    windowStartedAt: null,
+    windowResetAt: null,
+  });
+}
+
 /** Increments window_tokens_used, setting window_started_at on first use. Called from wallet/index.ts on every recorded stage usage. */
 export function incrementWindowTokens(delta: number): QuotaState {
-  const current = getQuotaState();
+  // Roll first, so spend after a reset lands in the new window, not the old one.
+  const current = rolloverWindowIfElapsed();
   return updateQuotaState({
     windowTokensUsed: current.windowTokensUsed + delta,
     windowStartedAt: current.windowStartedAt ?? new Date().toISOString(),

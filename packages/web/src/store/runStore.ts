@@ -71,6 +71,40 @@ function upsertStage(
   return next;
 }
 
+/**
+ * Whether two task lists are the same as far as the UI is concerned.
+ *
+ * Most WebSocket events end in a `GET /api/tasks` refetch, which produced a
+ * brand-new array every time — a new identity that re-fired every effect
+ * depending on `tasks`, even when not one row had changed. On a dashboard
+ * left open all night that meant a steady drip of redundant work (the backlog
+ * panel refetching itself, PR lookups sweeping the list). Comparing the
+ * fields the UI actually renders lets the store hand back the previous array
+ * and let React skip the whole cascade.
+ */
+function sameTaskList(a: Task[], b: Task[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  return a.every((t, i) => {
+    const o = b[i];
+    return (
+      t.id === o.id &&
+      t.status === o.status &&
+      t.updatedAt === o.updatedAt &&
+      t.title === o.title &&
+      t.runId === o.runId
+    );
+  });
+}
+
+/** Replaces `tasks` only when something the UI shows actually differs. */
+function setTasksIfChanged(
+  set: (fn: (state: RunStoreState) => Partial<RunStoreState>) => void,
+  tasks: Task[],
+): void {
+  set((st) => (sameTaskList(st.tasks, tasks) ? {} : { tasks }));
+}
+
 /** One human-readable line in the live activity feed (the side "진행 상황" panel). */
 export interface ActivityEntry {
   id: string;
@@ -143,8 +177,7 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
   },
 
   loadTasks: async () => {
-    const tasks = await getTasks();
-    set({ tasks });
+    setTasksIfChanged(set, await getTasks());
   },
 
   loadQuota: async () => {
@@ -344,7 +377,7 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
       case 'task-started':
       case 'task-completed': {
         getTasks()
-          .then((tasks) => set({ tasks }))
+          .then((tasks) => setTasksIfChanged(set, tasks))
           .catch(() => {});
         break;
       }

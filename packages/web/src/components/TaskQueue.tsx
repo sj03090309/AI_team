@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { TaskStatus } from '@aiteam/shared';
 import {
   createFollowUp,
@@ -90,16 +90,28 @@ export function TaskQueue() {
   // PR 정보: 완료된 작업만, runId 기준으로 한 번씩 조회한다.
   const [prs, setPrs] = useState<Record<string, RunPr>>({});
   const [merging, setMerging] = useState<string | null>(null);
+  /**
+   * Which runs have already been asked about. A ref, not `prs`, for two
+   * reasons: `prs` in the dep array re-ran this whole loop on every single
+   * resolution (N fetches settling meant N sweeps), and a run whose GET fails
+   * never lands in `prs` at all — so it was re-requested on every task-list
+   * refetch, which is every WebSocket event, forever.
+   */
+  const prAsked = useRef<Set<string>>(new Set());
   useEffect(() => {
-    const done = tasks.filter((t) => t.status === 'completed' && t.runId);
-    for (const t of done) {
-      const rid = t.runId!;
-      if (prs[rid]) continue;
+    for (const t of tasks) {
+      if (t.status !== 'completed' || !t.runId) continue;
+      const rid = t.runId;
+      if (prAsked.current.has(rid)) continue;
+      prAsked.current.add(rid);
       getRunPr(rid)
         .then((pr) => pr && setPrs((prev) => ({ ...prev, [rid]: pr })))
-        .catch(() => {});
+        .catch(() => {
+          // Let a transient failure be retried on the next list change.
+          prAsked.current.delete(rid);
+        });
     }
-  }, [tasks, prs]);
+  }, [tasks]);
 
   async function handleMerge(runId: string) {
     setMerging(runId);
