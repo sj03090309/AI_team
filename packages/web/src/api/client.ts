@@ -190,6 +190,27 @@ export async function getQuota(): Promise<QuotaState> {
   return (await res.json()) as QuotaState;
 }
 
+// --- team learning (자가 성장) ---
+
+export interface TeamLesson {
+  text: string;
+  /** Stage that recorded it most recently. */
+  source: string;
+  at: string;
+  /** How many separate runs taught this same lesson. */
+  hits: number;
+  /** Stage names it applies to; empty = everyone. */
+  roles: string[];
+  workspacePath: string | null;
+}
+
+/** GET /api/lessons — what the team has learned, most-repeated first. */
+export async function getLessons(): Promise<TeamLesson[]> {
+  const res = await fetch(`${API_BASE}/lessons`);
+  if (!res.ok) throw new Error(`Failed to fetch lessons (HTTP ${res.status})`);
+  return ((await res.json()) as { lessons: TeamLesson[] }).lessons;
+}
+
 // --- improvement backlog ---
 
 export interface BacklogItem {

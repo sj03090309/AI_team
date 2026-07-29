@@ -1,7 +1,12 @@
 import { useEffect, useState } from 'react';
 import { jobKo, roleKo } from '../agents';
 import { usePageVisible } from '../usePageVisible';
-import { useRunStore, type StageUiStatus } from '../store/runStore';
+import {
+  selectTeamState,
+  useRunStore,
+  type StageUiStatus,
+  type TeamActivity,
+} from '../store/runStore';
 
 const STAGE_LABEL: Record<StageUiStatus, string> = {
   pending: '차례 기다리는 중',
@@ -9,6 +14,20 @@ const STAGE_LABEL: Record<StageUiStatus, string> = {
   done: '끝',
   failed: '멈춤',
 };
+/**
+ * Chip colours per team state. Idle is deliberately neutral, not green — a
+ * finished, empty queue is not an "all good, working away" condition, and
+ * colouring it like one is what made the old badge lie.
+ */
+export const TEAM_CHIP: Record<TeamActivity, React.CSSProperties> = {
+  working: { '--chip-fg': 'var(--ok)', '--chip-bg': 'var(--ok-dim)' } as React.CSSProperties,
+  sleeping: {
+    '--chip-fg': 'var(--accent-hi)',
+    '--chip-bg': 'var(--accent-dim)',
+  } as React.CSSProperties,
+  idle: { '--chip-fg': 'var(--text-3)', '--chip-bg': 'var(--surface-2)' } as React.CSSProperties,
+};
+
 /** Dot colours come from the token set so status reads the same everywhere. */
 const STAGE_DOT: Record<StageUiStatus, string> = {
   pending: 'var(--text-4)',
@@ -76,10 +95,12 @@ export function StatusBar() {
   const currentRun = useRunStore((s) => s.currentRun);
   const stages = useRunStore((s) => s.stages);
   const quota = useRunStore((s) => s.quota);
+  const tasks = useRunStore((s) => s.tasks);
   const authError = useRunStore((s) => s.authErrorMessage);
   const [open, setOpen] = useState(false);
   const now = useNow();
 
+  const team = selectTeamState({ tasks, quota, currentRun });
   const sleeping = quota?.sleeping ?? false;
   const doneCount = stages.filter((s) => s.status === 'done').length;
   const running = stages.find((s) => s.status === 'running');
@@ -157,16 +178,9 @@ export function StatusBar() {
           )}
         </div>
 
-        <span
-          className="chip nums"
-          style={
-            sleeping
-              ? ({ '--chip-fg': 'var(--accent-hi)', '--chip-bg': 'var(--accent-dim)' } as React.CSSProperties)
-              : ({ '--chip-fg': 'var(--ok)', '--chip-bg': 'var(--ok-dim)' } as React.CSSProperties)
-          }
-        >
-          <span className={`chip-dot ${sleeping ? '' : 'animate-pulse'}`} />
-          {sleeping ? (wakeIn ? `${wakeIn} 뒤에 다시 시작` : '쉬는 중') : '일하는 중'}
+        <span className="chip nums" style={TEAM_CHIP[team.activity]}>
+          <span className={`chip-dot ${team.activity === 'working' ? 'animate-pulse' : ''}`} />
+          {team.activity === 'sleeping' && wakeIn ? `${wakeIn} 뒤에 다시 시작` : team.label}
         </span>
 
         <button type="button" className="btn-ghost shrink-0" onClick={() => setOpen((v) => !v)} aria-expanded={open}>

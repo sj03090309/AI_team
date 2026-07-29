@@ -2,9 +2,11 @@ import { useEffect } from 'react';
 import { connectWs } from './api/ws';
 import { Backlog } from './components/Backlog';
 import { CharacterOffice } from './components/CharacterOffice';
+import { Overview } from './components/Overview';
 import { StatusBar } from './components/StatusBar';
 import { TaskQueue } from './components/TaskQueue';
 import { TeamChat } from './components/TeamChat';
+import { TeamLearning } from './components/TeamLearning';
 import { useRunStore } from './store/runStore';
 
 export function App() {
@@ -58,9 +60,13 @@ export function App() {
       {/* left column = office (top) + queue/status (bottom); right = team chat, full height */}
       <main className="mx-auto grid max-w-[1480px] grid-cols-1 gap-5 px-5 py-6 sm:px-8 lg:grid-cols-[minmax(0,1fr)_368px]">
         <div className="flex min-w-0 flex-col gap-5">
+          {/* Numbers first: "is it working, is anything stuck?" is the question
+              this page is opened to answer. */}
+          <Overview />
           <CharacterOffice />
           <StatusBar />
           <TaskQueue />
+          <TeamLearning />
           <Backlog />
         </div>
 

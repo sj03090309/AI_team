@@ -1,0 +1,148 @@
+import { useCallback, useEffect, useState } from 'react';
+import { getLessons, type TeamLesson } from '../api/client';
+import { roleKo, withParticle } from '../agents';
+import { useRunStore } from '../store/runStore';
+
+/**
+ * What the team has learned, made visible.
+ *
+ * The lessons already fed themselves back into later prompts, but nothing on
+ * screen ever said so — the owner had no way to tell the thing was getting
+ * better, which is the whole reason this exists rather than running Claude
+ * Code directly. Repeat count is shown prominently because a lesson learned
+ * three times is the team admitting it keeps making the same mistake.
+ */
+
+const PREVIEW_COUNT = 4;
+
+export function TeamLearning() {
+  const tasks = useRunStore((s) => s.tasks);
+  const [lessons, setLessons] = useState<TeamLesson[]>([]);
+  const [showAll, setShowAll] = useState(false);
+
+  const refresh = useCallback(() => {
+    getLessons()
+      .then(setLessons)
+      .catch(() => setLessons([]));
+  }, []);
+
+  // Re-poll when the task list changes — a finished run is the only thing that
+  // adds lessons, and reacting to state we already have avoids another socket
+  // message type.
+  useEffect(refresh, [tasks, refresh]);
+
+  if (lessons.length === 0) return null;
+
+  const shown = showAll ? lessons : lessons.slice(0, PREVIEW_COUNT);
+  const repeated = lessons.filter((l) => l.hits > 1).length;
+
+  return (
+    <section className="panel flex flex-col">
+      <div className="panel-head">
+        <div className="min-w-0">
+          <h2 className="h-title">팀이 배운 것</h2>
+          <p className="h-sub">
+            일하면서 스스로 쌓은 교훈이에요. 다음 작업 때 해당 담당자에게 자동으로 전달돼요.
+          </p>
+        </div>
+        <span
+          className="chip nums"
+          style={{ '--chip-fg': 'var(--accent-hi)', '--chip-bg': 'var(--accent-dim)' } as React.CSSProperties}
+        >
+          {lessons.length}개
+        </span>
+      </div>
+
+      {repeated > 0 && (
+        <p
+          className="mx-5 mt-4 flex items-start gap-2 p-3 text-[12.5px] leading-relaxed"
+          style={{
+            borderRadius: 'var(--r-md)',
+            background: 'var(--warn-dim)',
+            border: '1px solid rgba(224,176,80,0.28)',
+            color: 'var(--text-2)',
+          }}
+        >
+          <span aria-hidden="true">⚠</span>
+          <span>
+            <strong style={{ color: 'var(--warn)' }}>{repeated}개</strong>는 팀이 두 번 이상 반복해서
+            배운 거예요. 계속 놓치고 있다는 뜻이라 더 눈여겨볼 만해요.
+          </span>
+        </p>
+      )}
+
+      <ul className="flex flex-col">
+        {shown.map((l, i) => (
+          <li
+            key={`${l.text.slice(0, 40)}-${i}`}
+            className="row"
+            style={i > 0 ? { borderTop: '1px solid var(--line)' } : undefined}
+          >
+            <p className="break-words text-[13.5px] leading-relaxed" style={{ color: 'var(--text-2)' }}>
+              {l.text}
+            </p>
+            <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px]">
+              {/* 이/가 depends on the final consonant — "팀장가" is broken Korean. */}
+              <span style={{ color: 'var(--text-3)' }}>
+                {withParticle(roleKo(l.source), '이', '가')} 남김
+              </span>
+
+              {l.roles.length > 0 && (
+                <>
+                  <span aria-hidden="true" style={{ color: 'var(--text-4)' }}>
+                    ·
+                  </span>
+                  <span style={{ color: 'var(--accent-hi)' }}>
+                    {l.roles.map((r) => roleKo(r)).join(', ')}에게 전달
+                  </span>
+                </>
+              )}
+
+              {l.hits > 1 && (
+                <span
+                  className="chip nums"
+                  style={
+                    {
+                      '--chip-fg': 'var(--warn)',
+                      '--chip-bg': 'var(--warn-dim)',
+                      padding: '1px 8px',
+                      fontSize: 11.5,
+                    } as React.CSSProperties
+                  }
+                >
+                  {l.hits}번 반복
+                </span>
+              )}
+
+              {l.workspacePath && (
+                <>
+                  <span aria-hidden="true" style={{ color: 'var(--text-4)' }}>
+                    ·
+                  </span>
+                  <span className="truncate" style={{ color: 'var(--text-3)' }}>
+                    📁 {l.workspacePath.split('/').pop()}
+                  </span>
+                </>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+
+      {lessons.length > PREVIEW_COUNT && (
+        <button
+          type="button"
+          className="btn-quiet px-5 py-3"
+          style={{ borderTop: '1px solid var(--line)', justifyContent: 'center' }}
+          onClick={() => setShowAll((v) => !v)}
+          aria-expanded={showAll}
+        >
+          {showAll ? '접기' : `${lessons.length - PREVIEW_COUNT}개 더 보기`}
+          <span aria-hidden="true" style={{ opacity: 0.7 }}>
+            {showAll ? '▴' : '▾'}
+          </span>
+        </button>
+      )}
+    </section>
+  );
+}

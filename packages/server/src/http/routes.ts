@@ -32,6 +32,7 @@ import { featureDevPreset } from '../presets/feature-dev.js';
 import { planTask } from '../presets/compose.js';
 import { listPresets, resolvePreset } from '../presets/index.js';
 import { getOwnerPrinciples, saveOwnerPrinciples } from '../owner/profile.js';
+import { getLessons } from '../owner/lessons.js';
 import { mergePullRequest, parseOrigin } from '../git/github.js';
 import { discoverWorkspaces } from '../workspaces/discover.js';
 import { checkDeletable, folderNameOf, githubUrlOf, moveToTrash } from '../workspaces/remove.js';
@@ -479,6 +480,20 @@ export function registerHttpRoutes(app: FastifyInstance): void {
     const updated = updateBacklogStatus(id, 'dismissed');
     if (!updated) return reply.code(404).send({ error: `Backlog item "${id}" not found` });
     return updated;
+  });
+
+  /**
+   * What the team has learned so far, newest-and-most-repeated first.
+   *
+   * The self-growth loop had no window into it at all — lessons went into the
+   * DB and silently into later prompts, so the one thing that makes this more
+   * than a wrapper around Claude Code was invisible. The dashboard reads this.
+   */
+  app.get('/api/lessons', async () => {
+    const lessons = [...getLessons()].sort(
+      (a, b) => b.hits - a.hits || b.at.localeCompare(a.at),
+    );
+    return { lessons };
   });
 
   // --- owner profile: what the CEO judges against ---

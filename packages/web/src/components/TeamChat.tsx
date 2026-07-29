@@ -168,8 +168,12 @@ function AgentMessage({
           <p className="text-[11.5px] font-medium" style={{ color: 'var(--accent-hi)' }}>
             {ARTIFACT_VERB[artifact.type] ?? artifact.type}
           </p>
+          {/* Read-only stages (PM, designer, tech lead) hand over their whole
+              deliverable as text, so a single message can be a full spec. Left
+              unclamped it stretched the chat column past the height of the
+              page. Six lines here; "자세히 보기" opens the rest. */}
           <p
-            className="mt-1 whitespace-pre-wrap break-words text-[13.5px] leading-relaxed"
+            className={`mt-1 whitespace-pre-wrap break-words text-[13.5px] leading-relaxed ${open ? '' : 'line-clamp-6'}`}
             style={{ color: 'var(--text-2)' }}
           >
             {summary || '(내용 없음)'}
@@ -188,46 +192,38 @@ function AgentMessage({
             </span>
           </button>
 
-          {open && (
+          {/* Only diff artifacts have anything extra to show down here — for
+              text stages the toggle already unclamped the message above, and
+              repeating it in a second block just printed it twice. */}
+          {open && diff && (
             <div className="anim-rise mt-2.5 pt-2.5" style={{ borderTop: '1px solid var(--line)' }}>
-              {diff ? (
+              {/* The base/commit hashes used to sit here. They mean nothing to
+                  a non-developer, and the file list already answers "what
+                  changed?" — so only the file list stays. */}
+              {diff.filesChanged.length > 0 && (
                 <>
-                  {/* The base/commit hashes used to sit here. They mean nothing
-                      to a non-developer, and the file list already answers
-                      "what changed?" — so only the file list stays. */}
-                  {diff.filesChanged.length > 0 && (
-                    <>
-                      <p className="text-[11.5px]" style={{ color: 'var(--text-3)' }}>
-                        고친 파일
-                      </p>
-                      <ul className="mt-1 space-y-0.5 font-mono text-[11px]" style={{ color: 'var(--text-2)' }}>
-                        {diff.filesChanged.map((f) => (
-                          <li key={f} className="truncate" title={f}>
-                            · {f}
-                          </li>
-                        ))}
-                      </ul>
-                    </>
-                  )}
-                  {diff.patch && (
-                    <pre
-                      className="mt-2.5 max-h-56 overflow-auto p-2.5 text-[11px] leading-snug"
-                      style={{
-                        borderRadius: 'var(--r-sm)',
-                        background: 'rgba(0,0,0,0.32)',
-                        color: 'var(--text-3)',
-                      }}
-                    >
-                      {diff.patch}
-                    </pre>
-                  )}
+                  <p className="text-[11.5px]" style={{ color: 'var(--text-3)' }}>
+                    고친 파일
+                  </p>
+                  <ul className="mt-1 space-y-0.5 font-mono text-[11px]" style={{ color: 'var(--text-2)' }}>
+                    {diff.filesChanged.map((f) => (
+                      <li key={f} className="truncate" title={f}>
+                        · {f}
+                      </li>
+                    ))}
+                  </ul>
                 </>
-              ) : (
+              )}
+              {diff.patch && (
                 <pre
-                  className="max-h-56 overflow-auto whitespace-pre-wrap break-words font-sans text-[12.5px] leading-relaxed"
-                  style={{ color: 'var(--text-3)' }}
+                  className="mt-2.5 max-h-56 overflow-auto p-2.5 text-[11px] leading-snug"
+                  style={{
+                    borderRadius: 'var(--r-sm)',
+                    background: 'rgba(0,0,0,0.32)',
+                    color: 'var(--text-3)',
+                  }}
                 >
-                  {summary}
+                  {diff.patch}
                 </pre>
               )}
             </div>

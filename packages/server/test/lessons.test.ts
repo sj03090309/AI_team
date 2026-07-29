@@ -109,8 +109,14 @@ test('이 프로젝트에서 배운 교훈이 일반 교훈보다 먼저 온다'
   const prompt = renderLessonsForPrompt('backend', '/tmp/project-x');
   assert.match(prompt, /이 레포 전용 함정.*\[이 프로젝트\]/);
 
-  // In a different repo it is still known, just not prioritised.
-  assert.equal(selectLessonsFor('backend', '/tmp/other')[0].text, '일반적인 교훈');
+  // In a different repo the project tag must give no boost at all. Asserted
+  // via the hits tiebreak rather than recency: both lessons are written in the
+  // same test, so which one is "newer" depends on whether the two calls land
+  // in the same millisecond — that made this flaky in the full suite.
+  addLessons([{ text: '일반적인 교훈', source: 'ceo' }], null); // hits -> 2
+  const elsewhere = selectLessonsFor('backend', '/tmp/other');
+  assert.equal(elsewhere[0].text, '일반적인 교훈', '다른 레포에서는 프로젝트 태그가 가산점이 되면 안 된다');
+  assert.equal(elsewhere.length, 2, '다른 레포에서도 교훈 자체는 계속 보인다');
 });
 
 // The three cases below are verbatim from the first real run that used this

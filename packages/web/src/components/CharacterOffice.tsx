@@ -1,7 +1,8 @@
 import { memo, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { ROSTER, withParticle, type Persona } from '../agents';
 import { usePageVisible } from '../usePageVisible';
-import { useRunStore, type StageUiStatus } from '../store/runStore';
+import { selectTeamState, useRunStore, type StageUiStatus, type TeamActivity } from '../store/runStore';
+import { TEAM_CHIP } from './StatusBar';
 import { AgentSprite, isPassingFrame, type Accessory, type Facing, type Pose } from './PixelAgent';
 
 /** Scene pixel grid — same units as the 16x16 characters. */
@@ -741,10 +742,20 @@ const DeskFronts = memo(function DeskFronts() {
 
 /* ------------------------------ the office ------------------------------ */
 
+/** Office-flavoured wording for the same three states the status bar shows. */
+const OFFICE_LABEL: Record<TeamActivity, string> = {
+  working: '근무 중',
+  sleeping: '휴식 중',
+  idle: '자리 지키는 중',
+};
+
 export function CharacterOffice() {
   const stages = useRunStore((s) => s.stages);
   const quota = useRunStore((s) => s.quota);
   const artifacts = useRunStore((s) => s.artifacts);
+  const tasks = useRunStore((s) => s.tasks);
+  const currentRun = useRunStore((s) => s.currentRun);
+  const team = selectTeamState({ tasks, quota, currentRun });
   const sleeping = quota?.sleeping ?? false;
 
   const stateOf = (name: string): AgentUiState => {
@@ -1063,16 +1074,9 @@ export function CharacterOffice() {
           <h2 className="h-title">우리 팀 사무실</h2>
           <p className="h-sub">이름 아래 글씨가 지금 그 사람이 하는 일이에요.</p>
         </div>
-        <span
-          className="chip"
-          style={
-            sleeping
-              ? ({ '--chip-fg': 'var(--accent-hi)', '--chip-bg': 'var(--accent-dim)' } as React.CSSProperties)
-              : ({ '--chip-fg': 'var(--ok)', '--chip-bg': 'var(--ok-dim)' } as React.CSSProperties)
-          }
-        >
-          <span className={`chip-dot ${sleeping ? '' : 'animate-pulse'}`} />
-          {sleeping ? '휴식 중' : '근무 중'}
+        <span className="chip" style={TEAM_CHIP[team.activity]}>
+          <span className={`chip-dot ${team.activity === 'working' ? 'animate-pulse' : ''}`} />
+          {OFFICE_LABEL[team.activity]}
         </span>
       </div>
 

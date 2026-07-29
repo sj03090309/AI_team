@@ -50,6 +50,47 @@ interface RunStoreState {
   selectArtifact: (id: string | null) => void;
 }
 
+/** What the team is actually doing right now. */
+export type TeamActivity = 'working' | 'sleeping' | 'idle';
+
+export interface TeamState {
+  activity: TeamActivity;
+  /** Badge copy, already phrased for a non-technical reader. */
+  label: string;
+  /** Tasks not finished yet (running + waiting). */
+  pending: number;
+}
+
+/**
+ * Derives the team's real state.
+ *
+ * Every status badge used to read this off `quota.sleeping` alone, which made
+ * "not rate-limited" mean "working" — so an empty, finished queue still
+ * reported 일하는 중 with a pulsing dot. Three states are needed, and only the
+ * task list can distinguish the last two.
+ */
+export function selectTeamState(state: {
+  tasks: Task[];
+  quota: QuotaState | null;
+  currentRun: CurrentRun | null;
+}): TeamState {
+  const pending = state.tasks.filter(
+    (t) => t.status === 'pending' || t.status === 'running' || t.status === 'paused',
+  ).length;
+
+  if (state.quota?.sleeping) return { activity: 'sleeping', label: '쉬는 중', pending };
+
+  const running =
+    state.tasks.some((t) => t.status === 'running') || state.currentRun?.status === 'running';
+  if (running) return { activity: 'working', label: '일하는 중', pending };
+
+  return {
+    activity: 'idle',
+    label: pending > 0 ? '곧 시작해요' : '할 일 없음',
+    pending,
+  };
+}
+
 function stagesForPreset(presets: PresetSummary[], presetName: string): StageState[] {
   const preset = presets.find((p) => p.name === presetName);
   if (!preset) return [];
