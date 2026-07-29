@@ -1,14 +1,15 @@
 -- Runs: one row per pipeline run.
--- NOTE: 'paused' was added to the status CHECK in M7, and current_stage in
--- M8. Existing databases from before those changes get migrated in
--- db/index.ts (SQLite can't ALTER a CHECK constraint in place, though ADD
--- COLUMN works fine for current_stage), so this definition only matters for
--- fresh installs — keep the two in sync if this ever changes again.
+-- NOTE: 'paused' was added to the status CHECK in M7, current_stage in M8,
+-- and 'cancelled' + last_pause_reason in M12. Existing databases from before
+-- those changes get migrated in db/index.ts (SQLite can't ALTER a CHECK
+-- constraint in place, though ADD COLUMN works fine for plain columns), so
+-- this definition only matters for fresh installs — keep the two in sync if
+-- this ever changes again.
 CREATE TABLE IF NOT EXISTS runs (
   id TEXT PRIMARY KEY,
   preset TEXT NOT NULL,
   task TEXT NOT NULL,
-  status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'completed', 'failed', 'halted', 'paused')),
+  status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'completed', 'failed', 'halted', 'paused', 'cancelled')),
   token_budget INTEGER NOT NULL,
   cost_budget_usd REAL NOT NULL,
   tokens_used INTEGER NOT NULL DEFAULT 0,
@@ -20,6 +21,9 @@ CREATE TABLE IF NOT EXISTS runs (
   pr_number INTEGER,
   pr_url TEXT,
   pr_branch TEXT,
+  -- M12: why this run most recently paused/failed/was cancelled, for the
+  -- dashboard — see shared/src/run.ts Run.lastPauseReason.
+  last_pause_reason TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -78,7 +82,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   workspace_path TEXT NOT NULL,
   priority INTEGER NOT NULL DEFAULT 0,
   position INTEGER NOT NULL,
-  status TEXT NOT NULL CHECK (status IN ('pending', 'running', 'paused', 'completed', 'failed')),
+  status TEXT NOT NULL CHECK (status IN ('pending', 'running', 'paused', 'completed', 'failed', 'cancelled')),
   run_id TEXT REFERENCES runs(id),
   -- Set when this task continues a finished one ("이어서 작업"); see M10.
   parent_task_id TEXT,

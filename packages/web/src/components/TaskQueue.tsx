@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import type { TaskStatus } from '@aiteam/shared';
 import {
+  cancelTask,
   createFollowUp,
   createTask,
+  getRun,
   getRunPr,
   mergeRunPr,
   type RunPr,
@@ -28,6 +30,7 @@ const STATUS_TOKEN: Record<TaskStatus, { fg: string; bg: string }> = {
   paused: { fg: 'var(--warn)', bg: 'var(--warn-dim)' },
   completed: { fg: 'var(--ok)', bg: 'var(--ok-dim)' },
   failed: { fg: 'var(--danger)', bg: 'var(--danger-dim)' },
+  cancelled: { fg: 'var(--text-3)', bg: 'var(--surface-2)' },
 };
 
 const STATUS_LABEL: Record<TaskStatus, string> = {
@@ -36,7 +39,11 @@ const STATUS_LABEL: Record<TaskStatus, string> = {
   paused: '쉬는 중',
   completed: '다 됐어요',
   failed: '실패',
+  cancelled: '취소함',
 };
+
+/** Statuses whose row can still be cancelled — a finished/failed/already-cancelled task has nothing left to stop. */
+const CANCELLABLE: ReadonlySet<TaskStatus> = new Set(['pending', 'running', 'paused']);
 
 /**
  * Human names for pipeline presets. The raw select used to show "feature-dev"
@@ -65,6 +72,7 @@ export function TaskQueue() {
   const tasks = useRunStore((s) => s.tasks);
   const presets = useRunStore((s) => s.presets);
   const loadTasks = useRunStore((s) => s.loadTasks);
+  const cancelRequested = useRunStore((s) => s.cancelRequested);
 
   const [title, setTitle] = useState('');
   const [prompt, setPrompt] = useState('');
@@ -113,6 +121,45 @@ export function TaskQueue() {
         });
     }
   }, [tasks]);
+
+  /**
+   * Why a stuck task is stuck (M12) — a stopped/failed/cancelled task's
+   * `runs.lastPauseReason`, fetched per task. Diagnosing a multi-day stall
+   * used to mean reading raw server logs directly; this is that same
+   * information surfaced on the row.
+   *
+   * Cache key includes `updatedAt`, not just runId: unlike a finished task's
+   * PR (which never changes once set), the SAME run can pause again for a
+   * DIFFERENT reason after a resume — the task's updatedAt timestamp moving
+   * is exactly the signal that the cached reason might now be stale.
+   */
+  const [reasons, setReasons] = useState<Record<string, string | null>>({});
+  const reasonAsked = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    for (const t of tasks) {
+      if (!t.runId) continue;
+      if (t.status !== 'paused' && t.status !== 'failed' && t.status !== 'cancelled') continue;
+      const key = `${t.runId}:${t.updatedAt}`;
+      if (reasonAsked.current.has(key)) continue;
+      reasonAsked.current.add(key);
+      const rid = t.runId;
+      getRun(rid)
+        .then((run) => run && setReasons((prev) => ({ ...prev, [rid]: run.lastPauseReason })))
+        .catch(() => {
+          reasonAsked.current.delete(key);
+        });
+    }
+  }, [tasks]);
+
+  async function handleCancel(taskId: string) {
+    setError(null);
+    try {
+      await cancelTask(taskId);
+      await loadTasks();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
 
   async function handleMerge(runId: string) {
     setMerging(runId);
@@ -498,6 +545,23 @@ export function TaskQueue() {
                 >
                   📁 {task.workspacePath.split('/').pop()}
                 </div>
+                {/* Why a stuck task is stuck, in the agent's own words — see
+                    the `reasons` effect above. Only ever shown for a task
+                    that's actually stopped, and only once there's something
+                    to say (a task that's simply waiting in line has no
+                    reason yet). */}
+                {task.runId && reasons[task.runId] && (
+                  <div
+                    className="mt-1 flex items-start gap-1 text-[12px] leading-snug"
+                    style={{ color: 'var(--warn)' }}
+                    title={reasons[task.runId] ?? undefined}
+                  >
+                    <span aria-hidden="true" className="shrink-0">
+                      ⚠
+                    </span>
+                    <span className="line-clamp-2">{reasons[task.runId]}</span>
+                  </div>
+                )}
               </div>
 
               <span
@@ -512,6 +576,26 @@ export function TaskQueue() {
                 <span className={`chip-dot ${task.status === 'running' ? 'animate-pulse' : ''}`} />
                 {STATUS_LABEL[task.status]}
               </span>
+
+              {/* M12: stop a task that's still going. Immediate for a queued/
+                  napping one; for a running one it asks the in-flight session
+                  to interrupt and shows a busy state until the real status
+                  (from a task-updated/task-completed event) replaces it. */}
+              {CANCELLABLE.has(task.status) && (
+                <button
+                  type="button"
+                  className="btn-ghost shrink-0"
+                  onClick={() => handleCancel(task.id)}
+                  disabled={cancelRequested.has(task.id)}
+                  title={
+                    task.status === 'running'
+                      ? '지금 하는 일을 멈춰요'
+                      : '이 일을 취소해요 (지금까지 만든 파일은 그대로 남아요)'
+                  }
+                >
+                  {cancelRequested.has(task.id) ? '취소하는 중…' : '취소'}
+                </button>
+              )}
 
               {/* The pipeline only ever opens a PR — landing it on the default
                   branch is this one deliberate click. "PR"/"머지"/"브랜치" are

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
-/** Lifecycle status of a queued unattended-run task. */
-export const taskStatusSchema = z.enum(['pending', 'running', 'paused', 'completed', 'failed']);
+/** Lifecycle status of a queued unattended-run task. 'cancelled' = the owner stopped it deliberately (M12). */
+export const taskStatusSchema = z.enum(['pending', 'running', 'paused', 'completed', 'failed', 'cancelled']);
 export type TaskStatus = z.infer<typeof taskStatusSchema>;
 
 /**

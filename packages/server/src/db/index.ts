@@ -76,6 +76,9 @@ function runMigrationsWithBackup(database: Database.Database): void {
   if (needsCurrentStageMigration(database)) pending.push(migrateRunsAddCurrentStage);
   if (needsParentTaskMigration(database)) pending.push(migrateTasksAddParentTaskId);
   if (needsPrColumnsMigration(database)) pending.push(migrateRunsAddPrColumns);
+  if (needsRunsCancelledMigration(database)) pending.push(migrateRunsStatusAddCancelled);
+  if (needsLastPauseReasonMigration(database)) pending.push(migrateRunsAddLastPauseReason);
+  if (needsTasksCancelledMigration(database)) pending.push(migrateTasksStatusAddCancelled);
   if (pending.length === 0) return;
 
   // Only snapshot when a migration will actually run — not on every boot.
@@ -175,6 +178,130 @@ function migrateRunsAddCurrentStage(database: Database.Database): void {
   const columns = database.prepare('PRAGMA table_info(runs)').all() as Array<{ name: string }>;
   if (columns.some((c) => c.name === 'current_stage')) return;
   database.exec('ALTER TABLE runs ADD COLUMN current_stage TEXT');
+}
+
+function needsRunsCancelledMigration(database: Database.Database): boolean {
+  const row = database
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'runs'")
+    .get() as { sql: string } | undefined;
+  return row != null && !row.sql.includes("'cancelled'");
+}
+
+/**
+ * M12: adds 'cancelled' to the `runs.status` CHECK constraint, for the new
+ * cancel-a-running-task feature. Same rename-recreate-copy-drop dance as
+ * migrateRunsStatusAddPaused.
+ *
+ * IMPORTANT: the copy step uses an explicit column list, not `INSERT ...
+ * SELECT *`. A real database that lived through the incremental history
+ * (paused rebuild, then current_stage/pr_* each bolted on via a separate
+ * ADD COLUMN) has those columns positioned AFTER created_at/updated_at —
+ * append-only, since ALTER TABLE ADD COLUMN always adds at the end — while a
+ * fresh schema.sql install groups them before created_at/updated_at for
+ * readability. `SELECT *` is positional, so those two orders silently
+ * mismatched and shifted every value after created_at by one column,
+ * eventually landing NULL in a NOT NULL column (caught by the crash-recovery
+ * test, which is the one path that actually replays the full incremental
+ * chain instead of seeding a hand-written "old schema"). Naming both sides
+ * explicitly makes the copy correct regardless of physical column order.
+ */
+function migrateRunsStatusAddCancelled(database: Database.Database): void {
+  const row = database
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'runs'")
+    .get() as { sql: string } | undefined;
+  if (!row || row.sql.includes("'cancelled'")) return;
+
+  const cols =
+    'id, preset, task, status, token_budget, cost_budget_usd, tokens_used, cost_used_usd, current_stage, pr_number, pr_url, pr_branch, created_at, updated_at';
+
+  database.pragma('foreign_keys = OFF');
+  database.exec(`
+    BEGIN TRANSACTION;
+    ALTER TABLE runs RENAME TO runs_pre_m12;
+    CREATE TABLE runs (
+      id TEXT PRIMARY KEY,
+      preset TEXT NOT NULL,
+      task TEXT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'completed', 'failed', 'halted', 'paused', 'cancelled')),
+      token_budget INTEGER NOT NULL,
+      cost_budget_usd REAL NOT NULL,
+      tokens_used INTEGER NOT NULL DEFAULT 0,
+      cost_used_usd REAL NOT NULL DEFAULT 0,
+      current_stage TEXT,
+      pr_number INTEGER,
+      pr_url TEXT,
+      pr_branch TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    INSERT INTO runs (${cols}) SELECT ${cols} FROM runs_pre_m12;
+    DROP TABLE runs_pre_m12;
+    COMMIT;
+  `);
+  database.pragma('foreign_keys = ON');
+}
+
+function needsLastPauseReasonMigration(database: Database.Database): boolean {
+  const columns = database.prepare('PRAGMA table_info(runs)').all() as Array<{ name: string }>;
+  return columns.length > 0 && !columns.some((c) => c.name === 'last_pause_reason');
+}
+
+/** M12: `runs.last_pause_reason` — see shared/src/run.ts Run.lastPauseReason. */
+function migrateRunsAddLastPauseReason(database: Database.Database): void {
+  const columns = database.prepare('PRAGMA table_info(runs)').all() as Array<{ name: string }>;
+  if (columns.some((c) => c.name === 'last_pause_reason')) return;
+  database.exec('ALTER TABLE runs ADD COLUMN last_pause_reason TEXT');
+}
+
+function needsTasksCancelledMigration(database: Database.Database): boolean {
+  const row = database
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'tasks'")
+    .get() as { sql: string } | undefined;
+  return row != null && !row.sql.includes("'cancelled'");
+}
+
+/**
+ * M12: adds 'cancelled' to the `tasks.status` CHECK constraint. Same dance,
+ * tasks side — and the same explicit-column-list requirement as
+ * migrateRunsStatusAddCancelled above. `parent_task_id` was bolted on via
+ * `ALTER TABLE ... ADD COLUMN` (migrateTasksAddParentTaskId), which appends
+ * it after `updated_at` in a real migrated database, not in the position
+ * schema.sql shows it — `SELECT *` would silently misalign every column
+ * from `run_id` onward.
+ */
+function migrateTasksStatusAddCancelled(database: Database.Database): void {
+  const row = database
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'tasks'")
+    .get() as { sql: string } | undefined;
+  if (!row || row.sql.includes("'cancelled'")) return;
+
+  const cols =
+    'id, title, prompt, preset, workspace_path, priority, position, status, run_id, parent_task_id, created_at, updated_at';
+
+  database.pragma('foreign_keys = OFF');
+  database.exec(`
+    BEGIN TRANSACTION;
+    ALTER TABLE tasks RENAME TO tasks_pre_m12;
+    CREATE TABLE tasks (
+      id TEXT PRIMARY KEY,
+      title TEXT,
+      prompt TEXT NOT NULL,
+      preset TEXT NOT NULL,
+      workspace_path TEXT NOT NULL,
+      priority INTEGER NOT NULL DEFAULT 0,
+      position INTEGER NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('pending', 'running', 'paused', 'completed', 'failed', 'cancelled')),
+      run_id TEXT REFERENCES runs(id),
+      parent_task_id TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    INSERT INTO tasks (${cols}) SELECT ${cols} FROM tasks_pre_m12;
+    DROP TABLE tasks_pre_m12;
+    CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
+    COMMIT;
+  `);
+  database.pragma('foreign_keys = ON');
 }
 
 export function closeDb(): void {

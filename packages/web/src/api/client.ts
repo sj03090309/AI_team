@@ -264,6 +264,21 @@ export async function createFollowUp(taskId: string, prompt: string): Promise<Ta
   return (await res.json()) as Task;
 }
 
+/**
+ * POST /api/tasks/:id/cancel — stops a task (M12). For a queued/paused task
+ * this is immediate; for a running one it interrupts the in-flight session if
+ * one is currently registered and returns `requested: true` — the row's real
+ * status arrives afterwards via the normal task-updated/task-completed
+ * WebSocket event once the pipeline finishes unwinding.
+ */
+export async function cancelTask(taskId: string): Promise<{ cancelled: boolean; requested?: boolean }> {
+  const res = await fetch(`${API_BASE}/tasks/${taskId}/cancel`, { method: 'POST' });
+  if (!res.ok) {
+    throw new Error(await parseErrorMessage(res, `Failed to cancel task (HTTP ${res.status})`));
+  }
+  return (await res.json()) as { cancelled: boolean; requested?: boolean };
+}
+
 // --- destructive: workspace deletion ---
 
 export interface DeleteInfo {

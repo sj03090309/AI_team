@@ -2,6 +2,8 @@ import { existsSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { query, type Options, type SDKMessage } from '@anthropic-ai/claude-agent-sdk';
+import { isCancelled, registerSession, unregisterSession } from './cancellation.js';
+import { looksLikeSecretPath } from '../security/secret-paths.js';
 
 export type PermissionMode = Options['permissionMode'];
 
@@ -14,6 +16,13 @@ export interface RunAgentStageParams {
   /** Workspace directory the agent is scoped to (acceptEdits/tool access never leaves this). */
   cwd: string;
   maxTurns: number;
+  /**
+   * The run this stage belongs to. Used to register the live session in the
+   * cancellation registry (see engine/cancellation.ts) so an external
+   * POST /api/tasks/:id/cancel can interrupt it, and to check whether a
+   * cancel was already requested before this stage even started.
+   */
+  runId: string;
   /**
    * Not in the coordinator's literal function-signature shorthand, but
    * required by M6 item 7 (per-stage permissionMode from the preset) — added
@@ -57,6 +66,13 @@ export interface RunAgentStageResult {
   authError: boolean;
   /** True if the final result reported is_error, for any reason. */
   isError: boolean;
+  /**
+   * True when this stage stopped because the owner cancelled it (M12) —
+   * distinct from every other stop reason, since it was asked for rather than
+   * discovered. The caller finalizes the whole run+task as 'cancelled', not
+   * 'failed' or 'paused'.
+   */
+  cancelled: boolean;
   /**
    * The session ended only because it used up `maxTurns`. Callers should treat
    * this as a soft stop and keep whatever work was produced — a real agentic
@@ -104,7 +120,17 @@ const ALLOWED_TOOLS = ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'Bash'];
  */
 const SHELL_METACHARS = /[;&|<>`$\\]|\r|\n/;
 
-/** Binaries an unattended agent may invoke as the head of a command. */
+/**
+ * Binaries an unattended agent may invoke as the head of a command.
+ *
+ * Deliberately does NOT include `curl`/`wget`/any HTTP client. `WebFetch` and
+ * `WebSearch` are already on DISALLOWED_TOOLS below specifically to keep an
+ * unattended session from reaching the open internet (the realistic threat
+ * being a prompt-injected file telling the agent to exfiltrate something) —
+ * adding curl here would reopen that exact hole through Bash instead of the
+ * tool it was closed on. If a task genuinely needs to hit a URL, that's a
+ * human call, not an unattended one.
+ */
 const COMMAND_ALLOWLIST = new Set([
   // read / inspect
   'ls', 'cat', 'head', 'tail', 'wc', 'grep', 'rg', 'find', 'file', 'stat',
@@ -112,6 +138,14 @@ const COMMAND_ALLOWLIST = new Set([
   // project tooling (test runners execute project code — see doc comment)
   'node', 'npm', 'pnpm', 'npx', 'yarn', 'tsc', 'vitest', 'jest',
   'python3', 'python', 'pytest', 'go', 'cargo',
+  // M12: stacks beyond JS/Python/Go used to hit a wall immediately — a Ruby,
+  // Java, or Docker-based project couldn't even run its own test suite.
+  'ruby', 'gem', 'bundle', 'rspec',
+  // Real Java/Kotlin projects invoke the checked-in wrapper (./gradlew,
+  // ./mvnw), never the bare binary — both forms allowed, bare ones kept too
+  // in case a global install is what's actually on PATH.
+  'java', 'javac', 'mvn', 'gradle', 'gradlew', './gradlew', './mvnw',
+  'docker', 'docker-compose', 'make',
   // file ops — every path-ish argument is workspace-checked below
   'mkdir', 'touch', 'cp', 'mv', 'rm', 'ln', 'sed', 'awk',
   'git',
@@ -151,6 +185,24 @@ export function guardBashCommand(cwd: string, command: string): string | null {
     }
   }
 
+  // Docker containers are otherwise a legitimate, valuable addition (build,
+  // compose, exec, logs — a real containerized project needs these), and the
+  // path-boundary check below already blocks the dominant escape vector
+  // (`-v /any/host/path:...` or `-v ~/...:...` resolving outside the
+  // workspace, including the ".."-relative and colon-joined src:dst form —
+  // verified: path.resolve walks the ".." before the trailing ":dst" garbage
+  // is ever consulted). What it can't catch is privilege escalation that
+  // needs no path argument at all — `--privileged` opens the whole host
+  // regardless of any volume mount. Named explicitly, the same way `rm` gets
+  // extra rules beyond the generic allowlist.
+  if (head === 'docker' || head === 'docker-compose') {
+    const DANGEROUS_DOCKER_FLAGS =
+      /^--(privileged|cap-add|device|pid|network|ipc|userns|security-opt|user)(=.*)?$/;
+    if (tokens.some((t) => DANGEROUS_DOCKER_FLAGS.test(t))) {
+      return 'docker flags that escalate host privileges (--privileged/--cap-add/--pid=host/--network=host/etc.) are not permitted in unattended runs';
+    }
+  }
+
   // Any token that looks like a path (absolute, ~, or containing ..) must
   // resolve inside the workspace. Relative names like "install" resolve
   // inside cwd and pass untouched.
@@ -161,6 +213,18 @@ export function guardBashCommand(cwd: string, command: string): string | null {
     const expanded = t.startsWith('~') ? join(homedir(), t.slice(1).replace(/^\//, '')) : t;
     if (!isInsideWorkspace(cwd, expanded)) {
       return `path is outside the workspace: ${t}`;
+    }
+  }
+
+  // Same credential guard as buildToolGuard's Read/Write/Edit check, applied
+  // to every non-flag argument — `cat .env`, `cp .env /tmp/x`, `grep KEY
+  // .env` all name the file as a plain relative token, which the loop above
+  // never inspects (it only cares whether a PATHY token stays inside the
+  // workspace, not what the file actually is).
+  for (const t of tokens.slice(1)) {
+    if (t.startsWith('-') || t === '') continue;
+    if (looksLikeSecretPath(t)) {
+      return `refusing to touch what looks like a credential file: ${t} — an agent never needs the actual value, only that the variable exists`;
     }
   }
 
@@ -196,8 +260,16 @@ function buildToolGuard(cwd: string) {
     }
 
     const pathArg = input.file_path ?? input.path ?? input.notebook_path;
-    if (typeof pathArg === 'string' && !isInsideWorkspace(cwd, pathArg)) {
-      return { behavior: 'deny' as const, message: `path is outside the workspace: ${pathArg}` };
+    if (typeof pathArg === 'string') {
+      if (!isInsideWorkspace(cwd, pathArg)) {
+        return { behavior: 'deny' as const, message: `path is outside the workspace: ${pathArg}` };
+      }
+      if (looksLikeSecretPath(pathArg)) {
+        return {
+          behavior: 'deny' as const,
+          message: `refusing to touch what looks like a credential file: ${pathArg} — an agent never needs the actual value, only that the variable exists`,
+        };
+      }
     }
 
     if (toolName === 'Bash') {
@@ -265,6 +337,26 @@ function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
     cacheReadTokens: 0,
     cacheWriteTokens: 0,
   };
+
+  // Real cancellation-registry check (not a test-only stub) — this is what
+  // lets test/cancel.test.ts exercise the whole scheduler+pipeline path
+  // without spending tokens: call cancelRun(runId) mid-test and the very next
+  // fake stage reports cancelled, exactly like the real engine would.
+  if (isCancelled(params.runId)) {
+    return {
+      text: '',
+      usage: zeroUsage,
+      totalCostUsd: 0,
+      rateLimit: null,
+      authError: false,
+      isError: true,
+      cancelled: true,
+      transientError: false,
+      maxTurnsReached: false,
+      errorDetail: 'cancelled by owner',
+    };
+  }
+
   const rlStage = process.env.AITEAM_TEST_RL_STAGE;
   const marker = join(params.cwd, `.faketest-rl-${params.stage}`);
 
@@ -278,6 +370,7 @@ function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
       rateLimit: { status: 'rejected', resetsAt: Math.floor(Date.now() / 1000) + secs },
       authError: false,
       isError: false,
+      cancelled: false,
       transientError: false,
       maxTurnsReached: false,
       errorDetail: null,
@@ -297,6 +390,7 @@ function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
       rateLimit: { status: 'allowed', resetsAt: null },
       authError: false,
       isError: true,
+      cancelled: false,
       transientError: true,
       maxTurnsReached: false,
       errorDetail: 'fetch failed: ECONNRESET',
@@ -318,6 +412,7 @@ function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
       rateLimit: { status: 'allowed', resetsAt: null },
       authError: false,
       isError: false,
+      cancelled: false,
       transientError: false,
       maxTurnsReached: false,
       errorDetail: null,
@@ -336,6 +431,7 @@ function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
       rateLimit: { status: 'allowed', resetsAt: null },
       authError: false,
       isError: false,
+      cancelled: false,
       transientError: false,
       maxTurnsReached: false,
       errorDetail: null,
@@ -356,6 +452,7 @@ function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
     rateLimit: { status: 'allowed', resetsAt: null },
     authError: false,
     isError: false,
+    cancelled: false,
     transientError: false,
     maxTurnsReached: false,
     errorDetail: null,
@@ -397,7 +494,7 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
     return fakeRunAgentStage(params);
   }
 
-  const { stage, systemPrompt, promptText, modelId, cwd, maxTurns, permissionMode } = params;
+  const { stage, systemPrompt, promptText, modelId, cwd, maxTurns, permissionMode, runId } = params;
 
   // Last tripwire on the only Claude call site in the codebase. The router
   // policy (enforceModelPolicy) already substitutes Fable away — reaching
@@ -405,6 +502,24 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
   // failing one stage beats silently billing all night.
   if (/fable/i.test(modelId)) {
     throw new Error(`model policy violation: refusing to run stage "${stage}" on Fable id "${modelId}"`);
+  }
+
+  // Cancel arrived in the gap between stages (nothing was in-flight to
+  // interrupt) — stop here rather than spending a whole stage's tokens on
+  // work the owner already asked to abandon.
+  if (isCancelled(runId)) {
+    return {
+      text: '',
+      usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 },
+      totalCostUsd: 0,
+      rateLimit: null,
+      authError: false,
+      isError: true,
+      cancelled: true,
+      transientError: false,
+      maxTurnsReached: false,
+      errorDetail: 'cancelled by owner before this stage started',
+    };
   }
 
   const textParts: string[] = [];
@@ -437,6 +552,17 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
   });
 
   let resultMessage: SDKResultMsg | undefined;
+
+  // From here until this function returns, an external POST
+  // /api/tasks/:id/cancel can interrupt this exact session (see
+  // engine/cancellation.ts). unregisterSession() is called right before each
+  // of this function's three return points below, rather than via try/finally
+  // wrapping the whole body — the SDK's own for-await loop already has its
+  // own try/catch here, and nesting a second one around ~150 lines just to
+  // get automatic cleanup risked a worse mistake than three explicit calls.
+  registerSession(runId, async () => {
+    await q.interrupt();
+  });
 
   try {
     for await (const message of q) {
@@ -504,6 +630,14 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
     // the SDK reports the turn cap by throwing too, not only via result.subtype
     const isMaxTurns = /maximum number of turns/i.test(msg);
     const isTransient = !isAuth && !isRate && !isMaxTurns && isTransientMessage(msg);
+    // An interrupt() call (whether from the overage guard above or an
+    // external cancel) surfaces here as a thrown error, not a clean result.
+    // isCancelled() overrides whatever string-matching would otherwise have
+    // guessed — the pipeline checks this field first, ahead of auth/rate
+    // limit/transient classification, so it can't be misread as some other
+    // stop reason.
+    const cancelled = isCancelled(runId);
+    unregisterSession(runId);
 
     return {
       text: textParts.join(''),
@@ -512,13 +646,16 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
       rateLimit: isRate ? (rateLimit ?? { status: 'rejected', resetsAt: null }) : rateLimit,
       authError: authError || isAuth,
       isError: true,
+      cancelled,
       maxTurnsReached: isMaxTurns,
       transientError: isTransient,
-      errorDetail: msg,
+      errorDetail: cancelled ? 'cancelled by owner' : msg,
     };
   }
 
   if (!resultMessage) {
+    const cancelled = isCancelled(runId);
+    unregisterSession(runId);
     // Stream ended without ever emitting a result — treat as an error rather
     // than silently reporting success with zeroed usage.
     return {
@@ -528,6 +665,7 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
       rateLimit,
       authError,
       isError: true,
+      cancelled,
       transientError: false,
       maxTurnsReached: false,
       errorDetail: errorDetail ?? 'stream ended without a result message',
@@ -554,6 +692,13 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
     }
   }
 
+  // Reached the clean end of the stream — a completed session, or (less
+  // commonly than the throw path above, but the SDK's exact behavior on
+  // interrupt() isn't a documented contract) one that ended because of an
+  // interrupt without throwing. Check either way before releasing the slot.
+  const cancelled = isCancelled(runId);
+  unregisterSession(runId);
+
   return {
     text: textParts.join(''),
     usage: {
@@ -565,13 +710,14 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
     totalCostUsd: resultMessage.total_cost_usd,
     rateLimit,
     authError,
-    isError: resultMessage.is_error,
+    isError: resultMessage.is_error || cancelled,
+    cancelled,
     // A truncated/dropped connection can also surface as an error RESULT (not
     // just a throw) — classify it here too so it pauses-and-retries instead
     // of hard-failing the task.
     transientError:
-      resultMessage.is_error && !authError && isTransientMessage(errorDetail ?? ''),
+      !cancelled && resultMessage.is_error && !authError && isTransientMessage(errorDetail ?? ''),
     maxTurnsReached: resultMessage.subtype === 'error_max_turns',
-    errorDetail,
+    errorDetail: cancelled ? 'cancelled by owner' : errorDetail,
   };
 }

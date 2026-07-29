@@ -7,6 +7,7 @@ import { StatusBar } from './components/StatusBar';
 import { TaskQueue } from './components/TaskQueue';
 import { TeamChat } from './components/TeamChat';
 import { TeamLearning } from './components/TeamLearning';
+import { ensureNotificationPermission } from './notifications';
 import { useRunStore } from './store/runStore';
 
 export function App() {
@@ -21,6 +22,13 @@ export function App() {
     const disconnect = connectWs(applyEvent);
     return disconnect;
   }, [applyEvent]);
+
+  // Ask once per browser (a no-op after the first grant/deny) — this is a
+  // single-owner dashboard the owner opened on purpose, not a site soliciting
+  // permission from a stranger, so a mount-time ask is the right call here.
+  useEffect(() => {
+    ensureNotificationPermission();
+  }, []);
 
   return (
     <div className="min-h-screen">

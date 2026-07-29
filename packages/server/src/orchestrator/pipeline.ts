@@ -4,7 +4,14 @@ import { loadAgentDefinition } from '../agents/loader.js';
 import { config, getGithubToken } from '../config.js';
 import { insertArtifact, listArtifactsByRun } from '../db/artifacts.js';
 import { insertBacklogItem } from '../db/backlog.js';
-import { getRun, insertRun, updateRunCurrentStage, updateRunPr, updateRunStatus } from '../db/runs.js';
+import {
+  getRun,
+  insertRun,
+  updateRunCurrentStage,
+  updateRunLastPauseReason,
+  updateRunPr,
+  updateRunStatus,
+} from '../db/runs.js';
 import { runAgentStage } from '../engine/claude-agent.js';
 import { buildAgentInput, summaryCapFor, truncate, type ParentArtifactRef } from './context.js';
 import {
@@ -350,6 +357,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
       cwd: workspacePath,
       maxTurns: stageDef.maxTurns,
       permissionMode: stageDef.permissionMode,
+      runId,
     });
 
     recordUsage({
@@ -371,6 +379,28 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
         costUsedUsd: afterUsageRun.costUsedUsd,
         costBudgetUsd: afterUsageRun.costBudgetUsd,
       });
+    }
+
+    // Cancelled by the owner (M12) — checked before every other outcome so a
+    // cancel mid-stage can never be misread as a rate limit or a generic
+    // failure. Still checkpoint whatever partial work exists; a cancelled run
+    // stops where it was asked to, not with uncommitted changes sitting in
+    // the workspace.
+    if (result.cancelled) {
+      gitCheckpoint(workspacePath, `[wip] ${stageDef.stage} (cancelled)`);
+      emit({
+        type: 'stage-completed',
+        runId,
+        stage: stageDef.stage,
+        agent: agent.name,
+        status: 'failed',
+        completedAt: new Date().toISOString(),
+      });
+      const reason = `Cancelled by owner during stage "${stageDef.stage}"`;
+      updateRunStatus(runId, 'cancelled');
+      updateRunLastPauseReason(runId, reason);
+      emit({ type: 'run-completed', runId, status: 'cancelled', completedAt: new Date().toISOString() });
+      return { runId, status: 'cancelled', reason };
     }
 
     // Auth failure: not resolved by waiting, so this is a hard stop (distinct
@@ -412,13 +442,10 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
       });
       // 'paused' is a real persisted RunStatus as of M7 (previously mapped to
       // 'halted' as a workaround before it existed) — see shared/src/run.ts.
+      const reason = `Rate limited during stage "${stageDef.stage}"`;
       updateRunStatus(runId, 'paused');
-      return {
-        runId,
-        status: 'paused',
-        resetsAt,
-        reason: `Rate limited during stage "${stageDef.stage}"`,
-      };
+      updateRunLastPauseReason(runId, reason);
+      return { runId, status: 'paused', resetsAt, reason };
     }
 
     // A dropped connection is not a failed task. Overnight this is the most
@@ -439,6 +466,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
       const reason = `Connection lost during stage "${stageDef.stage}" (${result.errorDetail ?? 'no detail'})`;
       emit({ type: 'run-halted', runId, reason, haltedAt: new Date().toISOString() });
       updateRunStatus(runId, 'paused');
+      updateRunLastPauseReason(runId, reason);
       return { runId, status: 'paused', reason };
     }
 
@@ -580,6 +608,10 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
   }
 
   updateRunCurrentStage(runId, null);
+  // A clean finish means whatever pause/failure reason was recorded earlier
+  // (this same run may have paused and resumed several times) no longer
+  // describes the run's current state.
+  updateRunLastPauseReason(runId, null);
 
   // Publish the result as a branch + PR — never straight to the default
   // branch, and only when the tech lead actually approved. A failure here must
@@ -663,6 +695,7 @@ function failRun(runId: string, emit: (event: WsEvent) => void, reason: string):
   // it here so it isn't silently dropped until proper request logging exists.
   console.error(`[pipeline] run ${runId} failed: ${reason}`);
   updateRunStatus(runId, 'failed');
+  updateRunLastPauseReason(runId, reason);
   emit({ type: 'run-completed', runId, status: 'failed', completedAt: new Date().toISOString() });
   return { runId, status: 'failed' };
 }

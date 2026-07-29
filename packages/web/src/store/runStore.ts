@@ -9,6 +9,7 @@ import {
   type PresetSummary,
 } from '../api/client';
 import { roleKo } from '../agents';
+import { notify } from '../notifications';
 
 export type StageUiStatus = 'pending' | 'running' | 'done' | 'failed';
 
@@ -40,6 +41,14 @@ interface RunStoreState {
   quota: QuotaState | null;
   authErrorMessage: string | null;
   activityLog: ActivityEntry[];
+  /**
+   * taskIds a cancel was requested for but hasn't been confirmed yet (M12) —
+   * interrupting a live agent session isn't instant. Cleared the moment the
+   * task's real status changes (any task-updated/task-completed refetch
+   * replaces this with whatever the server actually reports), so it can never
+   * get stuck showing "취소하는 중" after the row has already moved on.
+   */
+  cancelRequested: Set<string>;
 
   loadPresets: () => Promise<void>;
   loadTasks: () => Promise<void>;
@@ -211,6 +220,7 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
   quota: null,
   authErrorMessage: null,
   activityLog: [],
+  cancelRequested: new Set(),
 
   loadPresets: async () => {
     const presets = await getPresets();
@@ -331,6 +341,24 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
       }));
     }
 
+    // M12: the handful of events worth interrupting the owner for while
+    // they're away from the tab — a run finishing (either way) and a halted
+    // scheduler needing a human. Deliberately NOT reusing narrate()'s output
+    // here: its task-completed case only produces a line for the successful
+    // outcome (a failure already gets its own activity-log line from the
+    // earlier run-completed event), but a failure is exactly the case a
+    // notification matters most for — so this computes its own text instead
+    // of inheriting that activity-log-specific gap.
+    if (event.type === 'task-completed') {
+      const task = get().tasks.find((t) => t.id === event.taskId);
+      const title = task?.title || task?.prompt.slice(0, 30) || '나의 AI 개발팀';
+      if (event.status === 'completed') notify(title, '일을 다 끝냈어요');
+      else if (event.status === 'failed') notify(title, '일이 실패했어요 — 확인해 주세요');
+      // 'cancelled' isn't notified — the owner just clicked cancel themselves.
+    } else if (event.type === 'auth-error') {
+      notify('로그인이 풀렸어요', '다시 열쇠를 발급받아야 이어서 할 수 있어요');
+    }
+
     switch (event.type) {
       case 'run-started': {
         set({
@@ -417,9 +445,27 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
       case 'task-updated':
       case 'task-started':
       case 'task-completed': {
+        // Any real status change resolves the "취소하는 중" state, whatever
+        // it resolved to (cancelled, or the pipeline finished the stage it
+        // was mid-flight on before the interrupt landed and the task carries
+        // on — either is a real answer, not a limbo state).
+        if (get().cancelRequested.has(event.taskId)) {
+          const next = new Set(get().cancelRequested);
+          next.delete(event.taskId);
+          set({ cancelRequested: next });
+        }
         getTasks()
           .then((tasks) => setTasksIfChanged(set, tasks))
           .catch(() => {});
+        break;
+      }
+
+      // M12: fired the instant a cancel request is accepted, before the
+      // in-flight stage actually stops. Purely a UI signal — nothing here is
+      // persisted, and it self-clears via the branch above once the task's
+      // real status arrives.
+      case 'task-cancel-requested': {
+        set({ cancelRequested: new Set(get().cancelRequested).add(event.taskId) });
         break;
       }
 

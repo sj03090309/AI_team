@@ -207,6 +207,21 @@ async function runTask(task: Task): Promise<void> {
     return;
   }
 
+  // Cancelled (M12): a deliberate stop, not a quota event either way — leave
+  // consecutiveFailures untouched rather than resetting it like a clean
+  // completion or counting it against the backoff like a failure.
+  if (result.status === 'cancelled') {
+    updateTask(task.id, { status: 'cancelled' });
+    broadcast({
+      type: 'task-completed',
+      taskId: task.id,
+      runId,
+      status: 'cancelled',
+      completedAt: new Date().toISOString(),
+    });
+    return;
+  }
+
   const finalStatus: TaskStatus = result.status === 'completed' ? 'completed' : 'failed';
   if (finalStatus === 'completed') {
     // A clean run means the quota is flowing again — reset the backoff counter.

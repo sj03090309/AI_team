@@ -26,6 +26,7 @@ import {
   listTasksByWorkspace,
   updateTask,
 } from '../db/tasks.js';
+import { cancelRun } from '../engine/cancellation.js';
 import { buildFollowUpPrompt } from '../orchestrator/followup.js';
 import { createRun, runPipeline } from '../orchestrator/pipeline.js';
 import { featureDevPreset } from '../presets/feature-dev.js';
@@ -337,6 +338,52 @@ export function registerHttpRoutes(app: FastifyInstance): void {
   });
 
   /**
+   * Stops a task. M12 — nothing could interrupt a run once queued before this;
+   * the only way to stop a wrong task was to kill the whole server process.
+   *
+   * - 'pending'/'paused': nothing is in flight, so this is a synchronous,
+   *   immediate status flip.
+   * - 'running': the in-flight agent session gets interrupted right away if
+   *   one is actually registered (see engine/cancellation.ts), but the task
+   *   row itself doesn't flip to 'cancelled' synchronously — interrupting a
+   *   live SDK session isn't instant, and the pipeline is what finalizes the
+   *   status once it observes the cancellation. A 'task-cancel-requested'
+   *   broadcast fires immediately so the button can show "취소하는 중" without
+   *   lying about whether it already stopped.
+   */
+  app.post('/api/tasks/:id/cancel', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const task = getTask(id);
+    if (!task) return reply.code(404).send({ error: `Task "${id}" not found` });
+
+    if (task.status === 'completed' || task.status === 'failed' || task.status === 'cancelled') {
+      return reply.code(400).send({ error: '이미 끝난 일이라 취소할 수 없어요' });
+    }
+
+    if (task.status === 'pending' || task.status === 'paused') {
+      const updated = updateTask(id, { status: 'cancelled' });
+      broadcast({
+        type: 'task-updated',
+        taskId: id,
+        status: 'cancelled',
+        updatedAt: updated!.updatedAt,
+      });
+      return { cancelled: true };
+    }
+
+    // 'running': ask the in-flight session to stop, if there is one registered
+    // right now (there's a brief per-stage gap where none is — the pipeline
+    // catches that case too, via the same cancellation registry).
+    if (task.runId) cancelRun(task.runId);
+    broadcast({
+      type: 'task-cancel-requested',
+      taskId: id,
+      requestedAt: new Date().toISOString(),
+    });
+    return { cancelled: false, requested: true };
+  });
+
+  /**
    * What deleting this task's workspace would actually destroy. The UI shows
    * this BEFORE offering the button, because the dangerous case is invisible
    * otherwise: follow-up tasks share their parent's folder, so removing one
@@ -383,10 +430,13 @@ export function registerHttpRoutes(app: FastifyInstance): void {
       return reply.code(400).send({ error: `확인을 위해 폴더명 "${expected}"을 정확히 입력하세요` });
     }
 
-    // Never delete a folder out from under a run that is mid-flight.
-    const active = findActiveRun();
+    // Never delete a folder out from under a run that is mid-flight. Checked
+    // directly against this workspace's own tasks rather than via the single
+    // global findActiveRun() — M12 lets the scheduler run several workspaces
+    // concurrently, so "some run somewhere is active" no longer means "THIS
+    // workspace's run is active."
     const sharing = listTasksByWorkspace(task.workspacePath);
-    if (active && sharing.some((t) => t.runId === active.id)) {
+    if (sharing.some((t) => t.status === 'running')) {
       return reply.code(409).send({ error: '이 폴더에서 작업이 진행 중이에요 — 끝난 뒤에 삭제하세요' });
     }
 

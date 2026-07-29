@@ -14,6 +14,7 @@ interface RunRow {
   pr_number: number | null;
   pr_url: string | null;
   pr_branch: string | null;
+  last_pause_reason: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -32,6 +33,7 @@ function rowToRun(row: RunRow): Run {
     prNumber: row.pr_number,
     prUrl: row.pr_url,
     prBranch: row.pr_branch,
+    lastPauseReason: row.last_pause_reason,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -94,6 +96,13 @@ export function findActiveRun(): Run | undefined {
     .prepare("SELECT * FROM runs WHERE status IN ('queued', 'running') ORDER BY created_at DESC LIMIT 1")
     .get() as RunRow | undefined;
   return row ? rowToRun(row) : undefined;
+}
+
+/** Records why a run most recently paused/failed/was cancelled — see Run.lastPauseReason. */
+export function updateRunLastPauseReason(id: string, reason: string | null): void {
+  getDb()
+    .prepare('UPDATE runs SET last_pause_reason = ?, updated_at = ? WHERE id = ?')
+    .run(reason, new Date().toISOString(), id);
 }
 
 /** Records the pull request opened for a finished run (see git/github.ts). */

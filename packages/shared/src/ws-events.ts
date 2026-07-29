@@ -185,6 +185,23 @@ export const authErrorEventSchema = z.object({
 });
 export type AuthErrorEvent = z.infer<typeof authErrorEventSchema>;
 
+// --- M12: cancel / stuck-task visibility ---
+
+/**
+ * Emitted the instant a cancel request is accepted, before the in-flight
+ * stage actually stops — interrupting a live agent session isn't
+ * instantaneous, and without this the cancel button just sat there with no
+ * feedback for however long the current turn took to unwind. The task's real
+ * terminal status ('cancelled') arrives afterwards via the normal
+ * task-updated/task-completed event once the pipeline finishes handling it.
+ */
+export const taskCancelRequestedEventSchema = z.object({
+  type: z.literal('task-cancel-requested'),
+  taskId: z.string(),
+  requestedAt: z.string(),
+});
+export type TaskCancelRequestedEvent = z.infer<typeof taskCancelRequestedEventSchema>;
+
 /** Discriminated union of every WebSocket message the server may push to clients. */
 export const wsEventSchema = z.discriminatedUnion('type', [
   runStartedEventSchema,
@@ -204,5 +221,6 @@ export const wsEventSchema = z.discriminatedUnion('type', [
   wakingEventSchema,
   resumedEventSchema,
   authErrorEventSchema,
+  taskCancelRequestedEventSchema,
 ]);
 export type WsEvent = z.infer<typeof wsEventSchema>;

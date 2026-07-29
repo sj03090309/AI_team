@@ -1,11 +1,13 @@
 import { execFileSync } from 'node:child_process';
+import { looksLikeSecretPath } from '../security/secret-paths.js';
 
 /**
  * Git plumbing for the per-stage workspace checkpoints.
  *
  * Split out of pipeline.ts so it can be exercised directly: pipeline.ts pulls
  * in config (which requires a live OAuth token at import time) and the Agent
- * SDK, neither of which a git-behavior test should need.
+ * SDK, neither of which a git-behavior test should need. secret-paths.js has
+ * zero dependencies of its own, so importing it here doesn't compromise that.
  */
 
 const GIT_COMMIT_AUTHOR = ['-c', 'user.name=AITeam Bot', '-c', 'user.email=aiteam-bot@localhost'];
@@ -64,10 +66,36 @@ export function ensureGitWorkspace(cwd: string): string {
   }
 }
 
-/** Stages and commits all current changes, if any. No-op (no commit) when the workspace is already clean. */
+/**
+ * Stages and commits all current changes, if any. No-op (no commit) when the
+ * workspace is already clean.
+ *
+ * Backstop, not the primary defense: engine/claude-agent.ts's tool guard
+ * already refuses to let an agent read or write a credential-looking file
+ * directly. This catches the case that guard can't — a secret file that was
+ * already sitting untracked in the workspace before the run started (nobody
+ * "touched" it through a guarded tool call, so that guard never saw it), which
+ * `git add -A` would otherwise sweep into history right along with everything
+ * else the moment the workspace isn't already set up to .gitignore it.
+ */
 export function gitCheckpoint(cwd: string, message: string): { committed: boolean } {
   if (!gitHasChanges(cwd)) return { committed: false };
   git(cwd, ['add', '-A']);
+
+  const staged = git(cwd, ['diff', '--cached', '--name-only']).split('\n').filter(Boolean);
+  const secretPaths = staged.filter(looksLikeSecretPath);
+  if (secretPaths.length > 0) {
+    git(cwd, ['reset', '--', ...secretPaths]);
+    console.warn(
+      `[workspace-git] excluded from commit (looks like a credential file, stays on disk untracked): ${secretPaths.join(', ')}`,
+    );
+    if (secretPaths.length === staged.length) {
+      // Everything staged was a secret — nothing left to commit. The file(s)
+      // still exist on disk; they're just never part of a diff artifact.
+      return { committed: false };
+    }
+  }
+
   git(cwd, [...GIT_COMMIT_AUTHOR, 'commit', '-m', message]);
   return { committed: true };
 }
