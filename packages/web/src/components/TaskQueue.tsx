@@ -21,12 +21,13 @@ const MANUAL = '__manual__';
 /** Remembers the last picked folder so the next task defaults to it. */
 const LAST_WORKSPACE_KEY = 'aiteam.lastWorkspace';
 
-const STATUS_DOT: Record<TaskStatus, string> = {
-  pending: 'bg-slate-500',
-  running: 'bg-violet-300',
-  paused: 'bg-violet-400',
-  completed: 'bg-teal-300',
-  failed: 'bg-red-400',
+/** Status colours from the shared token set (see index.css). */
+const STATUS_TOKEN: Record<TaskStatus, { fg: string; bg: string }> = {
+  pending: { fg: 'var(--text-3)', bg: 'var(--surface-2)' },
+  running: { fg: 'var(--accent-hi)', bg: 'var(--accent-dim)' },
+  paused: { fg: 'var(--warn)', bg: 'var(--warn-dim)' },
+  completed: { fg: 'var(--ok)', bg: 'var(--ok-dim)' },
+  failed: { fg: 'var(--danger)', bg: 'var(--danger-dim)' },
 };
 
 const STATUS_LABEL: Record<TaskStatus, string> = {
@@ -232,38 +233,51 @@ export function TaskQueue() {
 
   return (
     <section className="panel flex flex-col">
-      <div className="border-b border-white/[0.06] px-5 py-3">
-        <h2 className="h-label">할 일 목록</h2>
+      <div className="panel-head">
+        <h2 className="h-title">할 일 목록</h2>
+        {tasks.length > 0 && (
+          <span className="chip nums">{tasks.length}개</span>
+        )}
       </div>
 
       {/* The form is ordered the way a person thinks about it: what do I want,
           where does it go, hand it over. Title/team/urgency are real options
           but nobody needs them on the first try, so they live behind 더보기. */}
-      <div className="flex flex-col gap-3 border-b border-white/[0.06] p-4">
+      <div className="flex flex-col gap-4 p-5" style={{ borderBottom: '1px solid var(--line)' }}>
         <div>
-          <label className="mb-1.5 block text-[13px] text-slate-300" htmlFor="task-prompt">
+          <label className="mb-2 block h-label" htmlFor="task-prompt">
             무엇을 만들어 드릴까요?
           </label>
           <textarea
             id="task-prompt"
-            className="field min-h-[76px] w-full resize-y"
+            className="field min-h-[92px] resize-y leading-relaxed"
             placeholder="예) 가계부 앱을 만들어줘. 날짜별로 쓴 돈을 적고, 이번 달 합계를 보여주면 좋겠어."
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
             disabled={submitting}
           />
-          {/* Who picks this up shouldn't be a black box — say it in a sentence. */}
-          <p className="mt-1.5 text-[12px] text-slate-500">
-            {effectivePreset !== 'auto'
-              ? `${PRESET_KO[effectivePreset]?.flow ?? ''} 순서로 일해요.`
-              : plan
-                ? `${plan.stages.map((s) => roleKo(s)).join(' → ')} 순서로 일할 것 같아요.`
-                : '적어주시면 누가 맡을지 여기서 알려드려요.'}
+          {/* Who picks this up shouldn't be a black box — say it in a sentence.
+              Once a plan exists it becomes the useful, concrete line, so give
+              it a little more presence than the placeholder hint. */}
+          <p
+            className="mt-2 flex items-start gap-1.5 text-[12.5px] leading-relaxed"
+            style={{ color: plan || effectivePreset !== 'auto' ? 'var(--text-2)' : 'var(--text-3)' }}
+          >
+            <span aria-hidden="true" style={{ opacity: 0.65 }}>
+              {plan || effectivePreset !== 'auto' ? '👥' : '💡'}
+            </span>
+            <span>
+              {effectivePreset !== 'auto'
+                ? `${PRESET_KO[effectivePreset]?.flow ?? ''} 순서로 일해요.`
+                : plan
+                  ? `${plan.stages.map((s) => roleKo(s)).join(' → ')} 순서로 일할 것 같아요.`
+                  : '적어주시면 누가 맡을지 여기서 알려드려요.'}
+            </span>
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <label className="w-full text-[13px] text-slate-300 sm:w-auto" htmlFor="workspace-select">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <label className="w-full h-label sm:w-auto" htmlFor="workspace-select">
             어느 폴더에 만들까요?
           </label>
 
@@ -332,14 +346,17 @@ export function TaskQueue() {
           )}
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <button
             type="button"
-            className="text-[12px] text-slate-500 transition hover:text-slate-300"
+            className="btn-quiet"
             onClick={() => setShowOptions((v) => !v)}
             aria-expanded={showOptions}
           >
-            {showOptions ? '설정 접기 ▴' : '이름·순서·팀 정하기 ▾'}
+            이름·순서·팀 정하기
+            <span aria-hidden="true" style={{ opacity: 0.7 }}>
+              {showOptions ? '▴' : '▾'}
+            </span>
           </button>
 
           <button type="button" className="btn-primary shrink-0" onClick={handleAdd} disabled={submitting}>
@@ -348,14 +365,25 @@ export function TaskQueue() {
         </div>
 
         {showOptions && (
-          <div className="flex flex-col gap-2.5 rounded-xl border border-white/[0.07] bg-white/[0.02] p-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <label className="w-24 shrink-0 text-[12px] text-slate-400" htmlFor="task-title">
+          <div
+            className="anim-rise flex flex-col gap-3 p-4"
+            style={{
+              borderRadius: 'var(--r-md)',
+              border: '1px solid var(--line)',
+              background: 'rgba(255,255,255,0.022)',
+            }}
+          >
+            <div className="flex flex-wrap items-center gap-2.5">
+              <label
+                className="w-full shrink-0 text-[12.5px] sm:w-28"
+                style={{ color: 'var(--text-3)' }}
+                htmlFor="task-title"
+              >
                 일 이름
               </label>
               <input
                 id="task-title"
-                className="field min-w-0 flex-1"
+                className="field min-w-[180px] flex-1"
                 placeholder="안 적으면 내용 앞부분을 이름으로 써요"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
@@ -363,13 +391,17 @@ export function TaskQueue() {
               />
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <label className="w-24 shrink-0 text-[12px] text-slate-400" htmlFor="preset-select">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <label
+                className="w-full shrink-0 text-[12.5px] sm:w-28"
+                style={{ color: 'var(--text-3)' }}
+                htmlFor="preset-select"
+              >
                 누가 맡을까요
               </label>
               <select
                 id="preset-select"
-                className="field min-w-0 flex-1"
+                className="field min-w-[180px] flex-1"
                 value={effectivePreset}
                 onChange={(e) => setPreset(e.target.value)}
                 disabled={submitting}
@@ -383,10 +415,14 @@ export function TaskQueue() {
               </select>
             </div>
 
-            <label className="flex cursor-pointer items-center gap-2 text-[12px] text-slate-400">
+            <label
+              className="flex cursor-pointer items-center gap-2.5 text-[12.5px]"
+              style={{ color: 'var(--text-2)' }}
+            >
               <input
                 type="checkbox"
-                className="h-3.5 w-3.5 accent-violet-400"
+                className="h-4 w-4 shrink-0 rounded"
+                style={{ accentColor: 'var(--accent)' }}
                 checked={urgent}
                 onChange={(e) => setUrgent(e.target.checked)}
                 disabled={submitting}
@@ -396,95 +432,163 @@ export function TaskQueue() {
           </div>
         )}
 
-        {error && <p className="text-[13px] text-red-400">{error}</p>}
+        {error && (
+          <p
+            className="flex items-start gap-2 p-3 text-[13px]"
+            style={{
+              borderRadius: 'var(--r-md)',
+              background: 'var(--danger-dim)',
+              border: '1px solid rgba(242,112,127,0.28)',
+              color: '#ffd9de',
+            }}
+            role="alert"
+          >
+            <span aria-hidden="true">⚠</span>
+            {error}
+          </p>
+        )}
       </div>
 
-      <div className="flex flex-col divide-y divide-white/[0.04]">
+      <div className="flex flex-col">
         {tasks.length === 0 && (
-          <p className="px-5 py-6 text-center text-[13px] text-slate-500">아직 맡긴 일이 없어요.</p>
+          <div className="px-5 py-10 text-center">
+            <p className="text-[26px]" aria-hidden="true">
+              🗂️
+            </p>
+            <p className="mt-2 text-[14px] font-medium" style={{ color: 'var(--text-2)' }}>
+              아직 맡긴 일이 없어요
+            </p>
+            <p className="mt-1 text-[12.5px]" style={{ color: 'var(--text-3)' }}>
+              위에 만들고 싶은 걸 적고 “일 맡기기”를 눌러보세요.
+            </p>
+          </div>
         )}
-        {tasks.map((task) => (
-          <div key={task.id} className="group px-5 py-2.5 text-sm">
-            <div className="flex items-center gap-3">
-            <span className={`h-2 w-2 shrink-0 rounded-full ${STATUS_DOT[task.status]}`} title={STATUS_LABEL[task.status]} />
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-slate-200">
-                {task.parentTaskId && <span className="mr-1 text-violet-300/70">↳</span>}
-                {task.title || task.prompt.slice(0, 60)}
-              </div>
-              {/* Only the folder name — the full path is noise in a list, and
-                  it's already chosen right above. */}
-              <div
-                className="truncate text-[12px] text-slate-600"
-                title={task.workspacePath}
-              >
-                📁 {task.workspacePath.split('/').pop()}
-              </div>
-            </div>
-            <span className="shrink-0 text-[12px] text-slate-500">{STATUS_LABEL[task.status]}</span>
-
-            {/* The pipeline only ever opens a PR — landing it on the default
-                branch is this one deliberate click. "PR"/"머지"/"브랜치" are
-                the words we hide here: 확인하고, 반영한다. */}
-            {task.runId && prs[task.runId]?.prNumber && (
-              <>
-                <a
-                  className="shrink-0 text-[12px] text-violet-300 underline hover:text-violet-200"
-                  href={prs[task.runId]!.prUrl ?? '#'}
-                  target="_blank"
-                  rel="noreferrer"
-                  title="새 창에서 바뀐 부분을 하나하나 볼 수 있어요"
+        {tasks.map((task, i) => (
+          <div
+            key={task.id}
+            className="group row"
+            style={i > 0 ? { borderTop: '1px solid var(--line)' } : undefined}
+          >
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <div className="min-w-0 flex-1">
+                <div className="flex min-w-0 items-center gap-2">
+                  {task.parentTaskId && (
+                    <span
+                      className="shrink-0 text-[13px]"
+                      style={{ color: 'var(--accent)' }}
+                      title="이어서 맡긴 일이에요"
+                    >
+                      ↳
+                    </span>
+                  )}
+                  <span
+                    className="truncate text-[14px] font-medium"
+                    style={{ color: 'var(--text-1)' }}
+                    title={task.title || task.prompt}
+                  >
+                    {task.title || task.prompt.slice(0, 60)}
+                  </span>
+                </div>
+                {/* Only the folder name — the full path is noise in a list, and
+                    it's already chosen right above. */}
+                <div
+                  className="mt-1 truncate text-[12px]"
+                  style={{ color: 'var(--text-3)' }}
+                  title={task.workspacePath}
                 >
-                  바뀐 내용 보기
-                </a>
+                  📁 {task.workspacePath.split('/').pop()}
+                </div>
+              </div>
+
+              <span
+                className="chip"
+                style={
+                  {
+                    '--chip-fg': STATUS_TOKEN[task.status].fg,
+                    '--chip-bg': STATUS_TOKEN[task.status].bg,
+                  } as React.CSSProperties
+                }
+              >
+                <span className={`chip-dot ${task.status === 'running' ? 'animate-pulse' : ''}`} />
+                {STATUS_LABEL[task.status]}
+              </span>
+
+              {/* The pipeline only ever opens a PR — landing it on the default
+                  branch is this one deliberate click. "PR"/"머지"/"브랜치" are
+                  the words we hide here: 확인하고, 반영한다. */}
+              {task.runId && prs[task.runId]?.prNumber && (
+                <>
+                  <a
+                    className="btn-ghost shrink-0"
+                    href={prs[task.runId]!.prUrl ?? '#'}
+                    target="_blank"
+                    rel="noreferrer"
+                    title="새 창에서 바뀐 부분을 하나하나 볼 수 있어요"
+                  >
+                    바뀐 내용 보기
+                  </a>
+                  <button
+                    type="button"
+                    className="btn-primary shrink-0 px-3 py-1.5 text-[13px]"
+                    style={{ minHeight: 34 }}
+                    onClick={() => handleMerge(task.runId!)}
+                    disabled={merging === task.runId}
+                    title="확인한 변경 내용을 진짜 프로젝트에 합쳐요"
+                  >
+                    {merging === task.runId ? '반영 중…' : '이대로 반영하기'}
+                  </button>
+                </>
+              )}
+
+              {/* Finished work can be extended: the result is remembered, so a
+                  new feature starts with the previous context already attached. */}
+              {task.status === 'completed' && (
                 <button
                   type="button"
-                  className="btn-primary shrink-0 px-3 py-1 text-xs"
-                  onClick={() => handleMerge(task.runId!)}
-                  disabled={merging === task.runId}
-                  title="확인한 변경 내용을 진짜 프로젝트에 합쳐요"
+                  className="btn-ghost shrink-0"
+                  onClick={() => {
+                    setFollowUpFor(followUpFor === task.id ? null : task.id);
+                    setFollowUpText('');
+                  }}
+                  aria-expanded={followUpFor === task.id}
                 >
-                  {merging === task.runId ? '반영 중…' : '이대로 반영하기'}
+                  여기에 더 만들기
                 </button>
-              </>
-            )}
+              )}
 
-            {/* Finished work can be extended: the result is remembered, so a
-                new feature starts with the previous context already attached. */}
-            {task.status === 'completed' && (
+              {/* Kept quiet until hover, but ALSO revealed on keyboard focus —
+                  opacity-0 alone made these two buttons invisible to anyone
+                  tabbing through, including the destructive one. */}
               <button
                 type="button"
-                className="btn-ghost shrink-0"
-                onClick={() => {
-                  setFollowUpFor(followUpFor === task.id ? null : task.id);
-                  setFollowUpText('');
-                }}
+                className="btn-quiet shrink-0 opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100"
+                onClick={() => handleDelete(task.id)}
+                title="이 목록에서만 지워요. 만들어진 파일은 그대로 남아요"
               >
-                여기에 더 만들기
+                목록에서 지우기
               </button>
-            )}
-            <button
-              type="button"
-              className="shrink-0 text-[12px] text-slate-600 opacity-0 transition hover:text-slate-300 group-hover:opacity-100"
-              onClick={() => handleDelete(task.id)}
-              title="이 목록에서만 지워요. 만들어진 파일은 그대로 남아요"
-            >
-              목록에서 지우기
-            </button>
-            <button
-              type="button"
-              className="shrink-0 text-[12px] text-slate-600 opacity-0 transition hover:text-red-400 group-hover:opacity-100"
-              onClick={() => setDeleteFor(task.id)}
-              title="만들어진 폴더를 통째로 휴지통으로 보내요"
-            >
-              결과물 삭제
-            </button>
+              <button
+                type="button"
+                className="btn-quiet shrink-0 opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100"
+                style={{ color: 'var(--text-3)' }}
+                onMouseEnter={(e) => (e.currentTarget.style.color = 'var(--danger)')}
+                onMouseLeave={(e) => (e.currentTarget.style.color = 'var(--text-3)')}
+                onFocus={(e) => (e.currentTarget.style.color = 'var(--danger)')}
+                onBlur={(e) => (e.currentTarget.style.color = 'var(--text-3)')}
+                onClick={() => setDeleteFor(task.id)}
+                title="만들어진 폴더를 통째로 휴지통으로 보내요"
+              >
+                결과물 삭제
+              </button>
             </div>
 
             {followUpFor === task.id && (
-              <div className="mt-2.5 flex flex-wrap items-start gap-2 border-l-2 border-violet-400/30 pl-3">
+              <div
+                className="anim-rise mt-3 flex flex-wrap items-start gap-2.5 pl-3.5"
+                style={{ borderLeft: '2px solid var(--accent-dim)' }}
+              >
                 <textarea
-                  className="field min-h-[52px] flex-1 resize-y text-[13px]"
+                  className="field min-h-[60px] min-w-[200px] flex-1 resize-y"
                   placeholder="여기에 뭘 더 넣을까요? 앞에서 만든 내용은 팀이 이미 알고 있어요."
                   value={followUpText}
                   onChange={(e) => setFollowUpText(e.target.value)}

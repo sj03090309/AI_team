@@ -318,12 +318,13 @@ function stageToState(status: StageUiStatus | undefined): AgentUiState {
   }
 }
 
-const DOT_COLOR: Record<AgentUiState, string> = {
-  idle: 'bg-slate-500',
-  working: 'bg-violet-300',
-  done: 'bg-teal-300',
-  failed: 'bg-red-400',
-  sleeping: 'bg-violet-400',
+/** Status dot colours, from the shared token set (see index.css). */
+const DOT_TOKEN: Record<AgentUiState, string> = {
+  idle: 'var(--text-4)',
+  working: 'var(--accent-hi)',
+  done: 'var(--ok)',
+  failed: 'var(--danger)',
+  sleeping: 'var(--accent)',
 };
 
 /* ------------------------------ pixel room ------------------------------ */
@@ -1057,17 +1058,20 @@ export function CharacterOffice() {
 
   return (
     <section className="panel flex flex-col overflow-hidden">
-      <div className="flex items-center justify-between border-b border-white/[0.06] px-5 py-3">
-        <div>
-          <h2 className="h-label">우리 팀 사무실</h2>
-          <p className="mt-0.5 text-[12px] text-slate-500">이름 아래 글씨가 지금 그 사람이 하는 일이에요.</p>
+      <div className="panel-head">
+        <div className="min-w-0">
+          <h2 className="h-title">우리 팀 사무실</h2>
+          <p className="h-sub">이름 아래 글씨가 지금 그 사람이 하는 일이에요.</p>
         </div>
         <span
-          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium ${
-            sleeping ? 'bg-violet-400/10 text-violet-200' : 'bg-teal-400/10 text-teal-200'
-          }`}
+          className="chip"
+          style={
+            sleeping
+              ? ({ '--chip-fg': 'var(--accent-hi)', '--chip-bg': 'var(--accent-dim)' } as React.CSSProperties)
+              : ({ '--chip-fg': 'var(--ok)', '--chip-bg': 'var(--ok-dim)' } as React.CSSProperties)
+          }
         >
-          <span className={`h-1.5 w-1.5 rounded-full ${sleeping ? 'bg-violet-400' : 'bg-teal-300'}`} />
+          <span className={`chip-dot ${sleeping ? '' : 'animate-pulse'}`} />
           {sleeping ? '휴식 중' : '근무 중'}
         </span>
       </div>
@@ -1139,12 +1143,30 @@ export function CharacterOffice() {
             >
               {/* Names are words now ("서버 담당"), not abbreviations, so they
                   need more room — shrink the labels on narrow screens instead
-                  of letting neighbouring desks collide. */}
-              <div className="flex items-center justify-center gap-1 whitespace-nowrap">
-                <span className={`h-1.5 w-1.5 rounded-full ${DOT_COLOR[st]} ${st === 'working' ? 'animate-pulse' : ''}`} />
-                <span className="text-[8px] font-medium text-slate-300 sm:text-[10px]">{p.role}</span>
+                  of letting neighbouring desks collide. The text sits on top of
+                  a busy pixel scene, so it carries its own dark shadow rather
+                  than relying on whatever pixel happens to be behind it. */}
+              <div
+                className="flex items-center justify-center gap-1 whitespace-nowrap"
+                style={{ textShadow: '0 1px 3px rgba(8,5,16,0.95), 0 0 8px rgba(8,5,16,0.8)' }}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${st === 'working' ? 'animate-pulse' : ''}`}
+                  style={{ background: DOT_TOKEN[st], boxShadow: '0 0 4px rgba(8,5,16,0.9)' }}
+                />
+                <span
+                  className="text-[8px] font-semibold sm:text-[10px]"
+                  style={{ color: 'var(--text-1)' }}
+                >
+                  {p.role}
+                </span>
               </div>
-              <div className="whitespace-nowrap text-[7px] text-slate-500 sm:text-[9px]">{m.intent.label}</div>
+              <div
+                className="whitespace-nowrap text-[7px] sm:text-[9px]"
+                style={{ color: 'var(--text-3)', textShadow: '0 1px 3px rgba(8,5,16,0.95)' }}
+              >
+                {m.intent.label}
+              </div>
             </div>
           );
         })}

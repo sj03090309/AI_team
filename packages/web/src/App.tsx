@@ -23,41 +23,48 @@ export function App() {
   return (
     <div className="min-h-screen">
       <header
-        className="sticky top-0 z-20 border-b border-white/[0.09]"
-        style={{ background: 'rgba(20, 16, 31, 0.6)', backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)' }}
+        className="sticky top-0 z-20"
+        style={{
+          background: 'color-mix(in srgb, var(--bg) 82%, transparent)',
+          borderBottom: '1px solid var(--line)',
+          backdropFilter: 'blur(20px) saturate(140%)',
+          WebkitBackdropFilter: 'blur(20px) saturate(140%)',
+        }}
       >
-        <div className="mx-auto flex max-w-[1400px] items-center gap-3 px-6 py-3.5">
+        <div className="mx-auto flex max-w-[1480px] items-center gap-3.5 px-5 py-4 sm:px-8">
           <div
-            className="flex h-8 w-8 items-center justify-center rounded-xl text-sm text-white"
+            className="flex h-9 w-9 shrink-0 items-center justify-center text-[15px] text-white"
             style={{
-              background: 'linear-gradient(135deg, rgba(143,127,245,0.85), rgba(93,214,195,0.55))',
-              border: '1px solid rgba(255,255,255,0.25)',
-              boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.3), 0 4px 14px rgba(143,127,245,0.35)',
+              borderRadius: 'var(--r-md)',
+              background: 'linear-gradient(160deg, var(--accent-hi), var(--accent))',
+              border: '1px solid rgba(255,255,255,0.2)',
+              boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.3)',
             }}
+            aria-hidden="true"
           >
             ◆
           </div>
-          <div>
-            <h1 className="text-sm font-semibold" style={{ color: '#f2eeff' }}>
+          <div className="min-w-0">
+            <h1 className="text-[15px] font-semibold tracking-[-0.01em]" style={{ color: 'var(--text-1)' }}>
               나의 AI 개발팀
             </h1>
-            <p className="text-[12px]" style={{ color: '#8d86a8' }}>
-              만들고 싶은 걸 적어두면 팀이 알아서 만들어요. 쉬는 시간이 끝나면 스스로 이어서 해요.
+            <p className="mt-0.5 text-[12.5px] leading-snug" style={{ color: 'var(--text-3)' }}>
+              만들고 싶은 걸 적어두면 팀이 알아서 만들어요.
             </p>
           </div>
         </div>
       </header>
 
       {/* left column = office (top) + queue/status (bottom); right = team chat, full height */}
-      <main className="mx-auto grid max-w-[1400px] grid-cols-1 gap-4 px-6 py-5 lg:grid-cols-[minmax(0,1fr)_340px]">
-        <div className="flex min-w-0 flex-col gap-4">
+      <main className="mx-auto grid max-w-[1480px] grid-cols-1 gap-5 px-5 py-6 sm:px-8 lg:grid-cols-[minmax(0,1fr)_368px]">
+        <div className="flex min-w-0 flex-col gap-5">
           <CharacterOffice />
           <StatusBar />
           <TaskQueue />
           <Backlog />
         </div>
 
-        <div className="lg:sticky lg:top-5 lg:h-[calc(100vh-6.5rem)]">
+        <div className="lg:sticky lg:top-[88px] lg:h-[calc(100vh-112px)]">
           <TeamChat />
         </div>
       </main>

@@ -2,92 +2,321 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ============================================================================
+   Design tokens
+   One place for every colour, radius and duration the UI uses. Components
+   reference these instead of hard-coding values, which is what keeps a
+   redesign from turning into a hunt through twenty files.
+   ========================================================================= */
 @layer base {
   :root {
     color-scheme: dark;
+
+    /* Surfaces — a near-neutral ink base with the faintest violet cast.
+       Layers get lighter as they come forward; that difference, not a border,
+       is what separates them. */
+    --bg: #0d0b14;
+    --surface-1: rgba(255, 255, 255, 0.035);
+    --surface-2: rgba(255, 255, 255, 0.055);
+    --surface-3: rgba(255, 255, 255, 0.08);
+
+    /* Hairlines. Deliberately very low contrast: borders are a last resort
+       here, used to close a shape rather than to divide content. */
+    --line: rgba(255, 255, 255, 0.07);
+    --line-strong: rgba(255, 255, 255, 0.12);
+
+    /* Text — a 4-step ramp. Hierarchy comes from these plus weight, not from
+       five different font sizes. */
+    --text-1: #f4f2fb; /* headings, primary values */
+    --text-2: #c9c4dc; /* body */
+    --text-3: #918aa8; /* secondary / labels */
+    /* Faint. Placeholders, disabled labels, separators, status dots — never
+       text the user has to read. The old #635d78 sat at 2.93:1 on a panel,
+       which failed even the 3:1 bar non-text UI has to clear. */
+    --text-4: #736c8a;
+
+    /* Accent: reserved for the one action to take next. */
+    --accent: #8b7cf6;
+    --accent-hi: #a99bff;
+    --accent-dim: rgba(139, 124, 246, 0.14);
+    --accent-ring: rgba(139, 124, 246, 0.42);
+
+    /* Status. Always paired with a word or icon in the markup — never colour
+       alone (see the frontend agent's accessibility rules). */
+    --ok: #4ec9a8;
+    --ok-dim: rgba(78, 201, 168, 0.12);
+    --warn: #e0b050;
+    --warn-dim: rgba(224, 176, 80, 0.12);
+    --danger: #f2707f;
+    --danger-dim: rgba(242, 112, 127, 0.12);
+
+    /* Radii — three steps only. */
+    --r-sm: 8px;
+    --r-md: 12px;
+    --r-lg: 18px;
+
+    /* Motion. Short, eased, and switched off entirely for users who ask. */
+    --dur: 180ms;
+    --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
   }
-  /* Glass-dark canvas: deep violet-navy with two soft light pools the glass
-     panels pick up. Fixed attachment keeps the glow steady while scrolling. */
+
+  /* Respect the OS setting rather than animating regardless. */
+  @media (prefers-reduced-motion: reduce) {
+    :root {
+      --dur: 0ms;
+    }
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.001ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.001ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+
   body {
-    @apply text-slate-200 antialiased;
-    background-color: #14101f;
+    @apply antialiased;
+    color: var(--text-2);
+    background-color: var(--bg);
+    /* Two faint pools of light, fixed so they don't slide while scrolling.
+       Subtle enough that panels read as flat surfaces catching light rather
+       than as gradients of their own. */
     background-image:
-      radial-gradient(720px 480px at 12% -8%, rgba(143, 127, 245, 0.16), transparent 62%),
-      radial-gradient(640px 440px at 88% 4%, rgba(93, 214, 195, 0.1), transparent 60%),
-      radial-gradient(900px 620px at 50% 108%, rgba(96, 68, 148, 0.14), transparent 65%),
-      linear-gradient(160deg, #191428 0%, #14101f 45%, #120f1d 100%);
+      radial-gradient(880px 520px at 8% -10%, rgba(139, 124, 246, 0.1), transparent 60%),
+      radial-gradient(720px 460px at 92% 0%, rgba(78, 201, 168, 0.055), transparent 58%);
     background-attachment: fixed;
+    /* Korean text needs a font stack that actually resolves to a Korean face,
+       or the browser falls back to something with uneven metrics. */
+    font-family:
+      -apple-system, BlinkMacSystemFont, 'Pretendard', 'Apple SD Gothic Neo', 'Segoe UI',
+      'Malgun Gothic', system-ui, sans-serif;
+    font-feature-settings: 'tnum' 0;
+  }
+
+  /* One focus treatment for the whole app. :focus-visible so a mouse click
+     doesn't leave a ring behind, while keyboard users always get one. */
+  :focus-visible {
+    outline: 2px solid var(--accent-hi);
+    outline-offset: 2px;
+    border-radius: var(--r-sm);
+  }
+  /* Never remove a focus indicator without replacing it. */
+  :focus:not(:focus-visible) {
+    outline: none;
+  }
+
+  ::selection {
+    background: var(--accent-dim);
+    color: var(--text-1);
+  }
+
+  /* Slim scrollbars — the default macOS bars sit awkwardly on dark panels. */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+  }
+  *::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  *::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.12);
+    border-radius: 99px;
+    border: 3px solid transparent;
+    background-clip: content-box;
+  }
+  *::-webkit-scrollbar-thumb:hover {
+    background: rgba(255, 255, 255, 0.2);
+    background-clip: content-box;
   }
 }
 
-/* --- shared design primitives: the glass language --- */
+/* ============================================================================
+   Components
+   ========================================================================= */
 @layer components {
+  /* A raised surface. No heavy drop shadow: a flat card with a big shadow is
+     the dated look. Depth comes from the surface tint plus a top highlight. */
   .panel {
-    @apply rounded-2xl;
-    background: rgba(255, 255, 255, 0.055);
-    border: 1px solid rgba(255, 255, 255, 0.13);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
-    box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.09),
-      0 12px 32px rgba(10, 6, 24, 0.35);
+    border-radius: var(--r-lg);
+    background: var(--surface-1);
+    border: 1px solid var(--line);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
   }
+
+  /* Section header inside a panel. */
+  .panel-head {
+    @apply flex items-center justify-between gap-3 px-5 py-4;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .h-title {
+    @apply text-[15px] font-semibold tracking-[-0.01em];
+    color: var(--text-1);
+  }
+  .h-sub {
+    @apply mt-1 text-[12.5px] leading-relaxed;
+    color: var(--text-3);
+  }
+  /* Field label / small caption. 12.5px floor — anything smaller stops being
+     readable, and this app is explicitly for non-technical users. */
   .h-label {
     @apply text-[13px] font-medium;
-    color: #d6cfee;
+    color: var(--text-2);
   }
+
   .field {
-    @apply rounded-xl px-3 py-2 text-sm outline-none transition placeholder:text-slate-500;
-    background: rgba(255, 255, 255, 0.05);
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    color: #efeaff;
+    @apply w-full rounded-[--r-md] px-3.5 py-2.5 text-[14px] leading-normal outline-none;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid var(--line-strong);
+    color: var(--text-1);
+    transition:
+      border-color var(--dur) var(--ease),
+      background-color var(--dur) var(--ease),
+      box-shadow var(--dur) var(--ease);
+  }
+  .field::placeholder {
+    color: var(--text-4);
+  }
+  .field:hover:not(:disabled) {
+    border-color: rgba(255, 255, 255, 0.18);
   }
   .field:focus {
-    border-color: rgba(143, 127, 245, 0.65);
-    background: rgba(255, 255, 255, 0.08);
-    box-shadow: 0 0 0 3px rgba(143, 127, 245, 0.18);
+    border-color: var(--accent);
+    background: rgba(255, 255, 255, 0.06);
+    box-shadow: 0 0 0 3px var(--accent-dim);
+    /* The ring above already marks focus; the global outline would double it. */
+    outline: none;
   }
+  .field:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+  /* Native selects need the arrow drawn in, or they render light-on-light. */
+  select.field {
+    appearance: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5 6 6.5l5-5' stroke='%23918aa8' stroke-width='1.6' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 12px center;
+    padding-right: 34px;
+  }
+
+  /* The one "do this next" action. Only ever one per region. */
   .btn-primary {
-    @apply rounded-xl px-4 py-2 text-sm font-medium text-white transition disabled:cursor-not-allowed;
-    background: linear-gradient(135deg, rgba(143, 127, 245, 0.9), rgba(107, 91, 216, 0.9));
-    border: 1px solid rgba(179, 167, 255, 0.45);
+    @apply inline-flex items-center justify-center gap-2 rounded-[--r-md] px-4 py-2.5 text-[14px] font-medium;
+    min-height: 40px; /* comfortable touch target */
+    color: #fff;
+    background: linear-gradient(180deg, var(--accent-hi), var(--accent));
+    border: 1px solid rgba(255, 255, 255, 0.16);
     box-shadow:
       inset 0 1px 0 rgba(255, 255, 255, 0.22),
-      0 4px 16px rgba(143, 127, 245, 0.25);
+      0 1px 2px rgba(0, 0, 0, 0.3);
+    transition:
+      filter var(--dur) var(--ease),
+      transform var(--dur) var(--ease),
+      box-shadow var(--dur) var(--ease);
   }
   .btn-primary:hover:not(:disabled) {
-    background: linear-gradient(135deg, rgba(158, 143, 250, 0.95), rgba(120, 104, 228, 0.95));
-    box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.26),
-      0 6px 22px rgba(143, 127, 245, 0.38);
+    filter: brightness(1.08);
+  }
+  .btn-primary:active:not(:disabled) {
+    /* A tiny press, not a bounce. */
+    transform: translateY(1px);
+    filter: brightness(0.96);
   }
   .btn-primary:disabled {
-    background: rgba(255, 255, 255, 0.06);
-    border-color: rgba(255, 255, 255, 0.1);
+    cursor: not-allowed;
+    background: rgba(255, 255, 255, 0.05);
+    border-color: var(--line);
     box-shadow: none;
-    color: #6f6a85;
+    color: var(--text-4);
   }
+
   .btn-ghost {
-    @apply rounded-xl px-3 py-1.5 text-xs transition;
+    @apply inline-flex items-center justify-center gap-1.5 rounded-[--r-md] px-3 py-2 text-[13px] font-medium;
+    min-height: 34px;
+    background: transparent;
+    border: 1px solid var(--line-strong);
+    color: var(--text-2);
+    transition:
+      background-color var(--dur) var(--ease),
+      border-color var(--dur) var(--ease),
+      color var(--dur) var(--ease);
+  }
+  .btn-ghost:hover:not(:disabled) {
+    background: var(--surface-2);
+    border-color: rgba(255, 255, 255, 0.2);
+    color: var(--text-1);
+  }
+  .btn-ghost:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  /* Destructive confirm. Deliberately not the primary gradient — an
+     irreversible action should never look like the happy path. */
+  .btn-danger {
+    @apply inline-flex items-center justify-center rounded-[--r-md] px-4 py-2.5 text-[14px] font-medium;
+    min-height: 40px;
+    color: #ffdde1;
+    background: rgba(242, 112, 127, 0.16);
+    border: 1px solid rgba(242, 112, 127, 0.4);
+    transition:
+      background-color var(--dur) var(--ease),
+      border-color var(--dur) var(--ease);
+  }
+  .btn-danger:hover:not(:disabled) {
+    background: rgba(242, 112, 127, 0.26);
+    border-color: rgba(242, 112, 127, 0.6);
+  }
+  .btn-danger:disabled {
+    cursor: not-allowed;
     background: rgba(255, 255, 255, 0.04);
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    color: #cfc8e8;
+    border-color: var(--line);
+    color: var(--text-4);
   }
-  .btn-ghost:hover {
-    border-color: rgba(255, 255, 255, 0.28);
-    background: rgba(255, 255, 255, 0.08);
-    color: #f2eeff;
+
+  /* Text-only action for low-stakes things (지우기 / 접기). */
+  .btn-quiet {
+    @apply inline-flex items-center gap-1 rounded-[--r-sm] text-[12.5px];
+    color: var(--text-3);
+    transition: color var(--dur) var(--ease);
   }
-  /* glass status chip — pass a color via inline style (see components) */
+  .btn-quiet:hover:not(:disabled) {
+    color: var(--text-1);
+  }
+
+  /* Status pill. `--chip-fg` / `--chip-bg` are set per instance. */
   .chip {
-    @apply inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium;
-    background: rgba(255, 255, 255, 0.06);
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    backdrop-filter: blur(8px);
+    @apply inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-medium;
+    color: var(--chip-fg, var(--text-2));
+    background: var(--chip-bg, var(--surface-2));
+    border: 1px solid var(--line);
+  }
+  .chip-dot {
+    @apply h-1.5 w-1.5 shrink-0 rounded-full;
+    background: currentColor;
+  }
+
+  /* Row in a list. Hover is a surface change, not a border. */
+  .row {
+    @apply px-5 py-3;
+    transition: background-color var(--dur) var(--ease);
+  }
+  .row:hover {
+    background: rgba(255, 255, 255, 0.022);
+  }
+
+  /* Counters and clocks, so digits don't shift the layout as they tick. */
+  .nums {
+    font-variant-numeric: tabular-nums;
   }
 }
 
-/* --- pixel-character animations (subtle, staggered) --- */
+/* ============================================================================
+   Pixel-office animations (subtle, staggered)
+   ========================================================================= */
 @keyframes pixel-breathe {
   0%, 100% { transform: translateY(0) scaleY(1); }
   50% { transform: translateY(-0.5px) scaleY(1.02); }
@@ -132,3 +361,10 @@
 .anim-sleep { animation: pixel-bob 5s ease-in-out infinite; }
 .anim-blink { animation: pixel-blink 4.5s ease-in-out infinite; }
 .pixel-crisp { image-rendering: pixelated; shape-rendering: crispEdges; }
+
+/* New content sliding into the chat, rather than appearing abruptly. */
+@keyframes rise-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+.anim-rise { animation: rise-in var(--dur) var(--ease) both; }

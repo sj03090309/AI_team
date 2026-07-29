@@ -55,56 +55,101 @@ export function DeleteWorkspaceDialog({
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      style={{ background: 'rgba(10, 6, 24, 0.6)', backdropFilter: 'blur(4px)' }}
+      style={{ background: 'rgba(6, 4, 14, 0.72)', backdropFilter: 'blur(6px)' }}
       onClick={onClose}
     >
       <div
-        className="panel w-full max-w-[460px] p-5"
+        className="panel anim-rise w-full max-w-[480px] p-6"
+        style={{ boxShadow: '0 24px 64px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.06)' }}
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
         aria-labelledby="delete-title"
       >
-        <h3 id="delete-title" className="text-sm font-medium text-red-300">
-          결과물을 삭제할까요?
-        </h3>
+        <div className="flex items-start gap-3">
+          <span
+            className="flex h-9 w-9 shrink-0 items-center justify-center text-[17px]"
+            style={{ borderRadius: 'var(--r-md)', background: 'var(--danger-dim)' }}
+            aria-hidden="true"
+          >
+            🗑️
+          </span>
+          <div className="min-w-0">
+            <h3 id="delete-title" className="text-[15px] font-semibold" style={{ color: 'var(--text-1)' }}>
+              결과물을 삭제할까요?
+            </h3>
+            <p className="mt-0.5 text-[12.5px]" style={{ color: 'var(--text-3)' }}>
+              되돌릴 수 있지만, 신중하게 결정해 주세요.
+            </p>
+          </div>
+        </div>
 
-        {!info && !error && <p className="mt-3 text-xs text-slate-500">확인 중…</p>}
+        {!info && !error && (
+          <p className="mt-4 text-[13px]" style={{ color: 'var(--text-3)' }}>
+            확인 중…
+          </p>
+        )}
 
         {info && (
           <>
-            <p className="mt-3 text-[13px] leading-relaxed text-slate-300">
-              <span className="font-mono text-slate-100">{info.workspacePath}</span> 폴더를
-              <span className="text-slate-100"> 휴지통으로</span> 보냅니다. Finder 휴지통에서 되돌릴 수
-              있어요.
+            <p className="mt-4 text-[13.5px] leading-relaxed" style={{ color: 'var(--text-2)' }}>
+              <span className="break-all font-mono text-[12.5px]" style={{ color: 'var(--text-1)' }}>
+                {info.workspacePath}
+              </span>{' '}
+              폴더를 <span style={{ color: 'var(--text-1)' }}>휴지통으로</span> 보냅니다. Finder 휴지통에서
+              되돌릴 수 있어요.
             </p>
 
             {info.blockedReason ? (
-              <p className="mt-3 rounded-lg border border-red-400/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+              <p
+                className="mt-4 px-3.5 py-2.5 text-[13px]"
+                style={{
+                  borderRadius: 'var(--r-md)',
+                  border: '1px solid rgba(242,112,127,0.3)',
+                  background: 'var(--danger-dim)',
+                  color: '#ffd9de',
+                }}
+              >
                 삭제할 수 없어요 — {info.blockedReason}
               </p>
             ) : (
               <>
                 {info.affectedTasks.length > 1 && (
-                  <div className="mt-3 rounded-lg border border-amber-400/30 bg-amber-500/10 px-3 py-2">
-                    <p className="text-xs font-medium text-amber-200">
-                      이 폴더를 쓰는 작업 {info.affectedTasks.length}개가 함께 사라집니다
+                  <div
+                    className="mt-4 px-3.5 py-3"
+                    style={{
+                      borderRadius: 'var(--r-md)',
+                      border: '1px solid rgba(224,176,80,0.3)',
+                      background: 'var(--warn-dim)',
+                    }}
+                  >
+                    <p className="text-[13px] font-semibold" style={{ color: 'var(--warn)' }}>
+                      ⚠ 이 폴더를 쓰는 작업 {info.affectedTasks.length}개가 함께 사라집니다
                     </p>
-                    <ul className="mt-1 space-y-0.5 text-[11px] text-amber-200/80">
+                    <ul className="mt-1.5 space-y-1 text-[12.5px]" style={{ color: 'var(--text-2)' }}>
                       {info.affectedTasks.map((t) => (
-                        <li key={t.id}>· {t.title || '(제목 없음)'}</li>
+                        <li key={t.id} className="truncate">
+                          · {t.title || '(제목 없음)'}
+                        </li>
                       ))}
                     </ul>
                   </div>
                 )}
 
-                <label className="mt-4 block text-[11px] text-slate-500" htmlFor="delete-confirm">
-                  확인을 위해 폴더명 <span className="font-mono text-slate-300">{info.folderName}</span> 을
-                  입력하세요
+                <label
+                  className="mt-5 block text-[12.5px]"
+                  style={{ color: 'var(--text-3)' }}
+                  htmlFor="delete-confirm"
+                >
+                  확인을 위해 폴더 이름{' '}
+                  <span className="font-mono" style={{ color: 'var(--text-1)' }}>
+                    {info.folderName}
+                  </span>{' '}
+                  을 입력하세요
                 </label>
                 <input
                   id="delete-confirm"
-                  className="field mt-1 w-full font-mono"
+                  className="field mt-1.5 font-mono"
                   value={confirmText}
                   onChange={(e) => setConfirmText(e.target.value)}
                   placeholder={info.folderName}
@@ -115,31 +160,36 @@ export function DeleteWorkspaceDialog({
             )}
 
             {info.githubUrl && (
-              <p className="mt-3 text-[11px] leading-relaxed text-slate-500">
+              <p className="mt-4 text-[12.5px] leading-relaxed" style={{ color: 'var(--text-3)' }}>
                 GitHub 저장소는 여기서 지우지 않아요.{' '}
                 <a
-                  className="text-violet-300 underline hover:text-violet-200"
+                  className="underline"
+                  style={{ color: 'var(--accent-hi)' }}
                   href={`${info.githubUrl}/settings`}
                   target="_blank"
                   rel="noreferrer"
                 >
                   GitHub 설정에서 삭제
-                </a>
-                {' '}— GitHub의 확인 절차를 거칩니다.
+                </a>{' '}
+                — GitHub의 확인 절차를 거칩니다.
               </p>
             )}
           </>
         )}
 
-        {error && <p className="mt-3 text-xs text-red-400">{error}</p>}
+        {error && (
+          <p className="mt-4 text-[13px]" style={{ color: 'var(--danger)' }} role="alert">
+            {error}
+          </p>
+        )}
 
-        <div className="mt-5 flex justify-end gap-2">
+        <div className="mt-6 flex justify-end gap-2.5">
           <button type="button" className="btn-ghost" onClick={onClose} disabled={busy}>
             취소
           </button>
           <button
             type="button"
-            className="rounded-xl border border-red-400/40 bg-red-500/15 px-4 py-2 text-sm font-medium text-red-200 transition hover:bg-red-500/25 disabled:cursor-not-allowed disabled:border-white/10 disabled:bg-white/[0.04] disabled:text-slate-600"
+            className="btn-danger"
             onClick={handleDelete}
             disabled={!ready || busy}
           >
