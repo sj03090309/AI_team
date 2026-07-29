@@ -524,7 +524,13 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     });
 
     // File whatever the CEO (or any stage) flagged for later.
-    const reportText = (payload as { summary?: string }).summary ?? '';
+    //
+    // Harvested from the agent's FULL report, not the stored summary. The
+    // summary is capped (see summaryCapFor), and a "- [교훈] ..." line sitting
+    // near that cap came through chopped — which stored a truncated twin of a
+    // lesson already recorded in full, since the two texts no longer matched.
+    // Observed live: the same lesson saved twice, once ending in "원본 `se…".
+    const reportText = result.text || ((payload as { summary?: string }).summary ?? '');
     const filed = collectBacklogItems(reportText, stageDef.stage, runId, workspacePath);
     if (filed > 0) {
       console.log(`[pipeline] "${stageDef.stage}"가 개선 항목 ${filed}건을 백로그에 등록`);

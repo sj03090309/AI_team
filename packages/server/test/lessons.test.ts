@@ -113,6 +113,99 @@ test('이 프로젝트에서 배운 교훈이 일반 교훈보다 먼저 온다'
   assert.equal(selectLessonsFor('backend', '/tmp/other')[0].text, '일반적인 교훈');
 });
 
+// The three cases below are verbatim from the first real run that used this
+// engine — the lessons it stored came back polluted and duplicated.
+
+test('교훈 뒤에 붙은 보고서 본문을 잘라낸다', () => {
+  const got = extractLessons(
+    [
+      '- [교훈] push 차단은 예상 가능한 실패 경로다---',
+      '- [교훈:ceo] 스펙의 테스트 개수를 추정으로 쓰지 마라.판정 완료. 이번 작업은 방향 맞음이다. 추가 작업 없다.',
+    ].join('\n'),
+    'techlead',
+  );
+
+  assert.equal(got[0].text, 'push 차단은 예상 가능한 실패 경로다', '같은 줄에 시작된 --- 은 교훈이 아니다');
+  assert.equal(
+    got[1].text,
+    '스펙의 테스트 개수를 추정으로 쓰지 마라',
+    '줄바꿈 없이 이어붙인 판정문이 교훈에 섞이면 안 된다',
+  );
+});
+
+test('띄어쓰기 없이 이어붙은 다음 문장을 잘라낸다', () => {
+  const [got] = extractLessons(
+    '- [교훈:backend] fallback 객체에도 키를 추가해야 한다.두 수정 모두 직접 실행해서 확인했다',
+    'techlead',
+  );
+  assert.equal(got.text, 'fallback 객체에도 키를 추가해야 한다');
+});
+
+test('마침표 뒤에 띄어쓴 정상 문장은 자르지 않는다', () => {
+  const [got] = extractLessons(
+    '- [교훈] 원본 sessionId를 써야 한다. sess00001~sess00006 이 겹쳐 테스트가 깨진다',
+    'pm',
+  );
+  assert.match(got.text, /sess00001/, '정상적인 두 번째 문장까지 날리면 교훈이 반토막 난다');
+});
+
+test('잘린 형태로 다시 등장한 교훈은 새 항목이 아니라 같은 교훈이다', () => {
+  reset();
+  const full =
+    '`session-end.js`에서 중복 방지 키는 `id8`(8자 슬라이스) 대신 원본 `sessionId`를 써야 한다. sess00001~sess00006 이 겹쳐 테스트가 깨진다';
+  const truncated = '`session-end.js`에서 중복 방지 키는 `id8`(8자 슬라이스) 대신 원본 `se…';
+
+  assert.deepEqual(addLessons([{ text: full, source: 'pm' }]), { added: 1, reinforced: 0 });
+  assert.deepEqual(
+    addLessons([{ text: truncated, source: 'pm' }]),
+    { added: 0, reinforced: 1 },
+    '요약본에서 잘려 나온 같은 교훈이 두 번째 항목을 만들면 주입 슬롯을 낭비한다',
+  );
+
+  const stored = getLessons();
+  assert.equal(stored.length, 1);
+  assert.equal(stored[0].text, full, '잘린 쪽이 아니라 완전한 문장이 남아야 한다');
+});
+
+test('짧은 쪽이 이미 완결된 문장이면 뒤에 덧붙은 쪽을 버린다', () => {
+  reset();
+  const clean = '`loadCounters()` fallback 객체에도 새 배열 키를 추가해야 TypeError가 안 난다';
+  const withNoise = `${clean}.두 수정 모두 직접 실행해서 확인했다`;
+
+  addLessons([{ text: withNoise, source: 'techlead' }]);
+  addLessons([{ text: clean, source: 'techlead' }]);
+
+  assert.equal(
+    getLessons()[0].text,
+    clean,
+    '더 길다는 이유로 보고서 문장이 붙은 쪽을 남기면 안 된다',
+  );
+});
+
+test('앞부분만 겹치는 다른 교훈은 합쳐지지 않는다', () => {
+  reset();
+  addLessons([{ text: '테스트를 작성할 때는 실패하는 경우를 먼저 확인하고 경계값을 본다', source: 'qa' }]);
+  const r = addLessons([
+    { text: '테스트를 작성할 때는 실패하는 경우를 먼저 확인하고 동시성을 본다', source: 'qa' },
+  ]);
+
+  assert.deepEqual(r, { added: 1, reinforced: 0 }, '끝이 다르면 다른 교훈이다');
+  assert.equal(getLessons().length, 2);
+});
+
+test('한 보고서가 같은 교훈을 두 번 적어도 한 건으로 저장된다', () => {
+  reset();
+  const report = [
+    '- [교훈:backend] `loadCounters()` fallback 객체에도 새 배열 키를 추가해야 TypeError가 안 난다',
+    '요약: 두 수정 모두 직접 실행해서 확인했다.',
+    '- [교훈:backend] `loadCounters()` fallback 객체에도 새 배열 키를 추가해야 TypeError가 안 난다',
+  ].join('\n');
+
+  const r = addLessons(extractLessons(report, 'techlead'));
+  assert.deepEqual(r, { added: 1, reinforced: 1 });
+  assert.equal(getLessons().length, 1);
+});
+
 test('교훈이 없으면 빈 문자열 (프롬프트를 오염시키지 않는다)', () => {
   reset();
   assert.equal(renderLessonsForPrompt('pm'), '');

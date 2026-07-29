@@ -127,8 +127,55 @@ function fingerprint(text: string): string {
   return text
     .toLowerCase()
     .replace(/\s+/g, ' ')
-    .replace(/[.,!?;:'"()[\]{}·…]/g, '')
+    .replace(/[.,!?;:'"()[\]{}·…`]/g, '')
     .trim();
+}
+
+/**
+ * Shortest fingerprint overlap that may be treated as the same lesson.
+ * Long enough that two genuinely different lessons won't collide on a shared
+ * opening clause.
+ */
+const PREFIX_MATCH_MIN = 40;
+
+/** Looks cut off mid-thought rather than finished. */
+function looksTruncated(text: string): boolean {
+  return /[……]$/.test(text.trim()) || !/[.?!다요]$/.test(text.trim());
+}
+
+/**
+ * Picks the better wording when two versions of one lesson meet.
+ *
+ * Longer is not automatically better. Two things produce a longer variant:
+ * genuine extra detail, and report text that ran onto the end of the line.
+ * When the shorter version is already a complete sentence, the extra tail is
+ * far more likely to be bleed — keep the clean one. Only prefer the longer
+ * text when the shorter is visibly a fragment.
+ */
+function preferredWording(a: string, b: string): string {
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+  if (short === long) return long;
+  return looksTruncated(short) ? long : short;
+}
+
+/**
+ * Finds an existing lesson that is really the same one, allowing for one being
+ * a truncated version of the other.
+ *
+ * An agent that repeats its lesson in a closing summary often abbreviates it
+ * the second time, so exact fingerprints miss the match and the same advice
+ * gets stored twice — which then occupies two of the six injection slots.
+ */
+function findSame(lessons: Lesson[], print: string): Lesson | undefined {
+  const exact = lessons.find((l) => fingerprint(l.text) === print);
+  if (exact) return exact;
+  if (print.length < PREFIX_MATCH_MIN) return undefined;
+  return lessons.find((l) => {
+    const other = fingerprint(l.text);
+    if (other.length < PREFIX_MATCH_MIN) return false;
+    const [short, long] = other.length < print.length ? [other, print] : [print, other];
+    return long.startsWith(short);
+  });
 }
 
 export interface IncomingLesson {
@@ -159,7 +206,6 @@ export function addLessons(
   if (incoming.length === 0) return { added: 0, reinforced: 0 };
 
   const lessons = getLessons();
-  const byPrint = new Map(lessons.map((l) => [fingerprint(l.text), l]));
   const now = new Date().toISOString();
   let added = 0;
   let reinforced = 0;
@@ -171,11 +217,12 @@ export function addLessons(
     if (!print) continue;
 
     const roles = (item.roles ?? []).filter((r) => KNOWN_ROLES.has(r));
-    const existing = byPrint.get(print);
+    const existing = findSame(lessons, print);
     if (existing) {
       existing.hits += 1;
       existing.at = now;
       existing.source = item.source;
+      existing.text = preferredWording(existing.text, text);
       // A lesson that started role-specific but recurs elsewhere becomes
       // general; union the tags, and an empty set stays "everyone".
       existing.roles =
@@ -186,9 +233,10 @@ export function addLessons(
       continue;
     }
 
-    const lesson: Lesson = { text, source: item.source, at: now, hits: 1, roles, workspacePath };
-    lessons.push(lesson);
-    byPrint.set(print, lesson);
+    // Pushed straight onto `lessons` so findSame() sees it on the next
+    // iteration — a report that states the same lesson twice must not create
+    // two rows within a single harvest.
+    lessons.push({ text, source: item.source, at: now, hits: 1, roles, workspacePath });
     added += 1;
   }
 
@@ -213,12 +261,36 @@ export function addLessons(
  * Also accepts a role tag — `- [교훈:frontend,qa] ...` — so an agent can say
  * who a lesson is for. Untagged lessons apply to everyone.
  */
+/**
+ * Trims report scaffolding that agents run onto the end of a lesson line.
+ *
+ * Seen live: "...승인받아야 한다.---" (a markdown rule started on the same
+ * line) and a CEO lesson with the entire verdict appended because nothing was
+ * newline-separated. The lesson is still the leading sentence, so cut at the
+ * first separator rather than throwing the whole line away.
+ */
+function stripTrailingReportNoise(body: string): string {
+  let out = body;
+  // A markdown rule (--- / *** / ___) begun on the same line ends the lesson.
+  const rule = out.search(/(?:-{3,}|\*{3,}|_{3,})/);
+  if (rule > 0) out = out.slice(0, rule);
+  // Verdict/summary sentences that agents append without a line break.
+  out = out.replace(/(판정\s*완료|검토\s*완료|이상입니다)[\s\S]*$/, '');
+  // A Korean sentence ending ("...다.") butted straight against the next
+  // sentence with no space is two sentences run together, and the second one
+  // is the report talking, not the lesson: "...TypeError가 터진다.두 수정
+  // 모두 직접 실행해서 확인했다". A legitimate lesson that continues after a
+  // full stop puts a space there, so the no-space form is the safe signal.
+  out = out.replace(/다\.(?=\S)[\s\S]*$/, '다.');
+  return out.replace(/[\s.·…]+$/, '').trim();
+}
+
 export function extractLessons(text: string, source: string): IncomingLesson[] {
   const out: IncomingLesson[] = [];
   for (const line of text.split('\n')) {
     const m = /^\s*[-*]\s*\[교훈(?::([^\]]*))?\]\s*(.+)$/.exec(line);
     if (!m) continue;
-    const body = m[2].trim();
+    const body = stripTrailingReportNoise(m[2].trim());
     if (!body) continue;
     const roles = (m[1] ?? '')
       .split(/[,\s]+/)
