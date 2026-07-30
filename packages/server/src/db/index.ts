@@ -72,6 +72,11 @@ function recoverInterruptedMigration(database: Database.Database): void {
 
 function runMigrationsWithBackup(database: Database.Database): void {
   const pending: Array<(d: Database.Database) => void> = [];
+  // Runs first and independently of the checks below: a DB that already went
+  // through the buggy pre-fix version of migrateRunsStatusAddCancelled needs
+  // this regardless of what else it does or doesn't need — see
+  // needsForeignKeyRepair's doc comment.
+  if (needsForeignKeyRepair(database)) pending.push(repairLedgerArtifactsForeignKeys);
   if (needsPausedMigration(database)) pending.push(migrateRunsStatusAddPaused);
   if (needsCurrentStageMigration(database)) pending.push(migrateRunsAddCurrentStage);
   if (needsParentTaskMigration(database)) pending.push(migrateTasksAddParentTaskId);
@@ -138,6 +143,9 @@ function needsCurrentStageMigration(database: Database.Database): boolean {
  * `runs` table (e.g. from an M0–M6 install) needs the standard
  * rename-recreate-copy-drop dance instead. Idempotent: checks the table's
  * actual CREATE TABLE sql in sqlite_master before doing anything.
+ *
+ * legacy_alter_table = ON around the rename — see migrateRunsStatusAddCancelled's
+ * doc comment below for why this specific pragma is not optional here.
  */
 function migrateRunsStatusAddPaused(database: Database.Database): void {
   const row = database
@@ -146,6 +154,7 @@ function migrateRunsStatusAddPaused(database: Database.Database): void {
   if (!row || row.sql.includes("'paused'")) return;
 
   database.pragma('foreign_keys = OFF');
+  database.pragma('legacy_alter_table = ON');
   database.exec(`
     BEGIN TRANSACTION;
     ALTER TABLE runs RENAME TO runs_pre_m7;
@@ -165,6 +174,7 @@ function migrateRunsStatusAddPaused(database: Database.Database): void {
     DROP TABLE runs_pre_m7;
     COMMIT;
   `);
+  database.pragma('legacy_alter_table = OFF');
   database.pragma('foreign_keys = ON');
 }
 
@@ -192,18 +202,33 @@ function needsRunsCancelledMigration(database: Database.Database): boolean {
  * cancel-a-running-task feature. Same rename-recreate-copy-drop dance as
  * migrateRunsStatusAddPaused.
  *
- * IMPORTANT: the copy step uses an explicit column list, not `INSERT ...
- * SELECT *`. A real database that lived through the incremental history
- * (paused rebuild, then current_stage/pr_* each bolted on via a separate
- * ADD COLUMN) has those columns positioned AFTER created_at/updated_at —
- * append-only, since ALTER TABLE ADD COLUMN always adds at the end — while a
- * fresh schema.sql install groups them before created_at/updated_at for
- * readability. `SELECT *` is positional, so those two orders silently
- * mismatched and shifted every value after created_at by one column,
- * eventually landing NULL in a NOT NULL column (caught by the crash-recovery
- * test, which is the one path that actually replays the full incremental
- * chain instead of seeding a hand-written "old schema"). Naming both sides
- * explicitly makes the copy correct regardless of physical column order.
+ * IMPORTANT #1 — explicit column list, not `INSERT ... SELECT *`: a real
+ * database that lived through the incremental history (paused rebuild, then
+ * current_stage/pr_* each bolted on via a separate ADD COLUMN) has those
+ * columns positioned AFTER created_at/updated_at — append-only, since ALTER
+ * TABLE ADD COLUMN always adds at the end — while a fresh schema.sql install
+ * groups them before created_at/updated_at for readability. `SELECT *` is
+ * positional, so those two orders silently mismatched and shifted every value
+ * after created_at by one column, eventually landing NULL in a NOT NULL
+ * column (caught by the crash-recovery test, which is the one path that
+ * actually replays the full incremental chain instead of seeding a
+ * hand-written "old schema"). Naming both sides explicitly makes the copy
+ * correct regardless of physical column order.
+ *
+ * IMPORTANT #2 — `legacy_alter_table = ON`: found live, the hard way. SQLite
+ * auto-rewrites OTHER tables' stored `REFERENCES runs(id)` clauses the moment
+ * `runs` is renamed — `ledger.run_id REFERENCES runs(id)` silently became
+ * `REFERENCES "runs_pre_m12"(id)`, and every insert into `ledger` (i.e. every
+ * agent stage that recorded token usage) started throwing "no such table:
+ * main.runs_pre_m12" the instant `DROP TABLE runs_pre_m12` ran — because the
+ * intermediate name `ledger` now pointed at no longer existed. `foreign_keys
+ * = OFF` only disables constraint ENFORCEMENT during the rename; it does
+ * nothing to stop this text rewrite. `legacy_alter_table = ON` is the pragma
+ * that actually disables the rewrite, so `ledger`/`artifacts` keep saying
+ * `REFERENCES runs(id)` throughout — correct once `runs` exists under that
+ * name again at the end of this function. Reproduced and verified in
+ * isolation before landing this fix; see the M12 repair migration below for
+ * fixing databases that already got corrupted by this exact bug.
  */
 function migrateRunsStatusAddCancelled(database: Database.Database): void {
   const row = database
@@ -215,6 +240,7 @@ function migrateRunsStatusAddCancelled(database: Database.Database): void {
     'id, preset, task, status, token_budget, cost_budget_usd, tokens_used, cost_used_usd, current_stage, pr_number, pr_url, pr_branch, created_at, updated_at';
 
   database.pragma('foreign_keys = OFF');
+  database.pragma('legacy_alter_table = ON');
   database.exec(`
     BEGIN TRANSACTION;
     ALTER TABLE runs RENAME TO runs_pre_m12;
@@ -238,6 +264,59 @@ function migrateRunsStatusAddCancelled(database: Database.Database): void {
     DROP TABLE runs_pre_m12;
     COMMIT;
   `);
+  database.pragma('legacy_alter_table = OFF');
+  database.pragma('foreign_keys = ON');
+}
+
+/**
+ * Repair for databases that already went through the buggy version of
+ * migrateRunsStatusAddCancelled (or, in theory, the pre-existing
+ * migrateRunsStatusAddPaused, which had the identical exposure and simply
+ * hadn't been hit yet) — before `legacy_alter_table` was added above, both
+ * left `ledger`/`artifacts` pointing at a `runs_pre_mN` table that no longer
+ * exists, so every INSERT into either has been failing outright since. This
+ * doesn't touch `runs` itself; it only rewrites the two dependents' stored FK
+ * text back to `REFERENCES runs(id)`, preserving every row untouched.
+ */
+function needsForeignKeyRepair(database: Database.Database): boolean {
+  const rows = database
+    .prepare(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name IN ('ledger', 'artifacts')",
+    )
+    .all() as Array<{ sql: string }>;
+  return rows.some((r) => /REFERENCES\s+"?runs_pre_m\d+"?/i.test(r.sql));
+}
+
+function repairLedgerArtifactsForeignKeys(database: Database.Database): void {
+  const rows = database
+    .prepare(
+      "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name IN ('ledger', 'artifacts')",
+    )
+    .all() as Array<{ name: string; sql: string }>;
+
+  database.pragma('foreign_keys = OFF');
+  database.pragma('legacy_alter_table = ON');
+  for (const { name, sql } of rows) {
+    if (!/REFERENCES\s+"?runs_pre_m\d+"?/i.test(sql)) continue;
+    const fixedSql = sql
+      .replace(/REFERENCES\s+"?runs_pre_m\d+"?/gi, 'REFERENCES runs')
+      .replace(new RegExp(`CREATE TABLE ${name}`, 'i'), `CREATE TABLE ${name}_repaired`);
+    const cols = database
+      .prepare(`PRAGMA table_info(${name})`)
+      .all()
+      .map((c: any) => c.name)
+      .join(', ');
+    database.exec(`
+      BEGIN TRANSACTION;
+      ${fixedSql};
+      INSERT INTO ${name}_repaired (${cols}) SELECT ${cols} FROM ${name};
+      DROP TABLE ${name};
+      ALTER TABLE ${name}_repaired RENAME TO ${name};
+      COMMIT;
+    `);
+    console.warn(`[db] repaired "${name}"'s foreign key reference (was pointing at a dropped rename-shadow table)`);
+  }
+  database.pragma('legacy_alter_table = OFF');
   database.pragma('foreign_keys = ON');
 }
 
@@ -268,6 +347,12 @@ function needsTasksCancelledMigration(database: Database.Database): boolean {
  * it after `updated_at` in a real migrated database, not in the position
  * schema.sql shows it — `SELECT *` would silently misalign every column
  * from `run_id` onward.
+ *
+ * `legacy_alter_table = ON` here too, on the same principle as the runs-side
+ * migration above: nothing currently declares a `REFERENCES tasks(id)`
+ * (checked — `backlog.task_id` is a plain column, no FK), so this rename
+ * can't repeat that exact corruption today, but there's no upside to leaving
+ * a future column addition to rediscover the same bug the hard way.
  */
 function migrateTasksStatusAddCancelled(database: Database.Database): void {
   const row = database
@@ -279,6 +364,7 @@ function migrateTasksStatusAddCancelled(database: Database.Database): void {
     'id, title, prompt, preset, workspace_path, priority, position, status, run_id, parent_task_id, created_at, updated_at';
 
   database.pragma('foreign_keys = OFF');
+  database.pragma('legacy_alter_table = ON');
   database.exec(`
     BEGIN TRANSACTION;
     ALTER TABLE tasks RENAME TO tasks_pre_m12;
@@ -301,6 +387,7 @@ function migrateTasksStatusAddCancelled(database: Database.Database): void {
     CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
     COMMIT;
   `);
+  database.pragma('legacy_alter_table = OFF');
   database.pragma('foreign_keys = ON');
 }
 
