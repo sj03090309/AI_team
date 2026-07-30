@@ -122,11 +122,15 @@ const updateTaskBodySchema = z.object({
  * Registers all HTTP routes on the given fastify instance.
  *
  * POST /api/runs's MVP concurrency policy (only one run 'queued'/'running' at
- * a time, 409 otherwise) is unchanged from M4 — per the M7 plan this stayed
- * as-is rather than moving into the task queue. The scheduler
- * (scheduler/index.ts) independently respects the same invariant via the
- * same db/runs.findActiveRun() check before starting a queued task, so a
- * manual POST /api/runs and the queue can never run two pipelines at once.
+ * a time, 409 otherwise) is unchanged from M4 — this legacy manual-trigger
+ * path (always targets the single fixed config.workspacePath, no task row)
+ * never moved into the task queue. Since M12 the scheduler itself no longer
+ * shares this exact check — it now runs up to config.maxConcurrentRuns
+ * DISTINCT workspaces at once via its own in-memory tracking (see
+ * scheduler/index.ts) — but findActiveRun() still returns non-undefined
+ * whenever ANY workspace is active queue-side, so this endpoint conservatively
+ * stays blocked during that window too. That's stricter than strictly
+ * necessary but safe, and fine for a path the current UI doesn't even call.
  */
 export function registerHttpRoutes(app: FastifyInstance): void {
   app.get('/api/presets', async () => {

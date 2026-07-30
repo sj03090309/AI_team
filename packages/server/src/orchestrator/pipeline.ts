@@ -4,6 +4,7 @@ import { loadAgentDefinition } from '../agents/loader.js';
 import { config, getGithubToken } from '../config.js';
 import { insertArtifact, listArtifactsByRun } from '../db/artifacts.js';
 import { insertBacklogItem } from '../db/backlog.js';
+import { getQuotaState } from '../db/quota.js';
 import {
   getRun,
   insertRun,
@@ -91,6 +92,25 @@ export interface RunPipelineResult {
 
 /** Diffs at or below this many changed lines skip the review session entirely (see the quota-saver block in runPipeline). */
 const SMALL_DIFF_AUTO_APPROVE_LINES = 25;
+
+/**
+ * How far past its stated tokenBudget a run may go before that number stops
+ * being an estimate and starts being a real stop condition (M12).
+ *
+ * `tokenBudget` used to be pure decoration: stored, shown on the dashboard,
+ * never checked (verified — nothing in this file or the scheduler ever read
+ * it against tokensUsed). Deliberately NOT a hard cap at 1x, though: a Pro
+ * subscription has no per-token cost, this tool exists specifically to run
+ * unattended overnight, and a real task legitimately running somewhat over
+ * its estimate is normal, not a problem — pausing every such run and waiting
+ * for a human to say "continue anyway" would defeat the one thing this
+ * product is for. 5x is a runaway signal instead: a stage stuck re-reading
+ * the same files, looping tool calls, or otherwise not making the progress
+ * its token spend implies. That's worth stopping FOR REAL (not a resumable
+ * pause — the same stage retried would likely repeat the same loop) and
+ * surfacing clearly, rather than quietly burning through the whole window.
+ */
+const RUNAWAY_BUDGET_MULTIPLIER = 5;
 
 /** Types whose payload is a git diff — 'ui-diff' is the frontend's own code artifact. */
 const CODE_ARTIFACTS: ReadonlySet<ArtifactType> = new Set<ArtifactType>(['diff', 'ui-diff', 'rework']);
@@ -232,6 +252,20 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
         completedAt: new Date().toISOString(),
       });
       continue;
+    }
+
+    // Concurrent-workspace guard (M12): Claude Pro/Max rate limits are
+    // account-wide, not per-workspace, so a sibling run discovering the
+    // window is exhausted must stop every OTHER run too, not just its own.
+    // Checked at each stage boundary (never mid-stage) so this never cuts off
+    // an in-flight agentic session — the next stage just doesn't start.
+    const quotaNow = getQuotaState();
+    if (quotaNow.sleeping && quotaNow.activeRunId !== runId) {
+      const reason = 'Paused: another workspace hit the account-wide Claude rate limit mid-run';
+      updateRunStatus(runId, 'paused');
+      updateRunLastPauseReason(runId, reason);
+      emit({ type: 'run-halted', runId, reason, haltedAt: new Date().toISOString() });
+      return { runId, status: 'paused', reason };
     }
 
     updateRunCurrentStage(runId, stageDef.stage);
@@ -379,6 +413,33 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
         costUsedUsd: afterUsageRun.costUsedUsd,
         costBudgetUsd: afterUsageRun.costBudgetUsd,
       });
+    }
+
+    // Runaway budget (M12) — checked right after cancellation (an explicit
+    // cancel always wins) and before every other stage-result branch, since a
+    // stage that ALSO reports success/error is still a runaway if it blew
+    // way past its estimate getting there. See RUNAWAY_BUDGET_MULTIPLIER.
+    if (
+      !result.cancelled &&
+      afterUsageRun &&
+      afterUsageRun.tokenBudget > 0 &&
+      afterUsageRun.tokensUsed > afterUsageRun.tokenBudget * RUNAWAY_BUDGET_MULTIPLIER
+    ) {
+      gitCheckpoint(workspacePath, `[wip] ${stageDef.stage} (stopped: over budget)`);
+      emit({
+        type: 'stage-completed',
+        runId,
+        stage: stageDef.stage,
+        agent: agent.name,
+        status: 'failed',
+        completedAt: new Date().toISOString(),
+      });
+      return failRun(
+        runId,
+        emit,
+        `Stage "${stageDef.stage}" used ${afterUsageRun.tokensUsed.toLocaleString()} tokens — over ` +
+          `${RUNAWAY_BUDGET_MULTIPLIER}x the ${afterUsageRun.tokenBudget.toLocaleString()} budget, likely stuck. Stopped rather than let it keep spending.`,
+      );
     }
 
     // Cancelled by the owner (M12) — checked before every other outcome so a

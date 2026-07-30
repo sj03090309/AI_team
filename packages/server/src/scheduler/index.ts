@@ -1,6 +1,7 @@
 import type { Task, TaskStatus, WsEvent } from '@aiteam/shared';
+import { config } from '../config.js';
 import { getQuotaState, rolloverWindowIfElapsed, updateQuotaState } from '../db/quota.js';
-import { findActiveRun, listRuns, updateRunStatus } from '../db/runs.js';
+import { listRuns, updateRunStatus } from '../db/runs.js';
 import { findNextTask, listTasks, updateTask } from '../db/tasks.js';
 import { createRun, runPipeline, type RunPipelineResult } from '../orchestrator/pipeline.js';
 import { planTask } from '../presets/compose.js';
@@ -15,9 +16,17 @@ const SLEEP_CAP_MS = 24 * 60 * 60_000;
 /** Exponential-backoff fallback when a rate limit gives us no usable resetsAt (see handlePause). */
 const BACKOFF_STEPS_MS = [60_000, 300_000, 900_000, 1_800_000, 3_600_000];
 
-let draining = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let started = false;
+/**
+ * Workspaces with a task currently in flight (M12). Replaces the old
+ * "exactly one run system-wide" gate (db/runs.findActiveRun(), still used by
+ * the legacy manual POST /api/runs endpoint) with "at most one run PER
+ * workspace, up to config.maxConcurrentRuns workspaces at once" — two tasks
+ * racing `git commit`/`git add -A` in the same checkout would corrupt it, so
+ * the same-workspace exclusion is absolute regardless of the concurrency cap.
+ */
+const activeWorkspaces = new Set<string>();
 /**
  * Set when a stage reports an authentication error (expired/revoked token).
  * Unlike a rate limit, waiting won't fix it — so the scheduler stops picking
@@ -41,6 +50,19 @@ export function startScheduler(): void {
   started = true;
   recoverOnBoot();
   scheduleNextTick(0);
+}
+
+/**
+ * Test-only teardown. The scheduler is designed to poll forever (that's the
+ * whole point in production) so nothing else in this file ever clears its
+ * timer — a test that calls startScheduler() must call this after, or the
+ * process never exits. Not used outside test/.
+ */
+export function stopSchedulerForTests(): void {
+  if (timer) clearTimeout(timer);
+  timer = undefined;
+  started = false;
+  activeWorkspaces.clear();
 }
 
 /**
@@ -77,9 +99,18 @@ function scheduleNextTick(delayMs: number): void {
   }, delayMs);
 }
 
+/**
+ * Fills every open concurrency slot with the next eligible task, then
+ * returns. Deliberately synchronous start-to-finish (every DB call here is
+ * better-sqlite3, i.e. sync, and the tasks it starts are fired with `void`
+ * rather than awaited) — so unlike the old single-run scheduler, tick() never
+ * straddles an await and re-entrancy is impossible by construction. No
+ * `draining`-style guard needed any more: unbounded runTask() invocations for
+ * DISTINCT workspaces are now the whole point, and same-workspace exclusion
+ * is enforced separately via `activeWorkspaces`.
+ */
 async function tick(): Promise<void> {
   if (haltedAuth) return; // hard stop until the token is fixed + process restarted
-  if (draining) return; // re-entrancy guard: never overlap two ticks
 
   // Honor an active sleep window before touching the queue. Roll the spend
   // counter over first: waking up from a rate limit is exactly the moment a
@@ -103,19 +134,18 @@ async function tick(): Promise<void> {
     emitQuotaUpdated();
   }
 
-  // Same "one run at a time" invariant POST /api/runs enforces.
-  if (findActiveRun()) {
-    scheduleNextTick(POLL_INTERVAL_MS);
-    return;
+  while (activeWorkspaces.size < config.maxConcurrentRuns) {
+    const task = findNextTask([...activeWorkspaces]);
+    if (!task) break;
+    activeWorkspaces.add(task.workspacePath);
+    void runTaskSlot(task);
   }
 
-  const task = findNextTask();
-  if (!task) {
-    scheduleNextTick(POLL_INTERVAL_MS);
-    return;
-  }
+  scheduleNextTick(POLL_INTERVAL_MS);
+}
 
-  draining = true;
+/** Runs one task to completion, then frees its workspace slot and tries to fill it again. */
+async function runTaskSlot(task: Task): Promise<void> {
   try {
     await runTask(task);
   } catch (err) {
@@ -130,7 +160,7 @@ async function tick(): Promise<void> {
       haltAuth(task.id, null, msg);
     }
   } finally {
-    draining = false;
+    activeWorkspaces.delete(task.workspacePath);
     if (!haltedAuth) scheduleNextTick(0);
   }
 }

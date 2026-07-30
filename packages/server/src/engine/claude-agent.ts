@@ -445,9 +445,20 @@ function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
       ? Array.from({ length: 40 }, (_, i) => `line ${i} of fake ${params.stage}`).join('\n')
       : `[fake ${params.stage}] ${params.promptText.slice(0, 40)}`;
   writeFileSync(join(params.cwd, `${params.stage}.txt`), `${body}\n`);
+
+  // M12: AITEAM_TEST_HUGE_USAGE_STAGE reports a large token count on the
+  // named stage only, so the runaway-budget check in pipeline.ts can be
+  // exercised without an hour of real agent turns. Every other stage keeps
+  // the normal 2-token fake usage.
+  const hugeUsageStage = process.env.AITEAM_TEST_HUGE_USAGE_STAGE;
+  const usage =
+    hugeUsageStage && params.stage === hugeUsageStage
+      ? { inputTokens: 1, outputTokens: 50_000, cacheReadTokens: 0, cacheWriteTokens: 0 }
+      : { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 };
+
   return {
     text: `[fake ${params.stage}] done`,
-    usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 },
+    usage,
     totalCostUsd: 0,
     rateLimit: { status: 'allowed', resetsAt: null },
     authError: false,

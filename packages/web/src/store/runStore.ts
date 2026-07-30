@@ -380,12 +380,23 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
         break;
       }
 
+      // M12: with several workspaces now able to run at once, a sibling run's
+      // stage/artifact events arrive on the same WS stream as the one the
+      // office view is currently showing. Without this guard they'd land in
+      // `stages`/`artifacts` regardless of whose run they belong to,
+      // silently mixing two runs' stage lists together. Ignoring events for
+      // any run other than `currentRun` keeps the single-run detail view
+      // internally consistent; the task queue (always per-task, unaffected
+      // by this) remains the accurate source for what every workspace is
+      // actually doing.
       case 'stage-started': {
+        if (get().currentRun?.id !== event.runId) break;
         set({ stages: upsertStage(get().stages, event.stage, event.agent, 'running') });
         break;
       }
 
       case 'stage-completed': {
+        if (get().currentRun?.id !== event.runId) break;
         const status: StageUiStatus = event.status === 'completed' ? 'done' : 'failed';
         set({ stages: upsertStage(get().stages, event.stage, event.agent, status) });
         break;
@@ -393,7 +404,7 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
 
       case 'artifact-created': {
         const runId = get().currentRun?.id;
-        if (runId) {
+        if (runId && runId === event.runId) {
           getArtifacts(runId)
             .then((artifacts) => set({ artifacts }))
             .catch(() => {
@@ -405,7 +416,7 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
 
       case 'budget-updated': {
         const run = get().currentRun;
-        if (run) {
+        if (run && run.id === event.runId) {
           set({
             currentRun: {
               ...run,

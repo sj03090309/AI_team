@@ -89,6 +89,19 @@ export const config = {
   dbPath: process.env.DB_PATH ?? './data/aiteam.db',
   defaultTokenBudget: requireEnvNumber('DEFAULT_TOKEN_BUDGET', 200_000),
   /**
+   * How many DISTINCT workspaces the scheduler may run at once (M12).
+   *
+   * Previously hardcoded to 1 system-wide via db/runs.findActiveRun() — a
+   * queue with three real projects in it made progress on exactly one of
+   * them at a time no matter how much idle quota was left. Two is the new
+   * default: enough to make real multi-project use meaningfully faster
+   * without spending through the shared account-wide rate-limit window
+   * dramatically faster than before. Never lets two tasks share one
+   * workspace concurrently regardless of this number — that's a git-commit
+   * race, not a throughput question — see scheduler/index.ts.
+   */
+  maxConcurrentRuns: requireEnvNumber('MAX_CONCURRENT_RUNS', 2),
+  /**
    * Temporary single-workspace default until M7 adds a real task queue with
    * per-task workspace selection (see PLAN-DELTA-real-files.md section 7).
    * Every HTTP-triggered run currently targets this one directory. It must

@@ -161,12 +161,27 @@ export function deleteTask(id: string): boolean {
  * order. Includes 'paused' tasks (rate-limited mid-run, per M6's pipeline
  * pause path) so they become eligible again — actual "wait until resetsAt"
  * timing is M8; for now a paused task is just as pickable as a pending one.
+ *
+ * `excludeWorkspaces` (M12) skips workspaces that already have a run active
+ * under the concurrent scheduler — two tasks racing `git commit` in the same
+ * checkout would corrupt it, so at most one task per workspace path may be
+ * in flight at a time no matter how many concurrency slots are free.
  */
-export function findNextTask(): Task | undefined {
+export function findNextTask(excludeWorkspaces: string[] = []): Task | undefined {
+  if (excludeWorkspaces.length === 0) {
+    const row = getDb()
+      .prepare(
+        `SELECT * FROM tasks WHERE status IN ('pending', 'paused') ORDER BY priority DESC, position ASC LIMIT 1`,
+      )
+      .get() as TaskRow | undefined;
+    return row ? rowToTask(row) : undefined;
+  }
+
+  const placeholders = excludeWorkspaces.map(() => '?').join(', ');
   const row = getDb()
     .prepare(
-      `SELECT * FROM tasks WHERE status IN ('pending', 'paused') ORDER BY priority DESC, position ASC LIMIT 1`,
+      `SELECT * FROM tasks WHERE status IN ('pending', 'paused') AND workspace_path NOT IN (${placeholders}) ORDER BY priority DESC, position ASC LIMIT 1`,
     )
-    .get() as TaskRow | undefined;
+    .get(...excludeWorkspaces) as TaskRow | undefined;
   return row ? rowToTask(row) : undefined;
 }
