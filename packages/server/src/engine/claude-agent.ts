@@ -457,7 +457,7 @@ function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
       : { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 };
 
   return {
-    text: `[fake ${params.stage}] done`,
+    text: demoReportText(params.stage) ?? `[fake ${params.stage}] done`,
     usage,
     totalCostUsd: 0,
     rateLimit: { status: 'allowed', resetsAt: null },
@@ -468,6 +468,31 @@ function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
     maxTurnsReached: false,
     errorDetail: null,
   };
+}
+
+/**
+ * Natural-sounding stage reports for the README demo capture
+ * (AITEAM_DEMO_TEXT=1, only reachable inside the fake engine).
+ *
+ * The dashboard renders a stage's report text in the office speech bubbles, so
+ * a screen recording made with the fake engine otherwise shows
+ * "[fake backend] done" floating over the room. Tests keep the default marker
+ * text — they assert on it — so this stays opt-in and never changes what any
+ * test sees.
+ */
+function demoReportText(stage: string): string | null {
+  if (process.env.AITEAM_DEMO_TEXT !== '1') return null;
+  const byStage: Record<string, string> = {
+    pm: '무엇을 만들지 정리했어요',
+    designer: '화면 구성을 잡았어요',
+    backend: '서버 쪽을 만들었어요',
+    frontend: '화면을 만들었어요',
+    qa: '테스트를 돌려 확인했어요',
+    techlead: '검토 끝났어요 — 승인',
+    devops: '빌드 설정을 손봤어요',
+    ceo: '방향이 맞는지 봤어요',
+  };
+  return byStage[stage] ?? '맡은 일을 끝냈어요';
 }
 
 /**
