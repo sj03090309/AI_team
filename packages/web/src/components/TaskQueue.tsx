@@ -7,6 +7,7 @@ import {
   getRun,
   getRunPr,
   mergeRunPr,
+  retryTask,
   type RunPr,
   getWorkspaces,
   previewPlan,
@@ -44,6 +45,12 @@ const STATUS_LABEL: Record<TaskStatus, string> = {
 
 /** Statuses whose row can still be cancelled — a finished/failed/already-cancelled task has nothing left to stop. */
 const CANCELLABLE: ReadonlySet<TaskStatus> = new Set(['pending', 'running', 'paused']);
+
+/**
+ * Statuses that can be put back in the queue (M13). Not 'completed' — finished
+ * work is extended with "여기에 더 만들기", not re-run.
+ */
+const RETRYABLE: ReadonlySet<TaskStatus> = new Set(['failed', 'cancelled']);
 
 /**
  * Human names for pipeline presets. The raw select used to show "feature-dev"
@@ -95,6 +102,8 @@ export function TaskQueue() {
 
   /** Task whose workspace the destructive-delete dialog is open for. */
   const [deleteFor, setDeleteFor] = useState<string | null>(null);
+  /** Task id whose retry request is still in flight (M13). */
+  const [retrying, setRetrying] = useState<string | null>(null);
 
   // PR 정보: 완료된 작업만, runId 기준으로 한 번씩 조회한다.
   const [prs, setPrs] = useState<Record<string, RunPr>>({});
@@ -158,6 +167,19 @@ export function TaskQueue() {
       await loadTasks();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleRetry(taskId: string) {
+    setError(null);
+    setRetrying(taskId);
+    try {
+      await retryTask(taskId);
+      await loadTasks();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRetrying(null);
     }
   }
 
@@ -594,6 +616,21 @@ export function TaskQueue() {
                   }
                 >
                   {cancelRequested.has(task.id) ? '취소하는 중…' : '취소'}
+                </button>
+              )}
+
+              {/* M13: put a stopped task back in the queue. Resumes where it
+                  stopped (finished stages are skipped), so this is cheap even
+                  for a long pipeline that died near the end. */}
+              {RETRYABLE.has(task.status) && (
+                <button
+                  type="button"
+                  className="btn-ghost shrink-0"
+                  onClick={() => handleRetry(task.id)}
+                  disabled={retrying === task.id}
+                  title="멈춘 지점부터 이어서 다시 해요 (이미 끝난 단계는 건너뛰어요)"
+                >
+                  {retrying === task.id ? '다시 넣는 중…' : '다시 시도'}
                 </button>
               )}
 

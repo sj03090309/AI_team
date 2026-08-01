@@ -143,6 +143,35 @@ export async function mergePullRequest(
   }
 }
 
+/**
+ * Deletes a branch on the remote. Best-effort by design.
+ *
+ * Only ever called right after mergePullRequest() succeeded, so the commits
+ * this branch pointed at are already on the default branch and nothing is
+ * lost. Without it every run leaves its `aiteam/...` branch behind forever
+ * (branchNameFor() mints a new one per run id), so a repo used nightly
+ * accumulates a branch per task with no way to tidy up from the UI.
+ *
+ * Never throws: the merge is what the owner actually asked for and it has
+ * already happened by this point — failing the request over housekeeping
+ * would report a successful merge as an error.
+ */
+export async function deleteBranch(ref: RepoRef, token: string, branch: string): Promise<void> {
+  try {
+    const res = await fetch(
+      `${API}/repos/${ref.owner}/${ref.repo}/git/refs/heads/${branch.split('/').map(encodeURIComponent).join('/')}`,
+      { method: 'DELETE', headers: ghHeaders(token) },
+    );
+    // 422 is the normal "already gone" answer when the repo has
+    // auto-delete-on-merge enabled, so it is not worth a warning.
+    if (!res.ok && res.status !== 422 && res.status !== 404) {
+      console.warn(`[github] 머지된 브랜치 "${branch}" 정리 실패 (HTTP ${res.status}) — 수동으로 지워도 됩니다`);
+    }
+  } catch (err) {
+    console.warn(`[github] 머지된 브랜치 "${branch}" 정리 실패: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
 /** True when a token is configured; callers skip the whole flow otherwise. */
 export function githubEnabled(): boolean {
   return getGithubToken() != null;

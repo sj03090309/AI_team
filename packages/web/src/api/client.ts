@@ -17,7 +17,6 @@ export interface StartRunInput {
   task: string;
   preset?: string;
   tokenBudget?: number;
-  costBudgetUsd?: number;
 }
 
 export type StartRunResult =
@@ -277,6 +276,19 @@ export async function cancelTask(taskId: string): Promise<{ cancelled: boolean; 
     throw new Error(await parseErrorMessage(res, `Failed to cancel task (HTTP ${res.status})`));
   }
   return (await res.json()) as { cancelled: boolean; requested?: boolean };
+}
+
+/**
+ * POST /api/tasks/:id/retry — puts a failed/cancelled task back in the queue
+ * (M13). Resumes the existing run where it stopped rather than starting over,
+ * so stages that already succeeded are not paid for twice.
+ */
+export async function retryTask(taskId: string): Promise<{ retrying: boolean; resumedRunId: string | null }> {
+  const res = await fetch(`${API_BASE}/tasks/${taskId}/retry`, { method: 'POST' });
+  if (!res.ok) {
+    throw new Error(await parseErrorMessage(res, `Failed to retry task (HTTP ${res.status})`));
+  }
+  return (await res.json()) as { retrying: boolean; resumedRunId: string | null };
 }
 
 // --- destructive: workspace deletion ---

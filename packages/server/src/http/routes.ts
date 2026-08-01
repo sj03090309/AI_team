@@ -15,7 +15,13 @@ import {
 } from '../db/backlog.js';
 import { listLedgerByRun } from '../db/ledger.js';
 import { rolloverWindowIfElapsed } from '../db/quota.js';
-import { findActiveRun, getRun, updateRunStatus } from '../db/runs.js';
+import {
+  findActiveRun,
+  getRun,
+  updateRunLastPauseReason,
+  updateRunStatus,
+  updateRunTokenBudget,
+} from '../db/runs.js';
 import {
   deleteTask,
   deleteTasksByWorkspace,
@@ -34,7 +40,7 @@ import { planTask } from '../presets/compose.js';
 import { listPresets, resolvePreset } from '../presets/index.js';
 import { getOwnerPrinciples, saveOwnerPrinciples } from '../owner/profile.js';
 import { getLessons } from '../owner/lessons.js';
-import { mergePullRequest, parseOrigin } from '../git/github.js';
+import { deleteBranch, mergePullRequest, parseOrigin } from '../git/github.js';
 import { discoverWorkspaces } from '../workspaces/discover.js';
 import { checkDeletable, folderNameOf, githubUrlOf, moveToTrash } from '../workspaces/remove.js';
 import { broadcast } from '../ws/hub.js';
@@ -43,7 +49,10 @@ const createRunBodySchema = z.object({
   task: z.string().min(1, 'task is required'),
   preset: z.string().optional(),
   tokenBudget: z.number().positive().optional(),
-  costBudgetUsd: z.number().positive().optional(),
+  // No costBudgetUsd: dollar-budget halting was removed in M6 (this runs on a
+  // subscription, so there is no per-token charge to cap) and the column only
+  // survives because it is NOT NULL — see orchestrator/pipeline.createRun.
+  // Accepting the field here advertised a knob that silently did nothing.
 });
 
 const createTaskBodySchema = z.object({
@@ -152,7 +161,7 @@ export function registerHttpRoutes(app: FastifyInstance): void {
       return reply.code(400).send({ error: 'Invalid request body', issues: parsed.error.issues });
     }
 
-    const { task, tokenBudget, costBudgetUsd } = parsed.data;
+    const { task, tokenBudget } = parsed.data;
     const presetName = parsed.data.preset ?? featureDevPreset.name;
     const preset = resolvePreset(presetName);
     if (!preset) {
@@ -171,7 +180,7 @@ export function registerHttpRoutes(app: FastifyInstance): void {
     // Create the run row synchronously (better-sqlite3 has no async gap) so
     // we can return its id immediately, then start the pipeline in the
     // background — do NOT await it here.
-    const run = createRun({ task, preset, tokenBudget, costBudgetUsd });
+    const run = createRun({ task, preset, tokenBudget });
 
     // This direct-trigger path still targets the single configured
     // workspace (config.workspacePath) — task-queue runs (POST /api/tasks)
@@ -388,6 +397,67 @@ export function registerHttpRoutes(app: FastifyInstance): void {
   });
 
   /**
+   * Puts a stopped task back in the queue (M13).
+   *
+   * Before this the only way to react to a failure was to retype the whole
+   * prompt as a new task — which also threw away every stage that HAD
+   * succeeded. So a retry resumes the existing run rather than starting over:
+   * the scheduler treats a 'paused' task that still has a runId as a resume
+   * (see scheduler/runTask), and runPipeline skips every stage whose artifact
+   * already exists. A run that died at the tech-lead step re-runs one stage,
+   * not seven.
+   *
+   * Only for tasks that actually stopped. 'completed' is excluded on purpose —
+   * "여기에 더 만들기" is the right door for finished work, and re-running a
+   * finished pipeline would just spend tokens re-deriving what is already
+   * committed.
+   */
+  app.post('/api/tasks/:id/retry', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const task = getTask(id);
+    if (!task) return reply.code(404).send({ error: `Task "${id}" not found` });
+
+    if (task.status !== 'failed' && task.status !== 'cancelled') {
+      return reply.code(400).send({ error: '멈춘 일만 다시 시도할 수 있어요' });
+    }
+
+    // The folder can be gone (결과물 삭제) or renamed since the run stopped;
+    // requeueing onto a missing path would just fail again at the first stage.
+    const workspaceError = validateWorkspacePath(task.workspacePath);
+    if (workspaceError) return reply.code(400).send({ error: workspaceError });
+
+    const run = task.runId ? getRun(task.runId) : undefined;
+
+    if (run) {
+      // A run stopped by the runaway-budget guard is already over its cap, so
+      // resuming it as-is would trip that same check on the first stage and
+      // fail instantly. Retrying is an explicit "spend more on this", so grant
+      // fresh headroom on top of what was already spent instead of zeroing the
+      // usage counter (which would lose real accounting).
+      if (run.tokensUsed >= run.tokenBudget) {
+        updateRunTokenBudget(run.id, run.tokensUsed + config.defaultTokenBudget);
+      }
+      updateRunLastPauseReason(run.id, null);
+      updateRunStatus(run.id, 'paused');
+    }
+
+    // 'paused' + a runId is the resume signal; without a run row (the task
+    // failed before one existed, e.g. an unknown preset) it starts clean.
+    const updated = updateTask(id, {
+      status: 'paused',
+      runId: run ? task.runId : null,
+    });
+
+    broadcast({
+      type: 'task-updated',
+      taskId: id,
+      status: updated!.status,
+      updatedAt: updated!.updatedAt,
+    });
+    return { retrying: true, resumedRunId: run?.id ?? null };
+  });
+
+  /**
    * What deleting this task's workspace would actually destroy. The UI shows
    * this BEFORE offering the button, because the dangerous case is invisible
    * otherwise: follow-up tasks share their parent's folder, so removing one
@@ -482,6 +552,12 @@ export function registerHttpRoutes(app: FastifyInstance): void {
     } catch (err) {
       return reply.code(502).send({ error: err instanceof Error ? err.message : String(err) });
     }
+
+    // Tidy up the branch this run pushed, now that its commits are on the
+    // default branch. Best-effort inside deleteBranch() — the merge already
+    // succeeded, so housekeeping must not turn it into an error response.
+    if (run.prBranch) await deleteBranch(ref, token, run.prBranch);
+
     return { merged: true, prUrl: run.prUrl };
   });
 

@@ -68,6 +68,16 @@ export interface TeamState {
   label: string;
   /** Tasks not finished yet (running + waiting). */
   pending: number;
+  /**
+   * How many workspaces are being worked on right now (M13).
+   *
+   * Since M12 the scheduler runs several DISTINCT workspaces at once, but the
+   * whole dashboard is built around a single `currentRun`, so a second project
+   * making progress was completely invisible. One running task == one active
+   * workspace: the scheduler never lets two tasks share a workspace (see
+   * server scheduler/index.ts), so counting rows is exact, no new API needed.
+   */
+  runningCount: number;
 }
 
 /**
@@ -86,17 +96,29 @@ export function selectTeamState(state: {
   const pending = state.tasks.filter(
     (t) => t.status === 'pending' || t.status === 'running' || t.status === 'paused',
   ).length;
+  const runningCount = state.tasks.filter((t) => t.status === 'running').length;
 
-  if (state.quota?.sleeping) return { activity: 'sleeping', label: '쉬는 중', pending };
+  if (state.quota?.sleeping) {
+    return { activity: 'sleeping', label: '쉬는 중', pending, runningCount };
+  }
 
-  const running =
-    state.tasks.some((t) => t.status === 'running') || state.currentRun?.status === 'running';
-  if (running) return { activity: 'working', label: '일하는 중', pending };
+  const running = runningCount > 0 || state.currentRun?.status === 'running';
+  if (running) {
+    // Name the second project only when there IS one — "일하는 중" stays the
+    // plain, familiar label for the ordinary single-task case.
+    return {
+      activity: 'working',
+      label: runningCount > 1 ? `일하는 중 · ${runningCount}곳` : '일하는 중',
+      pending,
+      runningCount,
+    };
+  }
 
   return {
     activity: 'idle',
     label: pending > 0 ? '곧 시작해요' : '할 일 없음',
     pending,
+    runningCount,
   };
 }
 

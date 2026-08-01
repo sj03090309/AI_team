@@ -98,6 +98,20 @@ export function findActiveRun(): Run | undefined {
   return row ? rowToRun(row) : undefined;
 }
 
+/**
+ * Raises a run's token allowance. Used only by the retry flow (M13): a run
+ * stopped by the runaway-budget guard is already past its cap, so resuming it
+ * unchanged would trip the same check on its very first stage and fail again
+ * immediately. Clicking "다시 시도" IS the owner saying "spend more on this",
+ * so the retry grants fresh headroom rather than silently resetting
+ * `tokens_used` (which would throw away real spend accounting).
+ */
+export function updateRunTokenBudget(id: string, tokenBudget: number): void {
+  getDb()
+    .prepare('UPDATE runs SET token_budget = ?, updated_at = ? WHERE id = ?')
+    .run(tokenBudget, new Date().toISOString(), id);
+}
+
 /** Records why a run most recently paused/failed/was cancelled — see Run.lastPauseReason. */
 export function updateRunLastPauseReason(id: string, reason: string | null): void {
   getDb()

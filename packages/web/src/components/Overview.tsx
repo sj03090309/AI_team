@@ -61,7 +61,11 @@ export function Overview() {
       <Card
         label="지금 상태"
         value={team.label}
-        hint="팀이 실제로 일하는 중인지, 쉬는 중인지, 할 일이 없는지"
+        hint={
+          team.runningCount > 1
+            ? `${team.runningCount}개 프로젝트를 동시에 진행하고 있어요 (같은 폴더끼리는 절대 겹치지 않아요)`
+            : '팀이 실제로 일하는 중인지, 쉬는 중인지, 할 일이 없는지'
+        }
         badge={
           <p className="flex items-center gap-2 text-[18px] font-semibold leading-none" style={chipStyle}>
             <span
