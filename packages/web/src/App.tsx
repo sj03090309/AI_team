@@ -73,9 +73,13 @@ export function App() {
           <Overview />
           <CharacterOffice />
           <StatusBar />
-          <TaskQueue />
-          <TeamLearning />
+          {/* Suggestions sit directly above the queue: "이거 맡기기" creates a
+              task, so this is the same decision as typing one — at the bottom
+              of the page it was below three panels and never got looked at. */}
           <Backlog />
+          <TaskQueue />
+          {/* Reference material, collapsed by default — last on purpose. */}
+          <TeamLearning />
         </div>
 
         <div className="lg:sticky lg:top-[88px] lg:h-[calc(100vh-112px)]">

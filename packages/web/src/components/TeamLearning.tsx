@@ -19,6 +19,13 @@ export function TeamLearning() {
   const tasks = useRunStore((s) => s.tasks);
   const [lessons, setLessons] = useState<TeamLesson[]>([]);
   const [showAll, setShowAll] = useState(false);
+  /**
+   * Collapsed by default. This is reference material — the lessons already do
+   * their real job invisibly, by being injected into the agents' prompts. Left
+   * open it was the tallest thing on the page, pushing everything actionable
+   * off screen to show a list nobody reads top-to-bottom.
+   */
+  const [open, setOpen] = useState(false);
 
   const refresh = useCallback(() => {
     getLessons()
@@ -38,21 +45,42 @@ export function TeamLearning() {
 
   return (
     <section className="panel flex flex-col">
-      <div className="panel-head">
+      <button
+        type="button"
+        className="panel-head w-full text-left"
+        style={{ borderBottom: open ? '1px solid var(--line)' : 'none' }}
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+      >
         <div className="min-w-0">
           <h2 className="h-title">팀이 배운 것</h2>
           <p className="h-sub">
             일하면서 스스로 쌓은 교훈이에요. 다음 작업 때 해당 담당자에게 자동으로 전달돼요.
           </p>
         </div>
-        <span
-          className="chip nums"
-          style={{ '--chip-fg': 'var(--accent-hi)', '--chip-bg': 'var(--accent-dim)' } as React.CSSProperties}
-        >
-          {lessons.length}개
+        <span className="flex shrink-0 items-center gap-2">
+          {repeated > 0 && (
+            <span
+              className="chip nums"
+              style={{ '--chip-fg': 'var(--warn)', '--chip-bg': 'var(--warn-dim)' } as React.CSSProperties}
+            >
+              반복 {repeated}
+            </span>
+          )}
+          <span
+            className="chip nums"
+            style={{ '--chip-fg': 'var(--accent-hi)', '--chip-bg': 'var(--accent-dim)' } as React.CSSProperties}
+          >
+            {lessons.length}개
+          </span>
+          <span aria-hidden="true" style={{ color: 'var(--text-3)' }}>
+            {open ? '▴' : '▾'}
+          </span>
         </span>
-      </div>
+      </button>
 
+      {!open ? null : (
+        <>
       {repeated > 0 && (
         <p
           className="mx-5 mt-4 flex items-start gap-2 p-3 text-[12.5px] leading-relaxed"
@@ -142,6 +170,8 @@ export function TeamLearning() {
             {showAll ? '▴' : '▾'}
           </span>
         </button>
+      )}
+        </>
       )}
     </section>
   );

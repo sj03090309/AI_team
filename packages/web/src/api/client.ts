@@ -111,8 +111,31 @@ export async function getTasks(): Promise<Task[]> {
   return body.tasks;
 }
 
+/**
+ * POST /api/tasks/batch — one task per line, in order (M15). Lining up several
+ * jobs before bed was the most repetitive thing in the UI when it had to be
+ * done one submit at a time.
+ */
+export async function createTasksBatch(input: {
+  prompts: string[];
+  workspacePath: string;
+  preset?: string;
+}): Promise<Task[]> {
+  const res = await fetch(`${API_BASE}/tasks/batch`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) {
+    throw new Error(await parseErrorMessage(res, `Failed to queue tasks (HTTP ${res.status})`));
+  }
+  return ((await res.json()) as { tasks: Task[] }).tasks;
+}
+
 export interface PatchTaskInput {
   title?: string;
+  /** Server only accepts this while the task is still 'pending'. */
+  prompt?: string;
   priority?: number;
   position?: number;
   status?: TaskStatus;

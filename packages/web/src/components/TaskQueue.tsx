@@ -1,12 +1,14 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import type { TaskStatus } from '@aiteam/shared';
 import {
   cancelTask,
   createFollowUp,
   createTask,
+  createTasksBatch,
   getRun,
   getRunPr,
   mergeRunPr,
+  patchTask,
   retryTask,
   type RunPr,
   getWorkspaces,
@@ -16,6 +18,8 @@ import {
   type WorkspaceOptions,
 } from '../api/client';
 import { roleKo } from '../agents';
+import { useRunStore } from '../store/runStore';
+
 /**
  * Split out of the main bundle: this dialog (plus the delete-info fetching it
  * pulls in) is only ever reached by deliberately choosing to destroy a
@@ -26,7 +30,6 @@ import { roleKo } from '../agents';
 const DeleteWorkspaceDialog = lazy(() =>
   import('./DeleteWorkspaceDialog').then((m) => ({ default: m.DeleteWorkspaceDialog })),
 );
-import { useRunStore } from '../store/runStore';
 
 /** Sentinel select value that reveals the manual path input. */
 const MANUAL = '__manual__';
@@ -95,7 +98,15 @@ export function TaskQueue() {
   const [preset, setPreset] = useState('');
   const [workspacePath, setWorkspacePath] = useState('');
   const [urgent, setUrgent] = useState(false);
+  /** "한 줄에 하나씩" — split the textarea into one task per line (M15). */
+  const [splitLines, setSplitLines] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  /** Task id whose prompt is being edited inline (pending tasks only). */
+  const [editFor, setEditFor] = useState<string | null>(null);
+  const [editText, setEditText] = useState('');
+  /** Queue filter: status bucket + free-text search. */
+  const [filter, setFilter] = useState<'all' | 'active' | 'done' | 'stopped'>('all');
+  const [search, setSearch] = useState('');
   const [error, setError] = useState<string | null>(null);
   /** Title/team/urgency are rarely touched — keep them out of the way. */
   const [showOptions, setShowOptions] = useState(false);
@@ -173,6 +184,64 @@ export function TaskQueue() {
     setError(null);
     try {
       await cancelTask(taskId);
+      await loadTasks();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  const lineCount = prompt
+    .split('\n')
+    .map((l) => l.replace(/^\s*[-*·]\s*/, '').trim())
+    .filter(Boolean).length;
+
+  /**
+   * The newest task in each workspace folder.
+   *
+   * "여기에 더 만들기" used to sit on every completed task, which quietly
+   * produced wrong work: follow-ups all share one folder, so adding a feature
+   * onto the FIRST task in a chain hands the agents that task's old context
+   * even though later tasks have since rewritten the same files. Only the most
+   * recent result actually describes what is on disk now, so only it offers
+   * the button. `position` is the insertion counter, so the highest wins.
+   */
+  const latestPerWorkspace = useMemo(() => {
+    const newest = new Map<string, { id: string; position: number }>();
+    for (const t of tasks) {
+      const seen = newest.get(t.workspacePath);
+      if (!seen || t.position > seen.position) {
+        newest.set(t.workspacePath, { id: t.id, position: t.position });
+      }
+    }
+    return new Set([...newest.values()].map((v) => v.id));
+  }, [tasks]);
+
+  /** Status buckets the filter chips map onto. */
+  const visibleTasks = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return tasks.filter((t) => {
+      const bucket =
+        t.status === 'completed'
+          ? 'done'
+          : t.status === 'failed' || t.status === 'cancelled'
+            ? 'stopped'
+            : 'active';
+      if (filter !== 'all' && filter !== bucket) return false;
+      if (!q) return true;
+      return (
+        (t.title ?? '').toLowerCase().includes(q) ||
+        t.prompt.toLowerCase().includes(q) ||
+        t.workspacePath.toLowerCase().includes(q)
+      );
+    });
+  }, [tasks, filter, search]);
+
+  async function handleSaveEdit(taskId: string) {
+    if (!editText.trim()) return;
+    setError(null);
+    try {
+      await patchTask(taskId, { prompt: editText.trim() });
+      setEditFor(null);
       await loadTasks();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -262,6 +331,30 @@ export function TaskQueue() {
     setSubmitting(true);
     setError(null);
     try {
+      // 한 줄에 하나씩 모드: 여러 개를 한 번에 큐에 넣는다. 제목·긴급은 여러
+      // 건에 그대로 복사하면 의미가 흐려지므로 이 모드에서는 쓰지 않는다.
+      if (splitLines) {
+        const prompts = prompt
+          .split('\n')
+          .map((l) => l.replace(/^\s*[-*·]\s*/, '').trim())
+          .filter(Boolean);
+        if (prompts.length === 0) {
+          setError('내용이 있는 줄이 하나도 없어요.');
+          return;
+        }
+        await createTasksBatch({
+          prompts,
+          workspacePath: workspacePath.trim(),
+          preset: effectivePreset || undefined,
+        });
+        localStorage.setItem(LAST_WORKSPACE_KEY, workspacePath.trim());
+        setTitle('');
+        setPrompt('');
+        setUrgent(false);
+        await loadTasks();
+        return;
+      }
+
       await createTask({
         title: title.trim() || undefined,
         prompt: prompt.trim(),
@@ -337,21 +430,41 @@ export function TaskQueue() {
           {/* Who picks this up shouldn't be a black box — say it in a sentence.
               Once a plan exists it becomes the useful, concrete line, so give
               it a little more presence than the placeholder hint. */}
-          <p
-            className="mt-2 flex items-start gap-1.5 text-[12.5px] leading-relaxed"
-            style={{ color: plan || effectivePreset !== 'auto' ? 'var(--text-2)' : 'var(--text-3)' }}
-          >
-            <span aria-hidden="true" style={{ opacity: 0.65 }}>
-              {plan || effectivePreset !== 'auto' ? '👥' : '💡'}
-            </span>
-            <span>
-              {effectivePreset !== 'auto'
-                ? `${PRESET_KO[effectivePreset]?.flow ?? ''} 순서로 일해요.`
-                : plan
-                  ? `${plan.stages.map((s) => roleKo(s)).join(' → ')} 순서로 일할 것 같아요.`
-                  : '적어주시면 누가 맡을지 여기서 알려드려요.'}
-            </span>
-          </p>
+          <div className="mt-2 flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+            <p
+              className="flex min-w-0 flex-1 items-start gap-1.5 text-[12.5px] leading-relaxed"
+              style={{ color: plan || effectivePreset !== 'auto' ? 'var(--text-2)' : 'var(--text-3)' }}
+            >
+              <span aria-hidden="true" style={{ opacity: 0.65 }}>
+                {splitLines ? '📋' : plan || effectivePreset !== 'auto' ? '👥' : '💡'}
+              </span>
+              <span>
+                {splitLines
+                  ? `줄마다 하나씩, ${lineCount}개의 일로 나눠서 맡길게요.`
+                  : effectivePreset !== 'auto'
+                    ? `${PRESET_KO[effectivePreset]?.flow ?? ''} 순서로 일해요.`
+                    : plan
+                      ? `${plan.stages.map((s) => roleKo(s)).join(' → ')} 순서로 일할 것 같아요.`
+                      : '적어주시면 누가 맡을지 여기서 알려드려요.'}
+              </span>
+            </p>
+
+            {/* 밤에 할 일을 여러 개 몰아 넣는 게 이 도구의 실제 사용 패턴이라,
+                한 건씩 제출을 반복하지 않도록 줄 단위로 쪼개는 스위치를 둔다. */}
+            <label
+              className="flex shrink-0 cursor-pointer select-none items-center gap-1.5 text-[12.5px]"
+              style={{ color: splitLines ? 'var(--accent-hi)' : 'var(--text-3)' }}
+            >
+              <input
+                type="checkbox"
+                className="accent-[var(--accent)]"
+                checked={splitLines}
+                onChange={(e) => setSplitLines(e.target.checked)}
+                disabled={submitting}
+              />
+              한 줄에 하나씩
+            </label>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
@@ -527,6 +640,47 @@ export function TaskQueue() {
         )}
       </div>
 
+      {/* Filter bar. Only worth its space once the list is long enough to
+          scroll past — below that, chips would be more chrome than help. */}
+      {tasks.length > 4 && (
+        <div
+          className="flex flex-wrap items-center gap-2 px-5 py-3"
+          style={{ borderBottom: '1px solid var(--line)' }}
+        >
+          {(
+            [
+              ['all', '전체'],
+              ['active', '진행 중'],
+              ['done', '끝난 것'],
+              ['stopped', '멈춘 것'],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              className="chip"
+              style={
+                filter === key
+                  ? ({ '--chip-fg': 'var(--accent-hi)', '--chip-bg': 'var(--accent-dim)' } as React.CSSProperties)
+                  : undefined
+              }
+              aria-pressed={filter === key}
+              onClick={() => setFilter(key)}
+            >
+              {label}
+            </button>
+          ))}
+          <input
+            className="field ml-auto max-w-[220px] flex-1 py-1.5 text-[13px]"
+            style={{ minWidth: 130 }}
+            placeholder="내용·폴더로 찾기"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            aria-label="할 일 검색"
+          />
+        </div>
+      )}
+
       <div className="flex flex-col">
         {tasks.length === 0 && (
           <div className="px-5 py-10 text-center">
@@ -541,7 +695,12 @@ export function TaskQueue() {
             </p>
           </div>
         )}
-        {tasks.map((task, i) => (
+        {tasks.length > 0 && visibleTasks.length === 0 && (
+          <p className="px-5 py-8 text-center text-[13px]" style={{ color: 'var(--text-3)' }}>
+            조건에 맞는 일이 없어요.
+          </p>
+        )}
+        {visibleTasks.map((task, i) => (
           <div
             key={task.id}
             className="group row"
@@ -671,8 +830,11 @@ export function TaskQueue() {
               )}
 
               {/* Finished work can be extended: the result is remembered, so a
-                  new feature starts with the previous context already attached. */}
-              {task.status === 'completed' && (
+                  new feature starts with the previous context already attached.
+                  Only on the newest task of this folder — see
+                  latestPerWorkspace for why an older one would build on a
+                  description of files that have since changed. */}
+              {task.status === 'completed' && latestPerWorkspace.has(task.id) && (
                 <button
                   type="button"
                   className="btn-ghost shrink-0"
@@ -683,6 +845,23 @@ export function TaskQueue() {
                   aria-expanded={followUpFor === task.id}
                 >
                   여기에 더 만들기
+                </button>
+              )}
+
+              {/* Not started yet, so the wording can still be fixed — a typo
+                  used to mean deleting the row and retyping the whole thing. */}
+              {task.status === 'pending' && (
+                <button
+                  type="button"
+                  className="btn-ghost shrink-0"
+                  onClick={() => {
+                    setEditFor(editFor === task.id ? null : task.id);
+                    setEditText(task.prompt);
+                  }}
+                  aria-expanded={editFor === task.id}
+                  title="아직 시작 전이라 내용을 고칠 수 있어요"
+                >
+                  내용 고치기
                 </button>
               )}
 
@@ -732,6 +911,31 @@ export function TaskQueue() {
                   disabled={submitting || !followUpText.trim()}
                 >
                   {submitting ? '맡기는 중…' : '이어서 맡기기'}
+                </button>
+              </div>
+            )}
+
+            {editFor === task.id && (
+              <div
+                className="anim-rise mt-3 flex flex-wrap items-start gap-2.5 pl-3.5"
+                style={{ borderLeft: '2px solid var(--warn-dim)' }}
+              >
+                <textarea
+                  className="field min-h-[60px] min-w-[200px] flex-1 resize-y"
+                  value={editText}
+                  onChange={(e) => setEditText(e.target.value)}
+                  autoFocus
+                />
+                <button
+                  type="button"
+                  className="btn-primary shrink-0"
+                  onClick={() => handleSaveEdit(task.id)}
+                  disabled={!editText.trim() || editText.trim() === task.prompt}
+                >
+                  고치기
+                </button>
+                <button type="button" className="btn-ghost shrink-0" onClick={() => setEditFor(null)}>
+                  그만두기
                 </button>
               </div>
             )}

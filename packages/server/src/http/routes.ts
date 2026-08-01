@@ -126,6 +126,19 @@ const updateTaskBodySchema = z.object({
   priority: z.number().optional(),
   position: z.number().optional(),
   status: taskStatusSchema.optional(),
+  /**
+   * Editable only while the task is still 'pending' — see the PATCH handler.
+   * Once a run has started, the prompt is already baked into the artifacts and
+   * git history it produced, so changing it would make the record lie.
+   */
+  prompt: z.string().min(1).optional(),
+});
+
+/** Several tasks queued from one paste — see POST /api/tasks/batch. */
+const batchTaskBodySchema = z.object({
+  prompts: z.array(z.string().min(1)).min(1, '적어도 한 줄은 필요해요').max(50),
+  workspacePath: z.string().min(1, 'workspacePath is required'),
+  preset: z.string().optional(),
 });
 
 /**
@@ -271,6 +284,58 @@ export function registerHttpRoutes(app: FastifyInstance): void {
     broadcast(event);
 
     return reply.code(201).send(task);
+  });
+
+  /**
+   * Queues several tasks from one paste — a line per task (M15).
+   *
+   * The overnight use this tool is built for means lining up a handful of jobs
+   * before bed, and doing that one textarea submit at a time is the single
+   * most repetitive thing in the UI. Order is preserved: insertTask() appends
+   * at the end of the queue, so the first line runs first.
+   *
+   * Validated once up front rather than per row — a half-queued batch, where
+   * some lines landed and some didn't, is worse than a clean rejection.
+   */
+  app.post('/api/tasks/batch', async (request, reply) => {
+    const parsed = batchTaskBodySchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'Invalid request body', issues: parsed.error.issues });
+    }
+
+    const presetName = parsed.data.preset ?? 'auto';
+    if (presetName !== 'auto' && !resolvePreset(presetName)) {
+      return reply.code(400).send({ error: `Unknown preset "${presetName}"` });
+    }
+
+    const workspaceError = validateWorkspacePath(parsed.data.workspacePath);
+    if (workspaceError) return reply.code(400).send({ error: workspaceError });
+
+    const prompts = parsed.data.prompts.map((p) => p.trim()).filter(Boolean);
+    if (prompts.length === 0) {
+      return reply.code(400).send({ error: '내용이 있는 줄이 하나도 없어요' });
+    }
+
+    const created = prompts.map((prompt) =>
+      insertTask({
+        id: randomUUID(),
+        prompt,
+        preset: presetName,
+        workspacePath: parsed.data.workspacePath,
+      }),
+    );
+
+    for (const task of created) {
+      broadcast({
+        type: 'task-queued',
+        taskId: task.id,
+        title: task.title,
+        status: task.status,
+        createdAt: task.createdAt,
+      });
+    }
+
+    return reply.code(201).send({ tasks: created });
   });
 
   app.get('/api/tasks', async () => {
@@ -654,6 +719,18 @@ export function registerHttpRoutes(app: FastifyInstance): void {
     const parsed = updateTaskBodySchema.safeParse(request.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: 'Invalid request body', issues: parsed.error.issues });
+    }
+
+    // Rewriting the prompt of a task that has already run would leave the
+    // stored request describing something other than what the artifacts and
+    // git commits actually came from. Only work that hasn't started is safe
+    // to reword.
+    if (parsed.data.prompt !== undefined) {
+      const existing = getTask(id);
+      if (!existing) return reply.code(404).send({ error: `Task "${id}" not found` });
+      if (existing.status !== 'pending') {
+        return reply.code(400).send({ error: '아직 시작하지 않은 일만 내용을 고칠 수 있어요' });
+      }
     }
 
     const task = updateTask(id, parsed.data);

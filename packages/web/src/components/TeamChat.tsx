@@ -214,22 +214,67 @@ function AgentMessage({
                   </ul>
                 </>
               )}
-              {diff.patch && (
-                <pre
-                  className="mt-2.5 max-h-56 overflow-auto p-2.5 text-[11px] leading-snug"
-                  style={{
-                    borderRadius: 'var(--r-sm)',
-                    background: 'rgba(0,0,0,0.32)',
-                    color: 'var(--text-3)',
-                  }}
-                >
-                  {diff.patch}
-                </pre>
-              )}
+              {diff.patch && <DiffView patch={diff.patch} />}
             </div>
           )}
         </div>
       </div>
     </div>
+  );
+}
+
+/**
+ * A git patch, coloured.
+ *
+ * The diff was already here — the "자세히 보기" panel has always printed it —
+ * but every line was the same grey, so telling an addition from a deletion
+ * meant reading each line's first character. Colour is doing the work the
+ * monospace font alone could not, with the +/- prefix left in place so it
+ * still reads correctly for anyone who cannot see the difference.
+ */
+function DiffView({ patch }: { patch: string }) {
+  const lines = patch.split('\n');
+  // Long patches are already capped at storage time; this is a second guard
+  // so one huge artifact can't lock up the chat pane while it renders.
+  const shown = lines.slice(0, 400);
+
+  return (
+    <pre
+      className="mt-2.5 max-h-56 overflow-auto p-2.5 text-[11px] leading-snug"
+      style={{ borderRadius: 'var(--r-sm)', background: 'rgba(0,0,0,0.32)' }}
+    >
+      {shown.map((line, i) => {
+        const added = line.startsWith('+') && !line.startsWith('+++');
+        const removed = line.startsWith('-') && !line.startsWith('---');
+        const hunk = line.startsWith('@@');
+        const meta = line.startsWith('diff ') || line.startsWith('+++') || line.startsWith('---');
+        return (
+          <div
+            key={i}
+            style={{
+              color: added
+                ? 'var(--ok)'
+                : removed
+                  ? 'var(--danger)'
+                  : hunk
+                    ? 'var(--accent-hi)'
+                    : meta
+                      ? 'var(--text-4)'
+                      : 'var(--text-3)',
+              background: added
+                ? 'rgba(78,201,168,0.07)'
+                : removed
+                  ? 'rgba(242,112,127,0.07)'
+                  : undefined,
+            }}
+          >
+            {line || ' '}
+          </div>
+        );
+      })}
+      {lines.length > shown.length && (
+        <div style={{ color: 'var(--text-4)' }}>… {lines.length - shown.length}줄 더 있어요</div>
+      )}
+    </pre>
   );
 }

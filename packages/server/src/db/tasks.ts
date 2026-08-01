@@ -106,6 +106,8 @@ export function listRecentWorkspaces(limit = 8): string[] {
 
 export interface UpdateTaskInput {
   title?: string;
+  /** Only ever changed while a task is still 'pending' — enforced in the route. */
+  prompt?: string;
   priority?: number;
   position?: number;
   status?: TaskStatus;
@@ -119,6 +121,7 @@ export function updateTask(id: string, input: UpdateTaskInput): Task | undefined
 
   const next = {
     title: input.title ?? existing.title,
+    prompt: input.prompt ?? existing.prompt,
     priority: input.priority ?? existing.priority,
     position: input.position ?? existing.position,
     status: input.status ?? existing.status,
@@ -127,7 +130,7 @@ export function updateTask(id: string, input: UpdateTaskInput): Task | undefined
 
   getDb()
     .prepare(
-      `UPDATE tasks SET title = @title, priority = @priority, position = @position, status = @status, run_id = @runId, updated_at = @updatedAt WHERE id = @id`,
+      `UPDATE tasks SET title = @title, prompt = @prompt, priority = @priority, position = @position, status = @status, run_id = @runId, updated_at = @updatedAt WHERE id = @id`,
     )
     .run({ id, ...next, updatedAt: new Date().toISOString() });
 

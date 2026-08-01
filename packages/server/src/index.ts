@@ -5,6 +5,7 @@ import Fastify from 'fastify';
 import fastifyStatic from '@fastify/static';
 import websocket from '@fastify/websocket';
 import { config } from './config.js';
+import { startBackupSchedule } from './db/backup.js';
 import { getDb } from './db/index.js';
 import { registerLoopbackGuard } from './http/loopback.js';
 import { registerOriginGuard } from './http/origin-guard.js';
@@ -70,6 +71,9 @@ app
     if (serveWeb) {
       console.log(`\n  ➜  나의 AI 개발팀:  http://aiteam.localhost:${config.port}/\n`);
     }
+    // Snapshot the database now that it is open and migrated, then daily.
+    // Everything this tool remembers lives in that one file (see db/backup.ts).
+    startBackupSchedule();
     // M8: quota-aware task-queue scheduler — drains the queue, sleeps through
     // Claude Pro rate-limit windows, and auto-resumes (see scheduler/index.ts).
     startScheduler();

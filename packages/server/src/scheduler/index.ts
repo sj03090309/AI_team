@@ -3,6 +3,7 @@ import { config } from '../config.js';
 import { getQuotaState, rolloverWindowIfElapsed, updateQuotaState } from '../db/quota.js';
 import { listRuns, updateRunStatus } from '../db/runs.js';
 import { findNextTask, listTasks, updateTask } from '../db/tasks.js';
+import { notifyDesktop } from '../notify/desktop.js';
 import { createRun, runPipeline, type RunPipelineResult } from '../orchestrator/pipeline.js';
 import { planTask } from '../presets/compose.js';
 import { resolvePreset } from '../presets/index.js';
@@ -186,6 +187,9 @@ function haltAuth(taskId: string | null, runId: string | null, message: string):
       `  ${message}\n` +
       '  Fix: run `claude setup-token`, update CLAUDE_CODE_OAUTH_TOKEN in .env, then restart the server.',
   );
+  // The worst overnight outcome there is: the whole queue is now stalled and
+  // only a human with a terminal can start it again.
+  notifyDesktop('로그인이 풀렸어요', '열쇠를 다시 발급해야 이어서 할 수 있어요 🔑', true);
 }
 
 async function runTask(task: Task): Promise<void> {
@@ -265,7 +269,24 @@ async function runTask(task: Task): Promise<void> {
     status: finalStatus,
     completedAt: new Date().toISOString(),
   });
+
+  // The browser can only be told this if a tab happens to be open, which
+  // overnight it is not — post to Notification Center from here as well.
+  // A failure gets a sound: it is the one outcome that needs a human.
+  const label = taskLabel(task);
+  if (finalStatus === 'completed') {
+    notifyDesktop(label, '일을 다 끝냈어요 ✅');
+  } else {
+    notifyDesktop(label, '일이 실패했어요 — 확인해 주세요', true);
+  }
+
   emitQuotaUpdated();
+}
+
+/** Short human name for a task, for notification subtitles. */
+function taskLabel(task: Task): string {
+  const raw = task.title?.trim() || task.prompt.split('\n')[0];
+  return raw.length > 40 ? `${raw.slice(0, 39)}…` : raw;
 }
 
 /**

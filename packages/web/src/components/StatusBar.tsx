@@ -290,6 +290,18 @@ export function StatusBar() {
                   hint="이 일을 하면서 지금까지 쓴 사용량이에요"
                   numeric
                 />
+                {/* The SDK reports what this session WOULD have cost on metered
+                    API billing. On a subscription login the real charge is $0,
+                    so the number is only meaningful framed as what wasn't
+                    spent — which is also the honest answer to "왜 이걸 써?". */}
+                {currentRun.costUsedUsd > 0 && (
+                  <Stat
+                    label="아낀 돈"
+                    value={`$${currentRun.costUsedUsd.toFixed(2)}`}
+                    hint="API로 따로 결제했다면 이만큼 나왔을 금액이에요. 구독이라 실제로는 0원."
+                    numeric
+                  />
+                )}
               </>
             )}
             <Stat
