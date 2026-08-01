@@ -54,13 +54,17 @@ export function DeleteWorkspaceDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      style={{ background: 'rgba(6, 4, 14, 0.72)', backdropFilter: 'blur(6px)' }}
+      className="anim-backdrop fixed inset-0 z-50 flex items-center justify-center p-4"
+      style={{
+        background: 'rgba(6, 4, 14, 0.72)',
+        backdropFilter: 'blur(8px) saturate(120%)',
+        WebkitBackdropFilter: 'blur(8px) saturate(120%)',
+      }}
       onClick={onClose}
     >
       <div
-        className="panel anim-rise w-full max-w-[480px] p-6"
-        style={{ boxShadow: '0 24px 64px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.06)' }}
+        className="panel anim-dialog w-full max-w-[480px] p-6"
+        style={{ boxShadow: 'var(--elev-3), inset 0 1px 0 rgba(255,255,255,0.07)' }}
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"

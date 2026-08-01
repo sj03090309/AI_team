@@ -16,24 +16,35 @@ interface CardProps {
   accent?: string;
   /** Rendered instead of the value when present — used for the live status. */
   badge?: React.ReactNode;
+  /** Before the first fetch lands, show a shimmer instead of a hard zero. */
+  loading?: boolean;
+  /** Marks the card as the live one — see .panel-live. */
+  live?: boolean;
 }
 
-function Card({ label, value, hint, accent, badge }: CardProps) {
+function Card({ label, value, hint, accent, badge, loading, live }: CardProps) {
   return (
     <div
-      className="panel flex min-w-0 flex-col justify-between gap-2 p-4"
-      title={hint}
+      className={`panel flex min-w-0 flex-col justify-between gap-2.5 p-4${live ? ' panel-live' : ''}`}
+      title={loading ? undefined : hint}
     >
-      <p className="text-[12.5px]" style={{ color: 'var(--text-3)' }}>
+      <p
+        className="text-[12px] font-medium uppercase tracking-[0.06em]"
+        style={{ color: 'var(--text-3)' }}
+      >
         {label}
       </p>
-      {badge ?? (
-        <p
-          className="nums truncate text-[22px] font-semibold leading-none tracking-[-0.02em]"
-          style={{ color: accent ?? 'var(--text-1)' }}
-        >
-          {value}
-        </p>
+      {loading ? (
+        <div className="skeleton h-[26px] w-16" aria-hidden="true" />
+      ) : (
+        (badge ?? (
+          <p
+            className="nums truncate text-[26px] font-semibold leading-none tracking-[-0.03em]"
+            style={{ color: accent ?? 'var(--text-1)' }}
+          >
+            {value}
+          </p>
+        ))
       )}
     </div>
   );
@@ -43,6 +54,7 @@ export function Overview() {
   const tasks = useRunStore((s) => s.tasks);
   const quota = useRunStore((s) => s.quota);
   const currentRun = useRunStore((s) => s.currentRun);
+  const loading = !useRunStore((s) => s.hydrated);
 
   const team = selectTeamState({ tasks, quota, currentRun });
   const done = tasks.filter((t) => t.status === 'completed').length;
@@ -67,7 +79,10 @@ export function Overview() {
             : '팀이 실제로 일하는 중인지, 쉬는 중인지, 할 일이 없는지'
         }
         badge={
-          <p className="flex items-center gap-2 text-[18px] font-semibold leading-none" style={chipStyle}>
+          <p
+            className="flex items-center gap-2 text-[19px] font-semibold leading-none tracking-[-0.02em]"
+            style={chipStyle}
+          >
             <span
               className={`h-2 w-2 shrink-0 rounded-full ${team.activity === 'working' ? 'animate-pulse' : ''}`}
               style={{ background: 'currentColor' }}
@@ -75,23 +90,28 @@ export function Overview() {
             <span className="truncate">{team.label}</span>
           </p>
         }
+        loading={loading}
+        live={!loading && team.activity === 'working'}
       />
       <Card
         label="끝낸 일"
         value={String(done)}
         accent={done > 0 ? 'var(--ok)' : undefined}
         hint="완료된 작업 수"
+        loading={loading}
       />
       <Card
         label={failed > 0 ? '기다리는 일 · 실패' : '기다리는 일'}
         value={failed > 0 ? `${waiting} · ${failed}` : String(waiting)}
         accent={failed > 0 ? 'var(--danger)' : undefined}
         hint={failed > 0 ? '차례를 기다리는 일 · 실패한 일' : '차례를 기다리는 일'}
+        loading={loading}
       />
       <Card
         label="이번 시간에 쓴 양"
         value={(quota?.windowTokensUsed ?? 0).toLocaleString()}
         hint="정해진 시간마다 쓸 수 있는 양이 다시 채워져요"
+        loading={loading}
       />
     </section>
   );

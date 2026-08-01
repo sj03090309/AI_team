@@ -55,9 +55,28 @@
     --r-md: 12px;
     --r-lg: 18px;
 
-    /* Motion. Short, eased, and switched off entirely for users who ask. */
+    /* Elevation. Three steps, each a *pair*: a tight contact shadow that
+       anchors the edge plus a wide soft one for the cast. A single large
+       blur is what makes dark UI look like floating cardboard. */
+    --elev-1:
+      0 1px 2px rgba(0, 0, 0, 0.28),
+      0 4px 14px -6px rgba(0, 0, 0, 0.4);
+    --elev-2:
+      0 2px 4px rgba(0, 0, 0, 0.32),
+      0 12px 32px -10px rgba(0, 0, 0, 0.55);
+    --elev-3:
+      0 4px 8px rgba(0, 0, 0, 0.36),
+      0 32px 64px -18px rgba(0, 0, 0, 0.7);
+
+    /* Motion. Short, eased, and switched off entirely for users who ask.
+       --dur-slow is for things that travel (dialogs, panels), which read as
+       abrupt at the base duration. */
     --dur: 180ms;
+    --dur-slow: 260ms;
     --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+    /* Slight overshoot, for elements that should feel like they settled
+       rather than stopped. Used sparingly — dialogs and the primary button. */
+    --ease-out-back: cubic-bezier(0.34, 1.4, 0.64, 1);
   }
 
   /* Respect the OS setting rather than animating regardless. */
@@ -137,12 +156,35 @@
    ========================================================================= */
 @layer components {
   /* A raised surface. No heavy drop shadow: a flat card with a big shadow is
-     the dated look. Depth comes from the surface tint plus a top highlight. */
+     the dated look. Depth comes from the surface tint plus a top highlight.
+     The gradient is a *very* slight top-to-bottom fall-off — enough that the
+     panel reads as catching the light from above like the page background
+     does, not as a coloured box. */
   .panel {
+    position: relative;
     border-radius: var(--r-lg);
-    background: var(--surface-1);
+    background:
+      linear-gradient(180deg, rgba(255, 255, 255, 0.022), rgba(255, 255, 255, 0) 42%),
+      var(--surface-1);
     border: 1px solid var(--line);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.055),
+      var(--elev-1);
+  }
+
+  /* Panels that represent one clickable thing (a task row card, a dialog).
+     Opt-in so the static panels don't all start reacting to the cursor. */
+  .panel-interactive {
+    transition:
+      border-color var(--dur) var(--ease),
+      box-shadow var(--dur) var(--ease),
+      transform var(--dur) var(--ease);
+  }
+  .panel-interactive:hover {
+    border-color: var(--line-strong);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.07),
+      var(--elev-2);
   }
 
   /* Section header inside a panel. */
@@ -219,11 +261,21 @@
   }
   .btn-primary:hover:not(:disabled) {
     filter: brightness(1.08);
+    /* Lifts by a hair and casts a tinted glow, so the one real action on the
+       page announces itself without changing size or colour. */
+    transform: translateY(-1px);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.28),
+      0 2px 4px rgba(0, 0, 0, 0.3),
+      0 8px 20px -8px var(--accent-ring);
   }
   .btn-primary:active:not(:disabled) {
     /* A tiny press, not a bounce. */
     transform: translateY(1px);
     filter: brightness(0.96);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.22),
+      0 1px 2px rgba(0, 0, 0, 0.3);
   }
   .btn-primary:disabled {
     cursor: not-allowed;
@@ -287,12 +339,27 @@
     color: var(--text-1);
   }
 
-  /* Status pill. `--chip-fg` / `--chip-bg` are set per instance. */
+  /* Status pill. `--chip-fg` / `--chip-bg` are set per instance. The inner
+     top highlight is what stops a flat tinted pill from looking like a
+     rectangle someone rounded off. */
   .chip {
     @apply inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-medium;
     color: var(--chip-fg, var(--text-2));
     background: var(--chip-bg, var(--surface-2));
     border: 1px solid var(--line);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  }
+
+  /* The one card that is currently live. A ring in the accent plus a faint
+     bloom, so the eye lands on "what is happening now" before reading a
+     single number — the question this dashboard exists to answer. */
+  .panel-live {
+    border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.07),
+      0 0 0 1px color-mix(in srgb, var(--accent) 16%, transparent),
+      0 10px 32px -14px var(--accent-ring),
+      var(--elev-1);
   }
   .chip-dot {
     @apply h-1.5 w-1.5 shrink-0 rounded-full;
@@ -312,6 +379,33 @@
   .nums {
     font-variant-numeric: tabular-nums;
   }
+
+  /* Placeholder shown while the first fetch is in flight. The dashboard used
+     to paint its real frame instantly with zeros in every card, which reads as
+     "nothing is happening" — the exact opposite of the truth on a machine that
+     worked all night. A shimmer says "counting", not "none". */
+  .skeleton {
+    border-radius: var(--r-sm);
+    background:
+      linear-gradient(
+        90deg,
+        rgba(255, 255, 255, 0.045) 25%,
+        rgba(255, 255, 255, 0.085) 37%,
+        rgba(255, 255, 255, 0.045) 63%
+      );
+    background-size: 300% 100%;
+    animation: skeleton-sweep 1.5s ease-in-out infinite;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .skeleton {
+      animation: none;
+    }
+  }
+}
+
+@keyframes skeleton-sweep {
+  from { background-position: 120% 0; }
+  to { background-position: -20% 0; }
 }
 
 /* ============================================================================
@@ -368,3 +462,17 @@
   to { opacity: 1; transform: none; }
 }
 .anim-rise { animation: rise-in var(--dur) var(--ease) both; }
+
+/* Dialogs. The backdrop fades while the card scales up from just under
+   full size — the two must be separate elements or the blur animates too,
+   which is expensive and looks like a focus pull. */
+@keyframes backdrop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes dialog-in {
+  from { opacity: 0; transform: translateY(8px) scale(0.985); }
+  to { opacity: 1; transform: none; }
+}
+.anim-backdrop { animation: backdrop-in var(--dur) var(--ease) both; }
+.anim-dialog { animation: dialog-in var(--dur-slow) var(--ease-out-back) both; }

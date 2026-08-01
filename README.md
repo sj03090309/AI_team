@@ -208,6 +208,14 @@ bash scripts/install-service.sh uninstall  # 완전 제거
 - **기존 작업 보존** — 실행 전 미커밋 변경을 별도 커밋으로 격리
 - **로컬 전용** — API 전체가 이 컴퓨터에서만 접속 가능
   (작업 큐는 곧 코드 실행 권한이므로. `AITEAM_ALLOW_LAN=1`로 해제 가능)
+- **다른 사이트가 시키는 요청 차단** — "이 컴퓨터에서 왔다"는 것만으로는
+  부족합니다. 내가 방문한 웹페이지가 `fetch('http://localhost:8787/...')`를
+  때리면 그것도 127.0.0.1에서 오거든요. 본문 없는 POST(취소·재시도·반영)는
+  CORS 프리플라이트도 없이 그냥 실행되던 구멍이라, `Origin`이 로컬이 아니면
+  거부하고 `Host`도 localhost 계열인지 확인합니다(DNS 리바인딩 차단)
+- **보안 헤더** — CSP(외부 스크립트·eval 전면 차단), `X-Frame-Options: DENY`
+  + `frame-ancestors 'none'`으로 클릭재킹 방지(숨긴 iframe 위에서 '결과물
+  삭제'를 누르게 만드는 공격), `nosniff`, `no-referrer`
 - **삭제 방지** — 결과물 삭제는 별도 버튼 + 폴더명 입력 확인 + 휴지통 이동.
   홈·루트·이 프로그램 자신은 어떤 확인으로도 삭제 불가
 - **`git push` 금지** — 원격 반영은 사람이 확인 후 직접.
@@ -225,7 +233,7 @@ bash scripts/install-service.sh uninstall  # 완전 제거
 어느 쪽이든 끝난 단계는 건너뛰고 다음부터 재개합니다.
 
 ```bash
-pnpm test        # 98개
+pnpm test        # 105개
 pnpm typecheck
 ```
 

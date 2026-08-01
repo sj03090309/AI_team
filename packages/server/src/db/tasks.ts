@@ -135,6 +135,17 @@ export function updateTask(id: string, input: UpdateTaskInput): Task | undefined
 }
 
 /**
+ * The task that owns a run. Backed by idx_tasks_run — the merge route used to
+ * pull the entire queue and `.find()` through it in JS for this.
+ */
+export function getTaskByRunId(runId: string): Task | undefined {
+  const row = getDb().prepare('SELECT * FROM tasks WHERE run_id = ? LIMIT 1').get(runId) as
+    | TaskRow
+    | undefined;
+  return row ? rowToTask(row) : undefined;
+}
+
+/**
  * Every task pointing at a workspace. The delete flow uses this twice: to warn
  * that other queued work shares the folder (follow-up tasks always do), and to
  * clear those rows once the folder is gone.

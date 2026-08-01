@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { TaskStatus } from '@aiteam/shared';
 import {
   cancelTask,
@@ -16,7 +16,16 @@ import {
   type WorkspaceOptions,
 } from '../api/client';
 import { roleKo } from '../agents';
-import { DeleteWorkspaceDialog } from './DeleteWorkspaceDialog';
+/**
+ * Split out of the main bundle: this dialog (plus the delete-info fetching it
+ * pulls in) is only ever reached by deliberately choosing to destroy a
+ * project, which most sessions never do. Nothing renders until `deleteFor` is
+ * set, so there is no fallback to design — the click that opens it is what
+ * starts the fetch, and it is a couple of KB over a local connection.
+ */
+const DeleteWorkspaceDialog = lazy(() =>
+  import('./DeleteWorkspaceDialog').then((m) => ({ default: m.DeleteWorkspaceDialog })),
+);
 import { useRunStore } from '../store/runStore';
 
 /** Sentinel select value that reveals the manual path input. */
@@ -731,14 +740,16 @@ export function TaskQueue() {
       </div>
 
       {deleteFor && (
-        <DeleteWorkspaceDialog
-          taskId={deleteFor}
-          onClose={() => setDeleteFor(null)}
-          onDeleted={() => {
-            setDeleteFor(null);
-            void loadTasks();
-          }}
-        />
+        <Suspense fallback={null}>
+          <DeleteWorkspaceDialog
+            taskId={deleteFor}
+            onClose={() => setDeleteFor(null)}
+            onDeleted={() => {
+              setDeleteFor(null);
+              void loadTasks();
+            }}
+          />
+        </Suspense>
       )}
     </section>
   );

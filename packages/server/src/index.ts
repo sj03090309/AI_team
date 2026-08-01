@@ -7,13 +7,25 @@ import websocket from '@fastify/websocket';
 import { config } from './config.js';
 import { getDb } from './db/index.js';
 import { registerLoopbackGuard } from './http/loopback.js';
+import { registerOriginGuard } from './http/origin-guard.js';
 import { registerHttpRoutes } from './http/routes.js';
+import { registerSecurityHeaders } from './http/security-headers.js';
 import { startScheduler } from './scheduler/index.js';
 import { registerClient } from './ws/hub.js';
 
-const app = Fastify({ logger: true });
+const app = Fastify({
+  logger: true,
+  // Nothing this API accepts is large — the biggest body is a task prompt.
+  // The 1MB default is generous enough to be worth tightening on a server
+  // that is reachable from the owner's browser.
+  bodyLimit: 256 * 1024,
+});
 
 await app.register(websocket);
+
+// Registered before the static/route handlers so every response carries them,
+// including 404s and the bundle itself.
+registerSecurityHeaders(app);
 
 // Production mode: when the web app has been built (pnpm build), serve the
 // minified bundle straight from this server — one process, one port, no Vite
@@ -32,6 +44,9 @@ if (serveWeb) {
 // Before anything else: this API can make the host run code, so it is
 // restricted to this machine unless explicitly opened.
 registerLoopbackGuard(app);
+// ...and being on this machine isn't enough on its own — a page the owner
+// visits reaches localhost from 127.0.0.1 too. See http/origin-guard.ts.
+registerOriginGuard(app);
 
 app.get('/api/health', async () => {
   // Touch the DB connection so schema.sql is applied on boot.

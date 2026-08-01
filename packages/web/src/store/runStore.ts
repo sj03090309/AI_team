@@ -49,6 +49,13 @@ interface RunStoreState {
    * get stuck showing "취소하는 중" after the row has already moved on.
    */
   cancelRequested: Set<string>;
+  /**
+   * False until the first hydrate() settles. Everything below reads real
+   * server state, so before that the counters are structurally zero — which
+   * rendered as "끝낸 일 0 / 할 일 없음" and made a machine that had worked all
+   * night look idle for a beat. Components show a placeholder instead.
+   */
+  hydrated: boolean;
 
   loadPresets: () => Promise<void>;
   loadTasks: () => Promise<void>;
@@ -243,6 +250,7 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
   authErrorMessage: null,
   activityLog: [],
   cancelRequested: new Set(),
+  hydrated: false,
 
   loadPresets: async () => {
     const presets = await getPresets();
@@ -267,8 +275,14 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
    * run.currentStage is the one in progress).
    */
   hydrate: async () => {
-    const [presets, tasks, quota] = await Promise.all([getPresets(), getTasks(), getQuota()]);
-    set({ presets, tasks, quota });
+    // `hydrated` gates the loading placeholders, so it has to flip even when
+    // this throws (server down) — otherwise a failed first fetch leaves the
+    // dashboard shimmering forever instead of showing its real empty state.
+    let firstBatchDone = false;
+    try {
+      const [presets, tasks, quota] = await Promise.all([getPresets(), getTasks(), getQuota()]);
+      set({ presets, tasks, quota, hydrated: true });
+      firstBatchDone = true;
 
     // Restore the most relevant run so a refresh doesn't look like a reset.
     // Priority: a run in progress > a napping one > the most recently touched
@@ -343,6 +357,10 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
       artifacts,
       activityLog: seed,
     });
+    } finally {
+      // Covers the throwing path; a successful first batch already set it.
+      if (!firstBatchDone) set({ hydrated: true });
+    }
   },
 
   /**

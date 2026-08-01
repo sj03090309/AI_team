@@ -91,6 +91,15 @@ CREATE TABLE IF NOT EXISTS tasks (
 );
 
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
+-- findNextTask() runs on every scheduler tick (every 5s, forever) and is
+-- "WHERE status IN (...) ORDER BY priority DESC, position ASC". Matching the
+-- ORDER BY in the index lets SQLite return the first row without sorting.
+CREATE INDEX IF NOT EXISTS idx_tasks_queue ON tasks(status, priority DESC, position ASC);
+-- listTasksByWorkspace()/deleteTasksByWorkspace() on the delete-workspace and
+-- concurrency paths, and the M12 scheduler's per-workspace exclusion.
+CREATE INDEX IF NOT EXISTS idx_tasks_workspace ON tasks(workspace_path);
+-- The merge route and the retry flow both look a task up by its run.
+CREATE INDEX IF NOT EXISTS idx_tasks_run ON tasks(run_id);
 
 -- Quota state: single-row (id='singleton') snapshot of the current Claude
 -- Pro/Max rate-limit window and the scheduler's sleep state. See
