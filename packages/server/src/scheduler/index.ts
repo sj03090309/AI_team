@@ -5,6 +5,7 @@ import { listRuns, updateRunStatus } from '../db/runs.js';
 import { findNextTask, listTasks, updateTask } from '../db/tasks.js';
 import { notifyDesktop } from '../notify/desktop.js';
 import { pickRoleToStudy, studyRole } from '../study/index.js';
+import { scoutForIdeas } from '../scout/index.js';
 import { createRun, runPipeline, type RunPipelineResult } from '../orchestrator/pipeline.js';
 import { planTask } from '../presets/compose.js';
 import { resolvePreset } from '../presets/index.js';
@@ -37,6 +38,10 @@ let studying = false;
  * window after a restart.
  */
 let lastStudyAt = Date.now();
+/** True while an idea-scouting round is in flight (M26). */
+let scouting = false;
+/** When the last scouting round started — seeded like lastStudyAt, and for the same reason. */
+let lastScoutAt = Date.now();
 /**
  * Set when a stage reports an authentication error (expired/revoked token).
  * Unlike a rate limit, waiting won't fix it — so the scheduler stops picking
@@ -152,6 +157,7 @@ async function tick(): Promise<void> {
   }
 
   maybeStudy();
+  maybeScout();
 
   scheduleNextTick(POLL_INTERVAL_MS);
 }
@@ -179,6 +185,43 @@ function maybeStudy(): void {
   studying = true;
   lastStudyAt = Date.now();
   void runStudy(role);
+}
+
+/**
+ * Idea scouting (M26) — see scout/index.ts for what it does and why.
+ *
+ * Gated exactly like maybeStudy, and for exactly the same reason: this is
+ * optional work that exists to fill an empty night, so it must never be able
+ * to take a slot, a token, or a moment away from something the owner actually
+ * asked for. Nothing queued, nothing running, not rate-limited, hours since
+ * the last round.
+ */
+function maybeScout(): void {
+  if (!config.scoutEnabled) return;
+  if (scouting || studying) return;
+  if (activeWorkspaces.size > 0) return;
+  if (findNextTask()) return;
+  if (Date.now() - lastScoutAt < config.scoutIntervalMs) return;
+
+  scouting = true;
+  lastScoutAt = Date.now();
+  void runScout();
+}
+
+async function runScout(): Promise<void> {
+  try {
+    const filed = await scoutForIdeas();
+    if (filed > 0) {
+      console.log(`[scout] 만들어볼 만한 것 ${filed}가지를 제안 목록에 올려뒀어요`);
+      broadcast({ type: 'backlog-updated', addedCount: filed, at: new Date().toISOString() });
+    }
+  } catch (err) {
+    // Reading the internet is the least important thing this program does; a
+    // failure here must be invisible to the queue.
+    console.warn(`[scout] 아이디어 찾기 실패: ${err instanceof Error ? err.message : String(err)}`);
+  } finally {
+    scouting = false;
+  }
 }
 
 async function runStudy(role: string): Promise<void> {

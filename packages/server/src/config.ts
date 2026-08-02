@@ -132,6 +132,19 @@ export const config = {
    */
   studyIntervalMs: requireEnvNumber('STUDY_INTERVAL_HOURS', 6) * 60 * 60_000,
   /**
+   * Idea scouting (M26, see scout/index.ts). On by default: a team with an
+   * empty queue is worth nothing, and running out of ideas is the thing that
+   * empties it. Off with AITEAM_SCOUT=0 — this is the only feature in the
+   * program that reads the internet at all, so it gets its own switch.
+   */
+  scoutEnabled: process.env.AITEAM_SCOUT !== '0',
+  /**
+   * Minimum gap between scouting rounds. Twelve hours because the sources
+   * themselves barely move faster than that — "이번 주 인기" is the same list
+   * at 2am and 4am, and a second look costs tokens to learn nothing.
+   */
+  scoutIntervalMs: requireEnvNumber('SCOUT_INTERVAL_HOURS', 12) * 60 * 60_000,
+  /**
    * Temporary single-workspace default until M7 adds a real task queue with
    * per-task workspace selection (see PLAN-DELTA-real-files.md section 7).
    * Every HTTP-triggered run currently targets this one directory. It must

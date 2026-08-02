@@ -63,6 +63,8 @@ interface RunStoreState {
    * event only reports that something changed, same as artifact-created.
    */
   studyTick: number;
+  /** Bumped when the idea scout files suggestions (M26) — the panel refetches on it. */
+  backlogTick: number;
   /**
    * Tasks the scheduler is holding back because something earlier in the same
    * folder failed (M17). Derived server-side and refetched with the list.
@@ -87,6 +89,13 @@ interface RunStoreState {
   /** Puts a question in the composer without sending it (the briefing's "이거 왜 그래?"). */
   askDraft: string | null;
   setAskDraft: (text: string | null) => void;
+  /**
+   * Puts an instruction in the "할 일 맡기기" form without submitting it (M26).
+   * A scouted idea has no folder yet, so it cannot be queued in one click —
+   * this carries the text to the form where the folder gets chosen.
+   */
+  taskDraft: string | null;
+  setTaskDraft: (text: string | null) => void;
 
   loadPresets: () => Promise<void>;
   loadTasks: () => Promise<void>;
@@ -335,6 +344,7 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
   cancelRequested: new Set(),
   hydrated: false,
   studyTick: 0,
+  backlogTick: 0,
   blockedTaskIds: new Set(),
   askLog: loadAskLog(),
   askDraft: null,
@@ -356,6 +366,9 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
     }),
 
   setAskDraft: (askDraft: string | null) => set({ askDraft }),
+
+  taskDraft: null,
+  setTaskDraft: (taskDraft: string | null) => set({ taskDraft }),
 
   loadPresets: async () => {
     const presets = await getPresets();
@@ -648,6 +661,19 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
       // real status arrives.
       case 'studied': {
         set({ studyTick: get().studyTick + 1 });
+        break;
+      }
+
+      // M26: the scout files ideas while the queue is empty — which is exactly
+      // when nothing else nudges the suggestions panel to refetch.
+      case 'backlog-updated': {
+        set({ backlogTick: get().backlogTick + 1 });
+        get().appendAsk({
+          id: crypto.randomUUID(),
+          at: new Date().toISOString(),
+          role: 'assistant',
+          text: `할 일이 없길래 요즘 뭐가 나오나 보고 왔어요. 만들어볼 만한 걸 ${event.addedCount}가지 제안 칸에 올려뒀습니다.`,
+        });
         break;
       }
 

@@ -403,7 +403,7 @@ function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
   // assistant]". This lets a test hand it a reply containing real ids and
   // assert on what comes out the far end.
   const cannedAssistant = process.env.AITEAM_TEST_ASSISTANT_TEXT;
-  if (cannedAssistant && params.stage === 'assistant') {
+  if (cannedAssistant && (params.stage === 'assistant' || params.stage === 'scout')) {
     return {
       text: cannedAssistant,
       usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 },

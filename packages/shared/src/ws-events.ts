@@ -218,6 +218,21 @@ export const studiedEventSchema = z.object({
 });
 export type StudiedEvent = z.infer<typeof studiedEventSchema>;
 
+/**
+ * Emitted when the idea scout files new suggestions during idle time (M26).
+ *
+ * Count only, like `studied` — the suggestions themselves come from
+ * /api/backlog. Without this the panel only refreshed when the task list
+ * changed, and scouting happens precisely when nothing in the task list is
+ * moving, so new ideas would sit unseen until the owner reloaded the page.
+ */
+export const backlogUpdatedEventSchema = z.object({
+  type: z.literal('backlog-updated'),
+  addedCount: z.number(),
+  at: z.string(),
+});
+export type BacklogUpdatedEvent = z.infer<typeof backlogUpdatedEventSchema>;
+
 export const wsEventSchema = z.discriminatedUnion('type', [
   runStartedEventSchema,
   stageStartedEventSchema,
@@ -238,5 +253,6 @@ export const wsEventSchema = z.discriminatedUnion('type', [
   authErrorEventSchema,
   taskCancelRequestedEventSchema,
   studiedEventSchema,
+  backlogUpdatedEventSchema,
 ]);
 export type WsEvent = z.infer<typeof wsEventSchema>;

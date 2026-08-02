@@ -106,7 +106,7 @@ function folderOf(path: string): string {
  * see that their data contains something odd — that is worth reporting — it
  * just must not arrive looking like a command.
  */
-function neutralizeActionSyntax(text: string): string {
+export function neutralizeActionSyntax(text: string): string {
   return text.replace(/\[\s*실행\s*\]/g, '[실행-아님]');
 }
 
@@ -599,6 +599,26 @@ export function assistantBudgetState(): { spent: number; budget: number } {
   return { spent: assistantSpentInWindow, budget: config.assistantWindowTokenBudget };
 }
 
+/**
+ * Whether the assistant may still spend this window.
+ *
+ * Shared with the idea scout (M26): scouting is the assistant doing its own
+ * work, so it draws from the assistant's allowance rather than getting a
+ * second one. One budget is the whole point — two budgets is just a bigger
+ * budget with extra steps.
+ */
+export function assistantHasBudget(windowTokensUsed: number): boolean {
+  syncAssistantWindow(windowTokensUsed);
+  return assistantSpentInWindow < config.assistantWindowTokenBudget;
+}
+
+/** Books spend against both the window and the assistant's share of it. */
+export function bookAssistantSpend(tokens: number): void {
+  if (tokens <= 0) return;
+  assistantSpentInWindow += tokens;
+  lastSeenWindowTokens = incrementWindowTokens(tokens).windowTokensUsed;
+}
+
 /** Keeps one turn of thread from being a document. See the note in askAssistant. */
 const MAX_HISTORY_CHARS = 2000;
 
@@ -627,8 +647,7 @@ export async function askAssistant(message: string, history: AskTurn[]): Promise
     };
   }
 
-  syncAssistantWindow(quota.windowTokensUsed);
-  if (assistantSpentInWindow >= config.assistantWindowTokenBudget) {
+  if (!assistantHasBudget(quota.windowTokensUsed)) {
     return {
       text:
         '이번 사용량 창에서 제 몫은 다 썼어요. 남은 건 대기 중인 작업들이 쓸 몫이라 여기서 멈출게요. ' +
@@ -679,10 +698,7 @@ export async function askAssistant(message: string, history: AskTurn[]): Promise
     result.usage.outputTokens +
     result.usage.cacheReadTokens +
     result.usage.cacheWriteTokens;
-  if (spent > 0) {
-    assistantSpentInWindow += spent;
-    lastSeenWindowTokens = incrementWindowTokens(spent).windowTokensUsed;
-  }
+  bookAssistantSpend(spent);
 
   if (result.rateLimit && result.rateLimit.status !== 'allowed') {
     return { text: '방금 사용량 한도에 걸렸어요. 조금 뒤에 다시 물어봐 주세요.', actions: [], offline: true };

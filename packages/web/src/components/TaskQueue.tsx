@@ -98,8 +98,25 @@ export function TaskQueue() {
   const cancelRequested = useRunStore((s) => s.cancelRequested);
   const blockedTaskIds = useRunStore((s) => s.blockedTaskIds);
 
+  const taskDraft = useRunStore((s) => s.taskDraft);
+  const setTaskDraft = useRunStore((s) => s.setTaskDraft);
+
   const [title, setTitle] = useState('');
   const [prompt, setPrompt] = useState('');
+  const promptRef = useRef<HTMLTextAreaElement>(null);
+
+  // A scouted idea arrives here rather than going straight into the queue
+  // (M26): it describes a program that doesn't exist yet, so the folder is the
+  // one thing only the owner can supply. Filling the form and scrolling to it
+  // asks that question instead of guessing at the answer.
+  useEffect(() => {
+    if (taskDraft == null) return;
+    setPrompt(taskDraft);
+    setSplitLines(false);
+    setTaskDraft(null);
+    promptRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    promptRef.current?.focus();
+  }, [taskDraft, setTaskDraft]);
   const [preset, setPreset] = useState('');
   const [workspacePath, setWorkspacePath] = useState('');
   const [urgent, setUrgent] = useState(false);
@@ -432,6 +449,7 @@ export function TaskQueue() {
           </label>
           <textarea
             id="task-prompt"
+            ref={promptRef}
             className="field min-h-[92px] resize-y leading-relaxed"
             placeholder="예) 가계부 앱을 만들어줘. 날짜별로 쓴 돈을 적고, 이번 달 합계를 보여주면 좋겠어."
             value={prompt}
