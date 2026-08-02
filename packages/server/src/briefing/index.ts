@@ -1,7 +1,7 @@
 import type { Task } from '@aiteam/shared';
 import { listBacklog } from '../db/backlog.js';
 import { rolloverWindowIfElapsed } from '../db/quota.js';
-import { getRun } from '../db/runs.js';
+import { getRunsByIds } from '../db/runs.js';
 import { listBlockedTaskIds, listTasks } from '../db/tasks.js';
 import { getLessons } from '../owner/lessons.js';
 import { listAllTrends } from '../owner/trends.js';
@@ -79,14 +79,17 @@ function folderOf(task: Task): string {
   return task.workspacePath.split('/').filter(Boolean).pop() ?? task.workspacePath;
 }
 
-function toItem(task: Task, withReason: boolean): BriefingItem {
+function toItem(task: Task, withReason: boolean, runs: RunLookup): BriefingItem {
   return {
     taskId: task.id,
     title: titleOf(task),
     workspace: folderOf(task),
-    reason: withReason && task.runId ? (getRun(task.runId)?.lastPauseReason ?? null) : null,
+    reason: withReason && task.runId ? (runs.get(task.runId)?.lastPauseReason ?? null) : null,
   };
 }
+
+/** Runs for the tasks in this report, fetched once rather than per row. */
+type RunLookup = ReturnType<typeof getRunsByIds>;
 
 /**
  * Builds the report.
@@ -100,6 +103,10 @@ export function buildBriefing(since: string | null): Briefing {
   const tasks = listTasks();
   const blockedIds = listBlockedTaskIds();
   const quota = rolloverWindowIfElapsed();
+  // One query for every run this report touches — walking the task list with
+  // a getRun() each meant a query per task, on a path that reruns on every
+  // WebSocket event.
+  const runs = getRunsByIds(tasks.map((t) => t.runId).filter((id): id is string => id != null));
 
   const isNew = (t: Task) => since == null || t.updatedAt > since;
 
@@ -111,7 +118,7 @@ export function buildBriefing(since: string | null): Briefing {
   // Approved and pushed, waiting on the human's one click. Reading the run row
   // is the only way to know a PR exists (see runs.pr_number).
   const readyToMerge = tasks.filter(
-    (t) => t.status === 'completed' && t.runId && getRun(t.runId)?.prNumber != null,
+    (t) => t.status === 'completed' && t.runId && runs.get(t.runId)?.prNumber != null,
   );
 
   const lessons = getLessons();
@@ -122,18 +129,18 @@ export function buildBriefing(since: string | null): Briefing {
     generatedAt: new Date().toISOString(),
 
     needsYou: {
-      needsReview: needsReview.map((t) => toItem(t, true)),
-      failed: failed.map((t) => toItem(t, true)),
-      blocked: blocked.map((t) => toItem(t, false)),
-      readyToMerge: readyToMerge.map((t) => toItem(t, false)),
+      needsReview: needsReview.map((t) => toItem(t, true, runs)),
+      failed: failed.map((t) => toItem(t, true, runs)),
+      blocked: blocked.map((t) => toItem(t, false, runs)),
+      readyToMerge: readyToMerge.map((t) => toItem(t, false, runs)),
     },
 
     // Only newly finished work — a list of everything ever completed is a
     // history, not a briefing.
-    done: tasks.filter((t) => t.status === 'completed' && isNew(t)).map((t) => toItem(t, false)),
+    done: tasks.filter((t) => t.status === 'completed' && isNew(t)).map((t) => toItem(t, false, runs)),
 
     now: {
-      running: running.map((t) => toItem(t, false)),
+      running: running.map((t) => toItem(t, false, runs)),
       waiting: tasks.filter((t) => t.status === 'pending' && !blockedIds.has(t.id)).length,
       sleeping: quota.sleeping,
       sleepUntil: quota.sleepUntil,

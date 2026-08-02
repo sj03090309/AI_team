@@ -112,6 +112,23 @@ export function updateRunTokenBudget(id: string, tokenBudget: number): void {
     .run(tokenBudget, new Date().toISOString(), id);
 }
 
+/**
+ * Several runs in one query, keyed by id.
+ *
+ * The briefing and the assistant both walk the task list and want each task's
+ * run — one getRun() per row is a query per task, on a path that runs on every
+ * WebSocket event. One statement instead.
+ */
+export function getRunsByIds(ids: string[]): Map<string, Run> {
+  const unique = [...new Set(ids)];
+  if (unique.length === 0) return new Map();
+  const placeholders = unique.map(() => '?').join(', ');
+  const rows = getDb()
+    .prepare(`SELECT * FROM runs WHERE id IN (${placeholders})`)
+    .all(...unique) as RunRow[];
+  return new Map(rows.map((r) => [r.id, rowToRun(r)]));
+}
+
 /** Records why a run most recently paused/failed/was cancelled — see Run.lastPauseReason. */
 export function updateRunLastPauseReason(id: string, reason: string | null): void {
   getDb()

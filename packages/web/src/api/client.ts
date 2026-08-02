@@ -252,7 +252,7 @@ export interface RoleTrends {
 // --- 비서에게 묻기 (M19) ---
 
 export interface AssistantAction {
-  kind: 'queue' | 'retry';
+  kind: 'queue' | 'retry' | 'cancel';
   workspacePath?: string;
   prompt?: string;
   taskId?: string;

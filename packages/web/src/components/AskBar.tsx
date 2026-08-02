@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   askAssistant,
+  cancelTask,
   createTask,
   retryTask,
   type AssistantAction,
@@ -38,6 +39,8 @@ export function AskMessage({ entry }: { entry: AskEntry }) {
         await createTask({ prompt: action.prompt, workspacePath: action.workspacePath });
       } else if (action.kind === 'retry' && action.taskId) {
         await retryTask(action.taskId);
+      } else if (action.kind === 'cancel' && action.taskId) {
+        await cancelTask(action.taskId);
       }
       setDoneIdx((prev) => new Set(prev).add(index));
       await loadTasks();
@@ -121,7 +124,13 @@ export function AskMessage({ entry }: { entry: AskEntry }) {
                     style={{ minHeight: 32 }}
                     onClick={() => run(a, i)}
                     disabled={busy !== null}
-                    title={a.kind === 'queue' ? a.prompt : '멈춘 지점부터 이어서 다시 해요'}
+                    title={
+                      a.kind === 'queue'
+                        ? a.prompt
+                        : a.kind === 'cancel'
+                          ? '지금 하는 일을 멈춰요'
+                          : '멈춘 지점부터 이어서 다시 해요'
+                    }
                   >
                     {busy === i ? '…' : a.label}
                   </button>
