@@ -308,9 +308,19 @@ async function runTask(task: Task): Promise<void> {
     return;
   }
 
-  const finalStatus: TaskStatus = result.status === 'completed' ? 'completed' : 'failed';
-  if (finalStatus === 'completed') {
-    // A clean run means the quota is flowing again — reset the backoff counter.
+  // 'needs-review' (M17): the pipeline finished every stage, but the tech
+  // lead's verdict still asks for changes. Not a failure — the work exists and
+  // is committed — and not a success either, so it gets its own resting place
+  // instead of being filed under 다 됐어요.
+  const finalStatus: TaskStatus =
+    result.status !== 'completed'
+      ? 'failed'
+      : result.verdict === 'rejected'
+        ? 'needs-review'
+        : 'completed';
+  if (result.status === 'completed') {
+    // The run reached the end without a rate limit, so the quota is flowing
+    // again — reset the backoff counter regardless of the verdict.
     updateQuotaState({ consecutiveFailures: 0 });
   }
   updateTask(task.id, { status: finalStatus });
@@ -328,6 +338,9 @@ async function runTask(task: Task): Promise<void> {
   const label = taskLabel(task);
   if (finalStatus === 'completed') {
     notifyDesktop(label, '일을 다 끝냈어요 ✅');
+  } else if (finalStatus === 'needs-review') {
+    // No sound: nothing is broken and nothing is blocked — it just wants eyes.
+    notifyDesktop(label, '다 했지만 팀장이 수정을 요구했어요 — 확인해 주세요 👀');
   } else {
     notifyDesktop(label, '일이 실패했어요 — 확인해 주세요', true);
   }

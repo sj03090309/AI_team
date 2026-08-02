@@ -84,6 +84,7 @@ function runMigrationsWithBackup(database: Database.Database): void {
   if (needsRunsCancelledMigration(database)) pending.push(migrateRunsStatusAddCancelled);
   if (needsLastPauseReasonMigration(database)) pending.push(migrateRunsAddLastPauseReason);
   if (needsTasksCancelledMigration(database)) pending.push(migrateTasksStatusAddCancelled);
+  if (needsTasksNeedsReviewMigration(database)) pending.push(migrateTasksStatusAddNeedsReview);
   if (pending.length === 0) return;
 
   // Only snapshot when a migration will actually run — not on every boot.
@@ -385,6 +386,64 @@ function migrateTasksStatusAddCancelled(database: Database.Database): void {
     INSERT INTO tasks (${cols}) SELECT ${cols} FROM tasks_pre_m12;
     DROP TABLE tasks_pre_m12;
     CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
+    COMMIT;
+  `);
+  database.pragma('legacy_alter_table = OFF');
+  database.pragma('foreign_keys = ON');
+}
+
+function needsTasksNeedsReviewMigration(database: Database.Database): boolean {
+  const row = database
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'tasks'")
+    .get() as { sql: string } | undefined;
+  return row != null && !row.sql.includes("'needs-review'");
+}
+
+/**
+ * M17: adds 'needs-review' to the `tasks.status` CHECK constraint.
+ *
+ * Same rebuild dance as migrateTasksStatusAddCancelled above, and the same two
+ * non-negotiables: an explicit column list (a migrated database has
+ * `parent_task_id` appended after `updated_at`, not where schema.sql shows it,
+ * so `SELECT *` misaligns everything from `run_id` on) and
+ * `legacy_alter_table = ON` around the rename (SQLite otherwise rewrites other
+ * tables' `REFERENCES tasks(...)` text to point at the temporary name, which
+ * is exactly how the ledger/artifacts corruption happened in M12).
+ */
+function migrateTasksStatusAddNeedsReview(database: Database.Database): void {
+  const row = database
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'tasks'")
+    .get() as { sql: string } | undefined;
+  if (!row || row.sql.includes("'needs-review'")) return;
+
+  const cols =
+    'id, title, prompt, preset, workspace_path, priority, position, status, run_id, parent_task_id, created_at, updated_at';
+
+  database.pragma('foreign_keys = OFF');
+  database.pragma('legacy_alter_table = ON');
+  database.exec(`
+    BEGIN TRANSACTION;
+    ALTER TABLE tasks RENAME TO tasks_pre_m17;
+    CREATE TABLE tasks (
+      id TEXT PRIMARY KEY,
+      title TEXT,
+      prompt TEXT NOT NULL,
+      preset TEXT NOT NULL,
+      workspace_path TEXT NOT NULL,
+      priority INTEGER NOT NULL DEFAULT 0,
+      position INTEGER NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('pending', 'running', 'paused', 'completed', 'needs-review', 'failed', 'cancelled')),
+      run_id TEXT REFERENCES runs(id),
+      parent_task_id TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    INSERT INTO tasks (${cols}) SELECT ${cols} FROM tasks_pre_m17;
+    DROP TABLE tasks_pre_m17;
+    CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
+    CREATE INDEX IF NOT EXISTS idx_tasks_queue ON tasks(status, priority DESC, position ASC);
+    CREATE INDEX IF NOT EXISTS idx_tasks_workspace ON tasks(workspace_path);
+    CREATE INDEX IF NOT EXISTS idx_tasks_run ON tasks(run_id);
     COMMIT;
   `);
   database.pragma('legacy_alter_table = OFF');

@@ -89,6 +89,14 @@ export interface RunPipelineResult {
   authError?: boolean;
   /** Human-readable reason, populated on failed/paused results for logging & the UI. */
   reason?: string;
+  /**
+   * Whether the tech lead actually signed the work off, set only when the
+   * pipeline ran to the end (M17). 'rejected' means every stage completed but
+   * the verdict still asks for changes after the one automatic fix pass — the
+   * scheduler turns that into a 'needs-review' task rather than 'completed',
+   * so a night of work can't report eight successes when three were rejected.
+   */
+  verdict?: 'approved' | 'rejected';
 }
 
 /** Diffs at or below this many changed lines skip the review session entirely (see the quota-saver block in runPipeline). */
@@ -701,7 +709,21 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
 
   updateRunStatus(runId, 'completed');
   emit({ type: 'run-completed', runId, status: 'completed', completedAt: new Date().toISOString() });
-  return { runId, status: 'completed' };
+
+  // Every stage ran — but "ran" and "passed" are different answers, and the
+  // queue used to give only the first one. The rework pass above gets one
+  // attempt at a 반려/조건부 승인; if the verdict still asks for changes after
+  // it, the work is finished but NOT approved, and saying "다 됐어요" would
+  // hide exactly the tasks that need a human. See RunPipelineResult.verdict.
+  const finalReview =
+    (artifactsByType.get('review')?.payload as { summary?: string } | undefined)?.summary ?? '';
+  const verdict: RunPipelineResult['verdict'] =
+    finalReview && verdictNeedsRework(finalReview) ? 'rejected' : 'approved';
+  if (verdict === 'rejected') {
+    updateRunLastPauseReason(runId, `팀장이 수정을 요구했어요 — ${truncate(finalReview, 300)}`);
+  }
+
+  return { runId, status: 'completed', verdict };
 }
 
 /**

@@ -182,20 +182,69 @@ export function deleteTask(id: string): boolean {
  * in flight at a time no matter how many concurrency slots are free.
  */
 export function findNextTask(excludeWorkspaces: string[] = []): Task | undefined {
-  if (excludeWorkspaces.length === 0) {
-    const row = getDb()
-      .prepare(
-        `SELECT * FROM tasks WHERE status IN ('pending', 'paused') ORDER BY priority DESC, position ASC LIMIT 1`,
-      )
-      .get() as TaskRow | undefined;
-    return row ? rowToTask(row) : undefined;
-  }
+  const exclusion =
+    excludeWorkspaces.length > 0
+      ? `AND t.workspace_path NOT IN (${excludeWorkspaces.map(() => '?').join(', ')})`
+      : '';
 
-  const placeholders = excludeWorkspaces.map(() => '?').join(', ');
   const row = getDb()
     .prepare(
-      `SELECT * FROM tasks WHERE status IN ('pending', 'paused') AND workspace_path NOT IN (${placeholders}) ORDER BY priority DESC, position ASC LIMIT 1`,
+      `SELECT t.* FROM tasks t
+        WHERE t.status IN ('pending', 'paused')
+          ${exclusion}
+          ${BLOCKED_BY_EARLIER_FAILURE}
+        ORDER BY t.priority DESC, t.position ASC
+        LIMIT 1`,
     )
     .get(...excludeWorkspaces) as TaskRow | undefined;
   return row ? rowToTask(row) : undefined;
+}
+
+/**
+ * Holds back work queued behind a failure in the same folder (M17).
+ *
+ * Tasks in one workspace are a chain: each builds on the files the previous
+ * ones committed. Without this, a ten-task project where step 3 dies leaves
+ * steps 4–10 running one after another on top of a half-finished, broken
+ * checkout — and the owner wakes up to seven tasks that all "ran" against a
+ * state nobody intended. Stopping at the break is what makes a long queue
+ * safe to leave alone overnight.
+ *
+ * Only 'pending' work is held. A 'paused' task already started (it was rate
+ * limited mid-run), so its own stages are committed and it must be free to
+ * finish rather than be stranded by an unrelated later failure.
+ *
+ * Clearing the block is the existing repertoire: retry the failed task, or
+ * drop it from the list. Both already exist and both are deliberate.
+ */
+const BLOCKED_BY_EARLIER_FAILURE = `
+  AND (
+    t.status = 'paused'
+    OR NOT EXISTS (
+      SELECT 1 FROM tasks blocker
+       WHERE blocker.workspace_path = t.workspace_path
+         AND blocker.status = 'failed'
+         AND blocker.position < t.position
+    )
+  )`;
+
+/**
+ * Tasks the scheduler is holding back because something earlier in the same
+ * folder failed — the queue shows these as 보류 rather than silently looking
+ * like they are still waiting their turn.
+ */
+export function listBlockedTaskIds(): Set<string> {
+  const rows = getDb()
+    .prepare(
+      `SELECT t.id FROM tasks t
+        WHERE t.status = 'pending'
+          AND EXISTS (
+            SELECT 1 FROM tasks blocker
+             WHERE blocker.workspace_path = t.workspace_path
+               AND blocker.status = 'failed'
+               AND blocker.position < t.position
+          )`,
+    )
+    .all() as Array<{ id: string }>;
+  return new Set(rows.map((r) => r.id));
 }

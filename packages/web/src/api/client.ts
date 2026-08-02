@@ -103,12 +103,21 @@ export async function createTask(input: CreateTaskInput): Promise<Task> {
   return (await res.json()) as Task;
 }
 
+export interface TaskListResult {
+  tasks: Task[];
+  /**
+   * Ids the scheduler is holding back because something earlier in the same
+   * folder failed (M17) — derived server-side, see db/tasks.listBlockedTaskIds.
+   */
+  blockedTaskIds: string[];
+}
+
 /** GET /api/tasks — ordered by priority desc, then insertion order (same as the scheduler). */
-export async function getTasks(): Promise<Task[]> {
+export async function getTasks(): Promise<TaskListResult> {
   const res = await fetch(`${API_BASE}/tasks`);
   if (!res.ok) throw new Error(`Failed to fetch tasks (HTTP ${res.status})`);
-  const body = (await res.json()) as { tasks: Task[] };
-  return body.tasks;
+  const body = (await res.json()) as { tasks: Task[]; blockedTaskIds?: string[] };
+  return { tasks: body.tasks, blockedTaskIds: body.blockedTaskIds ?? [] };
 }
 
 /**

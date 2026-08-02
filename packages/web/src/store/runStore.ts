@@ -62,6 +62,11 @@ interface RunStoreState {
    * event only reports that something changed, same as artifact-created.
    */
   studyTick: number;
+  /**
+   * Tasks the scheduler is holding back because something earlier in the same
+   * folder failed (M17). Derived server-side and refetched with the list.
+   */
+  blockedTaskIds: Set<string>;
 
   loadPresets: () => Promise<void>;
   loadTasks: () => Promise<void>;
@@ -185,9 +190,15 @@ function sameTaskList(a: Task[], b: Task[]): boolean {
 /** Replaces `tasks` only when something the UI shows actually differs. */
 function setTasksIfChanged(
   set: (fn: (state: RunStoreState) => Partial<RunStoreState>) => void,
-  tasks: Task[],
+  result: { tasks: Task[]; blockedTaskIds: string[] },
 ): void {
-  set((st) => (sameTaskList(st.tasks, tasks) ? {} : { tasks }));
+  set((st) => {
+    const blockedChanged =
+      st.blockedTaskIds.size !== result.blockedTaskIds.length ||
+      result.blockedTaskIds.some((id) => !st.blockedTaskIds.has(id));
+    if (sameTaskList(st.tasks, result.tasks) && !blockedChanged) return {};
+    return { tasks: result.tasks, blockedTaskIds: new Set(result.blockedTaskIds) };
+  });
 }
 
 /** One human-readable line in the live activity feed (the side "진행 상황" panel). */
@@ -260,6 +271,7 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
   cancelRequested: new Set(),
   hydrated: false,
   studyTick: 0,
+  blockedTaskIds: new Set(),
 
   loadPresets: async () => {
     const presets = await getPresets();
@@ -289,8 +301,15 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
     // dashboard shimmering forever instead of showing its real empty state.
     let firstBatchDone = false;
     try {
-      const [presets, tasks, quota] = await Promise.all([getPresets(), getTasks(), getQuota()]);
-      set({ presets, tasks, quota, hydrated: true });
+      const [presets, taskList, quota] = await Promise.all([getPresets(), getTasks(), getQuota()]);
+      const tasks = taskList.tasks;
+      set({
+        presets,
+        tasks,
+        blockedTaskIds: new Set(taskList.blockedTaskIds),
+        quota,
+        hydrated: true,
+      });
       firstBatchDone = true;
 
     // Restore the most relevant run so a refresh doesn't look like a reset.

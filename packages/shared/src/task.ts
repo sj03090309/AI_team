@@ -1,7 +1,22 @@
 import { z } from 'zod';
 
 /** Lifecycle status of a queued unattended-run task. 'cancelled' = the owner stopped it deliberately (M12). */
-export const taskStatusSchema = z.enum(['pending', 'running', 'paused', 'completed', 'failed', 'cancelled']);
+export const taskStatusSchema = z.enum([
+  'pending',
+  'running',
+  'paused',
+  'completed',
+  /**
+   * Every stage ran, but the tech lead's verdict was 반려/조건부 승인 and the
+   * one automatic fix pass didn't clear it (M17). Distinct from 'completed'
+   * because the queue saying "다 됐어요" for work the reviewer rejected is the
+   * one lie that matters overnight: eight tasks finish, three were rejected,
+   * and nothing on screen says which.
+   */
+  'needs-review',
+  'failed',
+  'cancelled',
+]);
 export type TaskStatus = z.infer<typeof taskStatusSchema>;
 
 /**

@@ -42,6 +42,9 @@ const STATUS_TOKEN: Record<TaskStatus, { fg: string; bg: string }> = {
   running: { fg: 'var(--accent-hi)', bg: 'var(--accent-dim)' },
   paused: { fg: 'var(--warn)', bg: 'var(--warn-dim)' },
   completed: { fg: 'var(--ok)', bg: 'var(--ok-dim)' },
+  // Amber, not green and not red: the work is done and committed, it just
+  // hasn't been signed off.
+  'needs-review': { fg: 'var(--warn)', bg: 'var(--warn-dim)' },
   failed: { fg: 'var(--danger)', bg: 'var(--danger-dim)' },
   cancelled: { fg: 'var(--text-3)', bg: 'var(--surface-2)' },
 };
@@ -51,6 +54,7 @@ const STATUS_LABEL: Record<TaskStatus, string> = {
   running: '하는 중',
   paused: '쉬는 중',
   completed: '다 됐어요',
+  'needs-review': '봐주세요',
   failed: '실패',
   cancelled: '취소함',
 };
@@ -62,7 +66,7 @@ const CANCELLABLE: ReadonlySet<TaskStatus> = new Set(['pending', 'running', 'pau
  * Statuses that can be put back in the queue (M13). Not 'completed' — finished
  * work is extended with "여기에 더 만들기", not re-run.
  */
-const RETRYABLE: ReadonlySet<TaskStatus> = new Set(['failed', 'cancelled']);
+const RETRYABLE: ReadonlySet<TaskStatus> = new Set(['failed', 'cancelled', 'needs-review']);
 
 /**
  * Human names for pipeline presets. The raw select used to show "feature-dev"
@@ -92,6 +96,7 @@ export function TaskQueue() {
   const presets = useRunStore((s) => s.presets);
   const loadTasks = useRunStore((s) => s.loadTasks);
   const cancelRequested = useRunStore((s) => s.cancelRequested);
+  const blockedTaskIds = useRunStore((s) => s.blockedTaskIds);
 
   const [title, setTitle] = useState('');
   const [prompt, setPrompt] = useState('');
@@ -167,7 +172,13 @@ export function TaskQueue() {
   useEffect(() => {
     for (const t of tasks) {
       if (!t.runId) continue;
-      if (t.status !== 'paused' && t.status !== 'failed' && t.status !== 'cancelled') continue;
+      if (
+        t.status !== 'paused' &&
+        t.status !== 'failed' &&
+        t.status !== 'cancelled' &&
+        t.status !== 'needs-review'
+      )
+        continue;
       const key = `${t.runId}:${t.updatedAt}`;
       if (reasonAsked.current.has(key)) continue;
       reasonAsked.current.add(key);
@@ -223,7 +234,7 @@ export function TaskQueue() {
       const bucket =
         t.status === 'completed'
           ? 'done'
-          : t.status === 'failed' || t.status === 'cancelled'
+          : t.status === 'failed' || t.status === 'cancelled' || t.status === 'needs-review'
             ? 'stopped'
             : 'active';
       if (filter !== 'all' && filter !== bucket) return false;
@@ -760,6 +771,23 @@ export function TaskQueue() {
                   </div>
                 )}
               </div>
+
+              {/* M17: this one isn't waiting its turn — the scheduler is
+                  holding it back because something earlier in the same folder
+                  failed. Without saying so, a held task is indistinguishable
+                  from a queued one and the owner waits all night for work that
+                  is never going to start. */}
+              {blockedTaskIds.has(task.id) && (
+                <span
+                  className="chip shrink-0"
+                  style={
+                    { '--chip-fg': 'var(--warn)', '--chip-bg': 'var(--warn-dim)' } as React.CSSProperties
+                  }
+                  title="같은 폴더의 앞선 작업이 실패해서 멈춰 있어요. 그 작업을 다시 시도하거나 목록에서 지우면 이어서 진행돼요."
+                >
+                  ⏸ 앞 작업 때문에 대기
+                </span>
+              )}
 
               <span
                 className="chip"

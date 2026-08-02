@@ -82,7 +82,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   workspace_path TEXT NOT NULL,
   priority INTEGER NOT NULL DEFAULT 0,
   position INTEGER NOT NULL,
-  status TEXT NOT NULL CHECK (status IN ('pending', 'running', 'paused', 'completed', 'failed', 'cancelled')),
+  status TEXT NOT NULL CHECK (status IN ('pending', 'running', 'paused', 'completed', 'needs-review', 'failed', 'cancelled')),
   run_id TEXT REFERENCES runs(id),
   -- Set when this task continues a finished one ("이어서 작업"); see M10.
   parent_task_id TEXT,

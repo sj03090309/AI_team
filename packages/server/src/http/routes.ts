@@ -28,6 +28,7 @@ import {
   getTask,
   getTaskByRunId,
   insertTask,
+  listBlockedTaskIds,
   listRecentWorkspaces,
   listTasks,
   listTasksByWorkspace,
@@ -340,7 +341,12 @@ export function registerHttpRoutes(app: FastifyInstance): void {
   });
 
   app.get('/api/tasks', async () => {
-    return { tasks: listTasks() };
+    // `blocked` is derived, not stored: it is simply "something earlier in this
+    // folder failed", which changes the moment that failure is retried or
+    // removed. Storing it would mean keeping a second copy of the truth in
+    // sync with the first. See db/tasks.listBlockedTaskIds.
+    const blocked = listBlockedTaskIds();
+    return { tasks: listTasks(), blockedTaskIds: [...blocked] };
   });
 
   /**

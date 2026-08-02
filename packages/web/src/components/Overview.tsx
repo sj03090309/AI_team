@@ -58,7 +58,11 @@ export function Overview() {
 
   const team = selectTeamState({ tasks, quota, currentRun });
   const done = tasks.filter((t) => t.status === 'completed').length;
-  const failed = tasks.filter((t) => t.status === 'failed').length;
+  // 'needs-review' counts here too (M17): the work finished but the reviewer
+  // asked for changes, and that needs a human just as much as a failure does.
+  const failed = tasks.filter(
+    (t) => t.status === 'failed' || t.status === 'needs-review',
+  ).length;
   const waiting = tasks.filter((t) => t.status === 'pending').length;
 
   const chipStyle: React.CSSProperties =
@@ -101,10 +105,14 @@ export function Overview() {
         loading={loading}
       />
       <Card
-        label={failed > 0 ? '기다리는 일 · 실패' : '기다리는 일'}
+        label={failed > 0 ? '기다리는 일 · 봐줄 일' : '기다리는 일'}
         value={failed > 0 ? `${waiting} · ${failed}` : String(waiting)}
         accent={failed > 0 ? 'var(--danger)' : undefined}
-        hint={failed > 0 ? '차례를 기다리는 일 · 실패한 일' : '차례를 기다리는 일'}
+        hint={
+          failed > 0
+            ? '차례를 기다리는 일 · 실패했거나 검토가 필요한 일'
+            : '차례를 기다리는 일'
+        }
         loading={loading}
       />
       <Card
