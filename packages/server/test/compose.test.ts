@@ -95,3 +95,48 @@ test('소비하는 부모 산출물은 반드시 앞선 스테이지가 만든�
     }
   }
 });
+
+/* ------------------------- M16: 보안 담당 투입 조건 ------------------------- */
+
+test('로그인·결제·개인정보처럼 뚫리면 남의 것이 새는 작업엔 보안 담당이 붙는다', () => {
+  for (const p of [
+    '사용자 로그인 기능을 추가해줘. 이메일과 비밀번호로 인증하고 세션을 유지하게.',
+    '결제 페이지를 만들어줘. 카드 정보를 받아서 주문을 생성해야 해.',
+    '프로필 사진 업로드 기능 추가해줘',
+  ]) {
+    assert.ok(stagesOf(p).includes('security'), `보안 담당 없음: ${p} → ${stagesOf(p)}`);
+  }
+});
+
+test('보안 담당은 팀장보다 먼저 보고, 팀장이 그 결과를 받아 최종 판정한다', () => {
+  const preset = planTask(
+    '사용자 로그인과 회원가입 API를 만들어줘. 이메일과 비밀번호로 인증하고 세션 토큰을 발급해서 ' +
+      '유지해야 하고, 비밀번호는 반드시 해시로 저장해야 해. 로그아웃과 토큰 갱신도 필요하고, ' +
+      '실패한 로그인 시도는 기록해두면 좋겠어.',
+  ).preset;
+  const stages = preset.stages.map((s) => s.stage);
+  const sec = stages.indexOf('security');
+  const lead = stages.indexOf('techlead');
+  assert.ok(sec !== -1 && lead !== -1);
+  assert.ok(sec < lead, `보안 담당이 팀장 뒤에 있으면 판정에 반영되지 않는다: ${stages}`);
+
+  const leadStage = preset.stages[lead];
+  assert.ok(
+    leadStage.consumes.includes('security-review'),
+    `팀장이 보안 결과를 안 받는다: ${leadStage.consumes}`,
+  );
+});
+
+test('평범한 작은 작업엔 보안 담당이 붙지 않는다 (토큰 낭비 방지)', () => {
+  for (const p of ['오타 하나 고쳐줘', '버튼 색만 파란색으로 바꿔줘', '주석 한 줄 추가']) {
+    assert.ok(!stagesOf(p).includes('security'), `불필요한 보안 세션: ${p}`);
+  }
+});
+
+test('큰 작업은 문구와 무관하게 보안 담당이 붙는다 (표면이 넓어 눈으로 못 본다)', () => {
+  const stages = stagesOf(
+    '캘린더 웹사이트를 만들어줘. 일정을 추가하고 삭제하고 월별로 보고, 반복 일정도 되고, ' +
+      '알림도 오고, 여러 사람이 같이 볼 수 있는 공유 기능까지 있으면 좋겠어. 전체 구조를 새로 잡아줘.',
+  );
+  assert.ok(stages.includes('security'), `큰 작업인데 보안 담당 없음: ${stages}`);
+});

@@ -3,7 +3,19 @@ import { z } from 'zod';
 /**
  * Artifact type discriminator shared across the pipeline.
  */
-export const artifactTypeSchema = z.enum(['plan', 'design', 'diff', 'ui-diff', 'review', 'test-result', 'rework', 'direction']);
+export const artifactTypeSchema = z.enum([
+  'plan',
+  'design',
+  'diff',
+  'ui-diff',
+  'review',
+  // Security engineer's findings (M16). A distinct type from 'review' so the
+  // tech lead can consume both and the resume path treats them separately.
+  'security-review',
+  'test-result',
+  'rework',
+  'direction',
+]);
 export type ArtifactType = z.infer<typeof artifactTypeSchema>;
 
 /**
@@ -88,6 +100,8 @@ export const payloadSchemaByType = {
   // backend code artifact AND a frontend one without either shadowing the other.
   'ui-diff': diffPayloadSchema,
   review: reviewPayloadSchema,
+  // Security engineer's findings — free text, same shape as a review.
+  'security-review': reviewPayloadSchema,
   'test-result': testResultPayloadSchema,
   // Engineer's fix pass after a 반려/조건부 승인 verdict — a git diff, same shape as 'diff'.
   rework: diffPayloadSchema,

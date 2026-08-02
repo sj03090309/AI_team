@@ -7,11 +7,16 @@ type ChatItem =
   | { kind: 'agent'; id: string; at: string; artifact: Artifact }
   | { kind: 'system'; id: string; at: string; icon: string; text: string };
 
+/** Artifact types whose payload is a git diff — all of them render the patch. */
+const CODE_ARTIFACT_TYPES = new Set(['diff', 'ui-diff', 'rework']);
+
 const ARTIFACT_VERB: Record<string, string> = {
   plan: '무엇을 만들지 정리했어요',
   design: '화면을 어떻게 만들지 그렸어요',
   diff: '실제로 만들었어요',
   review: '만든 걸 검토했어요',
+  'security-review': '뚫릴 곳이 없는지 살펴봤어요',
+  'ui-diff': '화면을 만들었어요',
   direction: '원하던 방향이 맞는지 봤어요',
   rework: '지적받은 곳을 고쳤어요',
   'test-result': '잘 되는지 하나씩 확인했어요',
@@ -125,7 +130,13 @@ function AgentMessage({
 }) {
   const persona = personaFor(artifact.producedBy);
   const summary = summaryOf(artifact);
-  const diff = artifact.type === 'diff' ? (artifact.payload as DiffPayload) : null;
+  // Every artifact whose payload IS a git diff, not just the backend's. A
+  // fullstack run stores the frontend's work as 'ui-diff' and a post-review
+  // fix pass as 'rework' (see shared/artifacts.ts), so keying on 'diff' alone
+  // hid the changed-file list and the coloured patch for both of them.
+  const diff = CODE_ARTIFACT_TYPES.has(artifact.type)
+    ? (artifact.payload as DiffPayload)
+    : null;
 
   return (
     <div className="anim-rise flex gap-2.5">

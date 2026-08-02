@@ -41,6 +41,7 @@ import { planTask } from '../presets/compose.js';
 import { listPresets, resolvePreset } from '../presets/index.js';
 import { getOwnerPrinciples, saveOwnerPrinciples } from '../owner/profile.js';
 import { getLessons } from '../owner/lessons.js';
+import { listAllTrends } from '../owner/trends.js';
 import { deleteBranch, mergePullRequest, parseOrigin } from '../git/github.js';
 import { discoverWorkspaces } from '../workspaces/discover.js';
 import { checkDeletable, folderNameOf, githubUrlOf, moveToTrash } from '../workspaces/remove.js';
@@ -685,6 +686,14 @@ export function registerHttpRoutes(app: FastifyInstance): void {
    * DB and silently into later prompts, so the one thing that makes this more
    * than a wrapper around Claude Code was invisible. The dashboard reads this.
    */
+  /**
+   * What each teammate concluded about their own field during idle time
+   * (M16). Grouped by role, newest study first — see owner/trends.ts.
+   */
+  app.get('/api/trends', async () => {
+    return { trends: listAllTrends() };
+  });
+
   app.get('/api/lessons', async () => {
     const lessons = [...getLessons()].sort(
       (a, b) => b.hits - a.hits || b.at.localeCompare(a.at),

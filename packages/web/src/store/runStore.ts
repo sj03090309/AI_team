@@ -56,6 +56,12 @@ interface RunStoreState {
    * night look idle for a beat. Components show a placeholder instead.
    */
   hydrated: boolean;
+  /**
+   * Bumped whenever a teammate finishes an idle-time study (M16). Panels watch
+   * this instead of the study carrying its notes through the socket — the
+   * event only reports that something changed, same as artifact-created.
+   */
+  studyTick: number;
 
   loadPresets: () => Promise<void>;
   loadTasks: () => Promise<void>;
@@ -227,6 +233,8 @@ function narrate(e: WsEvent): { icon: string; text: string } | null {
       return { icon: '⏰', text: '다시 쓸 수 있게 됐어요 — 일어나는 중' };
     case 'resumed':
       return { icon: '▶️', text: '하던 곳부터 이어서 해요' };
+    case 'studied':
+      return { icon: '📚', text: `${agentKo(e.role)}가 요즘 흐름을 ${e.noteCount}건 정리했어요` };
     case 'auth-error':
       return { icon: '🔑', text: '로그인이 풀려서 멈췄어요' };
     case 'task-queued':
@@ -251,6 +259,7 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
   activityLog: [],
   cancelRequested: new Set(),
   hydrated: false,
+  studyTick: 0,
 
   loadPresets: async () => {
     const presets = await getPresets();
@@ -515,6 +524,11 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
       // in-flight stage actually stops. Purely a UI signal — nothing here is
       // persisted, and it self-clears via the branch above once the task's
       // real status arrives.
+      case 'studied': {
+        set({ studyTick: get().studyTick + 1 });
+        break;
+      }
+
       case 'task-cancel-requested': {
         set({ cancelRequested: new Set(get().cancelRequested).add(event.taskId) });
         break;

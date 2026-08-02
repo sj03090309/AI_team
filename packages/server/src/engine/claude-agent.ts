@@ -456,6 +456,27 @@ function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
       ? { inputTokens: 1, outputTokens: 50_000, cacheReadTokens: 0, cacheWriteTokens: 0 }
       : { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 };
 
+  // M16: AITEAM_TEST_TREND_TEXT=1 makes a fake stage answer in the study
+  // format, so the idle-study loop (scheduler → studyRole → parse → save) can
+  // be exercised end to end without spending a real session on it.
+  if (process.env.AITEAM_TEST_TREND_TEXT === '1') {
+    return {
+      text: [
+        `- [흐름] ${params.stage} 분야의 검증된 방식 :: 도입 :: 지금 그대로 쓸 만하다`,
+        `- [흐름] 대규모 조직을 전제한 방식 :: 지양 :: 1인 규모라 관리 비용만 늘어난다`,
+      ].join('\n'),
+      usage,
+      totalCostUsd: 0,
+      rateLimit: { status: 'allowed', resetsAt: null },
+      authError: false,
+      isError: false,
+      cancelled: false,
+      transientError: false,
+      maxTurnsReached: false,
+      errorDetail: null,
+    };
+  }
+
   return {
     text: demoReportText(params.stage) ?? `[fake ${params.stage}] done`,
     usage,

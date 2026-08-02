@@ -4,6 +4,7 @@ import { getQuotaState, rolloverWindowIfElapsed, updateQuotaState } from '../db/
 import { listRuns, updateRunStatus } from '../db/runs.js';
 import { findNextTask, listTasks, updateTask } from '../db/tasks.js';
 import { notifyDesktop } from '../notify/desktop.js';
+import { pickRoleToStudy, studyRole } from '../study/index.js';
 import { createRun, runPipeline, type RunPipelineResult } from '../orchestrator/pipeline.js';
 import { planTask } from '../presets/compose.js';
 import { resolvePreset } from '../presets/index.js';
@@ -28,6 +29,14 @@ let started = false;
  * the same-workspace exclusion is absolute regardless of the concurrency cap.
  */
 const activeWorkspaces = new Set<string>();
+/** True while an idle-time study session is in flight (M16). */
+let studying = false;
+/**
+ * When the last study started. Seeded to boot time so a server that restarts
+ * frequently doesn't study on every start — real work should get the first
+ * window after a restart.
+ */
+let lastStudyAt = Date.now();
 /**
  * Set when a stage reports an authentication error (expired/revoked token).
  * Unlike a rate limit, waiting won't fix it — so the scheduler stops picking
@@ -142,7 +151,50 @@ async function tick(): Promise<void> {
     void runTaskSlot(task);
   }
 
+  maybeStudy();
+
   scheduleNextTick(POLL_INTERVAL_MS);
+}
+
+/**
+ * Idle-time craft study (M16) — see study/index.ts for what it does and why.
+ *
+ * Every condition here exists to make sure this can never take anything away
+ * from real work: nothing may be queued or in flight, the quota window must
+ * not be sleeping, and studies are spaced hours apart. The queue is re-checked
+ * inside runStudy() too, because the study itself takes minutes and a task can
+ * arrive while it runs.
+ */
+function maybeStudy(): void {
+  if (!config.studyEnabled) return;
+  if (studying) return;
+  if (activeWorkspaces.size > 0) return;
+  // Anything at all waiting in the queue means the team is not idle.
+  if (findNextTask()) return;
+  if (Date.now() - lastStudyAt < config.studyIntervalMs) return;
+
+  const role = pickRoleToStudy();
+  if (!role) return;
+
+  studying = true;
+  lastStudyAt = Date.now();
+  void runStudy(role);
+}
+
+async function runStudy(role: string): Promise<void> {
+  try {
+    const result = await studyRole(role);
+    if (result) {
+      console.log(`[study] ${role}가 요즘 흐름 ${result.noteCount}건을 정리했어요`);
+      broadcast({ type: 'studied', role, noteCount: result.noteCount, at: new Date().toISOString() });
+    }
+  } catch (err) {
+    // Studying is entirely optional work; a failure must never touch the queue.
+    console.warn(`[study] ${role} 학습 실패: ${err instanceof Error ? err.message : String(err)}`);
+  } finally {
+    studying = false;
+    emitQuotaUpdated();
+  }
 }
 
 /** Runs one task to completion, then frees its workspace slot and tries to fill it again. */

@@ -36,6 +36,7 @@ const SUMMARY_CAP_BY_TYPE: Partial<Record<ArtifactType, number>> = {
   plan: 6000,
   design: 6000,
   review: 2000,
+  'security-review': 2000,
   'test-result': 2000,
   diff: 700,
 };

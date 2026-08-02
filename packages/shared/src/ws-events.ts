@@ -203,6 +203,21 @@ export const taskCancelRequestedEventSchema = z.object({
 export type TaskCancelRequestedEvent = z.infer<typeof taskCancelRequestedEventSchema>;
 
 /** Discriminated union of every WebSocket message the server may push to clients. */
+// --- M16: idle-time craft study ---
+
+/**
+ * Emitted when a teammate finishes studying their field during idle time
+ * (see server study/index.ts). Carries only a count — the notes themselves are
+ * fetched from /api/trends, same "event → REST refetch" pattern used elsewhere.
+ */
+export const studiedEventSchema = z.object({
+  type: z.literal('studied'),
+  role: z.string(),
+  noteCount: z.number(),
+  at: z.string(),
+});
+export type StudiedEvent = z.infer<typeof studiedEventSchema>;
+
 export const wsEventSchema = z.discriminatedUnion('type', [
   runStartedEventSchema,
   stageStartedEventSchema,
@@ -222,5 +237,6 @@ export const wsEventSchema = z.discriminatedUnion('type', [
   resumedEventSchema,
   authErrorEventSchema,
   taskCancelRequestedEventSchema,
+  studiedEventSchema,
 ]);
 export type WsEvent = z.infer<typeof wsEventSchema>;

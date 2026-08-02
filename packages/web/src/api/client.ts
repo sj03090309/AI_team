@@ -226,6 +226,27 @@ export interface TeamLesson {
   workspacePath: string | null;
 }
 
+/** One conclusion a teammate reached about their own field (M16). */
+export interface TrendNote {
+  text: string;
+  /** What the team decided to do about it — never a bare headline. */
+  stance: 'adopt' | 'adapt' | 'avoid';
+  reason: string;
+}
+
+export interface RoleTrends {
+  role: string;
+  notes: TrendNote[];
+  studiedAt: string;
+}
+
+/** GET /api/trends — what each teammate concluded while idle, newest first. */
+export async function getTrends(): Promise<RoleTrends[]> {
+  const res = await fetch(`${API_BASE}/trends`);
+  if (!res.ok) throw new Error(`Failed to fetch trends (HTTP ${res.status})`);
+  return ((await res.json()) as { trends: RoleTrends[] }).trends;
+}
+
 /** GET /api/lessons — what the team has learned, most-repeated first. */
 export async function getLessons(): Promise<TeamLesson[]> {
   const res = await fetch(`${API_BASE}/lessons`);

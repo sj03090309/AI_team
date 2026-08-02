@@ -57,6 +57,32 @@ function isBuildTask(prompt: string): boolean {
 const APP_HINT =
   /사이트|웹\s?사이트|웹\s?앱|앱을 만들|서비스|플랫폼|대시보드|website|web app|dashboard|full[- ]?stack/i;
 
+/**
+ * Work that earns a security review (M16).
+ *
+ * Everything here is a place where getting it wrong hands someone else's data
+ * or someone else's machine to an attacker: anything handling credentials,
+ * money, personal data, uploads, or untrusted input that reaches a shell, a
+ * query, or the filesystem. A 큰 작업 also qualifies regardless of wording —
+ * at that size the surface is wide enough that nobody can eyeball it.
+ */
+const SECURITY_HINT =
+  /로그인|회원가입|인증|권한|비밀번호|비번|암호화|토큰|세션|쿠키|결제|카드|구매|주문|개인정보|주민|계정|관리자|어드민|업로드|다운로드|파일\s?저장|외부\s?api|웹훅|크롤|스크래핑|공개|배포|보안|취약|해킹|auth|login|signup|password|credential|token|session|cookie|payment|checkout|billing|personal data|admin|upload|oauth|jwt|encrypt|webhook|public|deploy|security|vulnerab/i;
+
+/**
+ * Whether this task's pipeline should include the security engineer.
+ *
+ * Small tasks are included when the wording earns it, which looks like it
+ * breaks the "small = one specialist" rule but doesn't cost what it appears
+ * to: a review stage whose diff comes in under SMALL_DIFF_AUTO_APPROVE_LINES
+ * is skipped without opening a session at all (see pipeline.ts). So "로그인
+ * 버튼 색만 바꿔줘" pays nothing, while "로그인 기능 추가해줘" — short to type,
+ * but exactly the code nobody should ship unreviewed — gets a real look.
+ */
+export function needsSecurityReview(prompt: string, size: TaskSize): boolean {
+  return size === 'large' || SECURITY_HINT.test(prompt);
+}
+
 /** Work that is genuinely architecture-sized regardless of how briefly it's phrased. */
 const LARGE_HINT =
   /리팩터|리팩토링|아키텍처|재설계|전면|전체 구조|마이그레이션|대규모|처음부터|새로 만들|구축|refactor|architect|redesign|migration|from scratch|rewrite|build a/i;
@@ -179,6 +205,23 @@ const techlead = (consumes: StageDefinition['consumes']): StageDefinition => ({
 });
 
 /**
+ * Security review (M16). Read-only, and runs BEFORE the tech lead so its
+ * findings become part of the final verdict rather than a separate opinion
+ * nobody reconciles.
+ *
+ * Deliberately not on every run: a security session on "버튼 색 바꿔줘" costs
+ * more than the change and would break the token thrift this whole planner
+ * exists for. See SECURITY_HINT for what earns one.
+ */
+const security = (consumes: StageDefinition['consumes']): StageDefinition => ({
+  stage: 'security',
+  consumes,
+  produces: 'security-review',
+  permissionMode: 'plan',
+  maxTurns: 16,
+});
+
+/**
  * Builds the cheapest pipeline that still fits the job.
  *
  * The savings ladder, measured against a real 4-stage run that spent ~42k
@@ -191,15 +234,28 @@ const techlead = (consumes: StageDefinition['consumes']): StageDefinition => ({
  * - large  → the full team, because that is where spec + tests earn back
  *   their cost.
  */
-export function composePipeline(kind: TaskKind, size: TaskSize): MissionPreset {
+export function composePipeline(
+  kind: TaskKind,
+  size: TaskSize,
+  withSecurity = false,
+): MissionPreset {
   const stages: StageDefinition[] = [];
+  /** Adds the security stage (if earned) and hands its findings to the lead. */
+  const reviewChain = (code: StageDefinition['consumes'], leadExtra: StageDefinition['consumes']) => {
+    if (withSecurity) {
+      stages.push(security(code));
+      stages.push(techlead([...code, ...leadExtra, 'security-review']));
+    } else {
+      stages.push(techlead([...code, ...leadExtra]));
+    }
+  };
 
   if (kind === 'build') {
     // Build fixes prove themselves by the command exiting 0 — devops runs it,
     // tech lead re-runs it. A QA session on top would be paying twice.
     if (size !== 'small') stages.push(pm(12));
     stages.push(devops(size === 'small' ? [] : ['plan'], 30));
-    if (size !== 'small') stages.push(techlead(['diff']));
+    if (size !== 'small') reviewChain(['diff'], []);
     return { name: `auto-build-${size}`, stages };
   }
 
@@ -208,8 +264,13 @@ export function composePipeline(kind: TaskKind, size: TaskSize): MissionPreset {
     // is the shape that has to beat plain Claude Code on tokens.
     // 'fullstack' lands here too when the ask is tiny; a small job doesn't
     // warrant two engineers, so it goes to whichever layer it leans toward.
-    if (kind === 'ui') return { name: 'auto-ui-small', stages: [frontend([], 24)] };
-    return { name: 'auto-backend-small', stages: [backend([], 24)] };
+    const ui = kind === 'ui';
+    const stages: StageDefinition[] = [ui ? frontend([], 24) : backend([], 24)];
+    // The one exception to "no review on small work": security-sensitive
+    // wording. A tiny diff still skips the session for free, so this only
+    // actually costs anything when the change is real.
+    if (withSecurity) stages.push(security([ui ? 'ui-diff' : 'diff']));
+    return { name: ui ? 'auto-ui-small' : 'auto-backend-small', stages };
   }
 
   const large = size === 'large';
@@ -221,7 +282,7 @@ export function composePipeline(kind: TaskKind, size: TaskSize): MissionPreset {
     stages.push(backend(['plan'], large ? 34 : 26));
     stages.push(frontend(large ? ['plan', 'design'] : ['plan'], large ? 34 : 26));
     if (large) stages.push(qa(['plan', 'diff', 'ui-diff']));
-    stages.push(techlead(large ? ['diff', 'ui-diff', 'test-result'] : ['diff', 'ui-diff']));
+    reviewChain(['diff', 'ui-diff'], large ? ['test-result'] : []);
     if (large) stages.push(ceo(['plan', 'review']));
     return { name: `auto-fullstack-${size}`, stages };
   }
@@ -230,14 +291,14 @@ export function composePipeline(kind: TaskKind, size: TaskSize): MissionPreset {
     if (large) stages.push(designer());
     stages.push(frontend(large ? ['plan', 'design'] : ['plan'], large ? 34 : 26));
     if (large) stages.push(qa(['plan', 'ui-diff']));
-    stages.push(techlead(large ? ['ui-diff', 'test-result'] : ['ui-diff']));
+    reviewChain(['ui-diff'], large ? ['test-result'] : []);
     if (large) stages.push(ceo(['plan', 'review']));
     return { name: `auto-ui-${size}`, stages };
   }
 
   stages.push(backend(['plan'], large ? 34 : 26));
   if (large) stages.push(qa(['plan', 'diff']));
-  stages.push(techlead(large ? ['diff', 'test-result'] : ['diff']));
+  reviewChain(['diff'], large ? ['test-result'] : []);
   if (large) stages.push(ceo(['plan', 'review']));
   return { name: `auto-backend-${size}`, stages };
 }
@@ -258,7 +319,7 @@ const SIZE_KO: Record<TaskSize, string> = {
 export function planTask(prompt: string): TaskPlan {
   const kind = classifyKind(prompt);
   const size = classifySize(prompt);
-  const preset = composePipeline(kind, size);
+  const preset = composePipeline(kind, size, needsSecurityReview(prompt, size));
   const who = preset.stages.map((s) => s.stage).join(' → ');
   const sizeLabel = size === 'small' ? '작은 작업' : SIZE_KO[size];
   return { kind, size, preset, reason: `${KIND_KO[kind]} · ${sizeLabel} → ${who}` };

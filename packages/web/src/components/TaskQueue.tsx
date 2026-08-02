@@ -718,12 +718,19 @@ export function TaskQueue() {
                       ↳
                     </span>
                   )}
+                  {/* Wraps instead of truncating. It was cut at 60 characters
+                      AND clipped by CSS, so a task queued from a paragraph-long
+                      prompt showed a fragment ending mid-word with no way to
+                      read the rest — the row is the only place the request is
+                      written down. Three lines is enough for any realistic
+                      prompt while keeping rows scannable; the title attribute
+                      still holds the whole thing. */}
                   <span
-                    className="truncate text-[14px] font-medium"
+                    className="line-clamp-3 break-words text-[14px] font-medium leading-snug"
                     style={{ color: 'var(--text-1)' }}
                     title={task.title || task.prompt}
                   >
-                    {task.title || task.prompt.slice(0, 60)}
+                    {task.title || task.prompt}
                   </span>
                 </div>
                 {/* Only the folder name — the full path is noise in a list, and

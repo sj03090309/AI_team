@@ -7,6 +7,7 @@ import { StatusBar } from './components/StatusBar';
 import { TaskQueue } from './components/TaskQueue';
 import { TeamChat } from './components/TeamChat';
 import { TeamLearning } from './components/TeamLearning';
+import { TeamStudy } from './components/TeamStudy';
 import { ensureNotificationPermission } from './notifications';
 import { useRunStore } from './store/runStore';
 
@@ -80,6 +81,7 @@ export function App() {
           <TaskQueue />
           {/* Reference material, collapsed by default — last on purpose. */}
           <TeamLearning />
+          <TeamStudy />
         </div>
 
         <div className="lg:sticky lg:top-[88px] lg:h-[calc(100vh-112px)]">

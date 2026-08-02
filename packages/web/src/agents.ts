@@ -19,7 +19,11 @@ export interface Persona {
 /**
  * The agent roster (mirrors .claude/agents/*.md) — a real IT product team.
  * Shared by the office and the chat. Front row = the build pipeline
- * (기획자/서버 담당/화면 담당/팀장), back row = 디자이너/테스트 담당/환경 담당.
+ * (기획자/서버 담당/화면 담당/팀장), back row = 디자이너/테스트 담당/환경 담당/보안 담당.
+ *
+ * The back row was re-spaced when the security engineer joined (M16): desks
+ * are solid obstacles for the walk routing, and at 28px half-width their
+ * centres must stay ≥56px apart or people would have to walk through one.
  */
 export const ROSTER: Persona[] = [
   {
@@ -116,7 +120,7 @@ export const ROSTER: Persona[] = [
       { x: 12, y: 3, c: '#c96f4a' },
       { x: 12, y: 4, c: '#c96f4a' },
     ],
-    desk: { x: 96, y: 112 },
+    desk: { x: 62, y: 112 },
   },
   {
     name: 'qa',
@@ -132,7 +136,7 @@ export const ROSTER: Persona[] = [
       { x: 13, y: 11, c: '#e6eaf4' },
       { x: 13, y: 10, c: '#4ab07a' },
     ],
-    desk: { x: 192, y: 112 },
+    desk: { x: 138, y: 112 },
   },
   {
     name: 'devops',
@@ -149,7 +153,27 @@ export const ROSTER: Persona[] = [
       { x: 9, y: 2, c: '#7a4fb0' },
       { x: 10, y: 2, c: '#7a4fb0' },
     ],
-    desk: { x: 288, y: 112 },
+    desk: { x: 214, y: 112 },
+  },
+  {
+    name: 'security',
+    role: '보안 담당',
+    job: '뚫릴 만한 곳이 없는지 살펴봐요',
+    // hoodie up, dark slate — the one who reads code looking for the way in
+    colors: { hair: '#242832', shirt: '#41505f', accent: '#7d919f' },
+    accessory: [
+      // hood bunched at the shoulders
+      { x: 2, y: 5, c: '#33404d' },
+      { x: 3, y: 4, c: '#33404d' },
+      { x: 12, y: 4, c: '#33404d' },
+      { x: 13, y: 5, c: '#33404d' },
+      // small shield badge on the chest
+      { x: 7, y: 8, c: '#d8b25a' },
+      { x: 8, y: 8, c: '#d8b25a' },
+      { x: 7, y: 9, c: '#b8933f' },
+      { x: 8, y: 9, c: '#b8933f' },
+    ],
+    desk: { x: 290, y: 112 },
   },
   {
     name: 'cleaner',

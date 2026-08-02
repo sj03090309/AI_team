@@ -102,6 +102,18 @@ export const config = {
    */
   maxConcurrentRuns: requireEnvNumber('MAX_CONCURRENT_RUNS', 2),
   /**
+   * Idle-time craft study (M16, see study/index.ts). On by default: an idle
+   * team that keeps itself current is the point of the feature, and the loop
+   * only ever runs when the queue is completely empty.
+   */
+  studyEnabled: process.env.AITEAM_STUDY !== '0',
+  /**
+   * Minimum gap between two study sessions. Six hours means at most four
+   * short sessions a day across the whole team — noticeable growth, nowhere
+   * near enough spend to matter against a rate-limit window.
+   */
+  studyIntervalMs: requireEnvNumber('STUDY_INTERVAL_HOURS', 6) * 60 * 60_000,
+  /**
    * Temporary single-workspace default until M7 adds a real task queue with
    * per-task workspace selection (see PLAN-DELTA-real-files.md section 7).
    * Every HTTP-triggered run currently targets this one directory. It must

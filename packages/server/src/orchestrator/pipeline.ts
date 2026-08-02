@@ -25,6 +25,7 @@ import { buildDifficultyPreset, type MissionPreset, type StageDefinition } from 
 import { assessWorkload, enforceModelPolicy, resolveModel } from '../router/index.js';
 import { renderPrinciplesForPrompt } from '../owner/profile.js';
 import { addLessons, extractLessons, renderLessonsForPrompt } from '../owner/lessons.js';
+import { renderTrendsForPrompt } from '../owner/trends.js';
 import {
   branchNameFor,
   createPullRequest,
@@ -320,7 +321,11 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     // more tokens spent checking than were spent writing. Below the
     // threshold, auto-approve and skip the session entirely; the git
     // checkpoint still allows a human look in the morning.
-    if (stageDef.produces === 'review' || stageDef.produces === 'test-result') {
+    if (
+      stageDef.produces === 'review' ||
+      stageDef.produces === 'test-result' ||
+      stageDef.produces === 'security-review'
+    ) {
       const codeParents = parentEntries.filter((p) => CODE_ARTIFACTS.has(p.type));
       const changedLines = codeParents
         .map((p) => ((p.payload as DiffPayload).patch ?? '') as string)
@@ -329,7 +334,12 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
         .filter((l) => /^\+(?!\+\+)|^-(?!--)/.test(l)).length;
       if (codeParents.length > 0 && changedLines > 0 && changedLines <= SMALL_DIFF_AUTO_APPROVE_LINES) {
         const artifactId = randomUUID();
-        const skipped = stageDef.produces === 'review' ? '리뷰' : 'QA';
+        const skipped =
+          stageDef.produces === 'review'
+            ? '리뷰'
+            : stageDef.produces === 'security-review'
+              ? '보안 점검'
+              : 'QA';
         const payload = {
           summary: `자동 승인: 변경이 ${changedLines}줄로 작아 ${skipped} 세션을 생략했어요 (토큰 절약). git 커밋에서 직접 확인 가능.`,
         };
@@ -374,6 +384,11 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     }
     const lessons = renderLessonsForPrompt(stageDef.stage, workspacePath);
     if (lessons) stageSystemPrompt = `${stageSystemPrompt}\n\n${lessons}`;
+    // ...and what this teammate concluded about their own field while idle
+    // (M16). Separate from lessons: those are earned on this repo, these are
+    // craft-level and already carry a stance. See owner/trends.ts.
+    const trends = renderTrendsForPrompt(stageDef.stage);
+    if (trends) stageSystemPrompt = `${stageSystemPrompt}\n\n${trends}`;
 
     const { systemPrompt, promptText } = buildAgentInput({
       systemPrompt: stageSystemPrompt,
