@@ -660,3 +660,153 @@
   0%, 62% { transform: translateX(-100%); }
   92%, 100% { transform: translateX(100%); }
 }
+
+/* ============================================================================
+   비서 콘솔 (M29)
+   The assistant gets its own tab, and its own room. The team's chat is a
+   record of what happened; this is a console you talk into. They stopped
+   belonging in one scroll once the assistant started speaking on its own.
+   ========================================================================= */
+
+/* Tab strip. Two destinations, so it is a segmented control rather than a nav:
+   the selected state has to be obvious at a glance from across the room. */
+.tabs {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--r-md);
+  background: rgba(0, 0, 0, 0.24);
+  border: 1px solid var(--line);
+}
+.tab {
+  @apply relative flex items-center justify-center gap-1.5 px-3 py-1.5 text-[12.5px] font-medium;
+  flex: 1;
+  border-radius: var(--r-sm);
+  color: var(--text-3);
+  transition:
+    color var(--dur) var(--ease),
+    background var(--dur) var(--ease);
+}
+.tab:hover:not(:disabled) { color: var(--text-2); }
+.tab[aria-selected='true'] {
+  color: var(--text-1);
+  background: var(--surface-2);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+/* The assistant tab wears its own colour when active, so the two rooms are
+   distinguishable before you read either label. */
+.tab-jarvis[aria-selected='true'] {
+  color: var(--jarvis);
+  background: var(--jarvis-dim);
+  box-shadow: inset 0 0 0 1px var(--jarvis-ring);
+}
+/* Something was said while you were in the other room. */
+.tab-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--jarvis);
+  box-shadow: 0 0 8px var(--jarvis);
+  animation: core-breathe 2s var(--ease) infinite;
+}
+
+/* The console surface. Darker than a panel and faintly ruled — it should read
+   as an instrument the owner is looking into, not as another card on the page.
+   Both layers are fixed-size gradients, so scrolling costs nothing. */
+.jarvis-console {
+  position: relative;
+  background:
+    linear-gradient(rgba(89, 211, 232, 0.028) 1px, transparent 1px) 0 0 / 100% 28px,
+    radial-gradient(680px 300px at 50% -8%, rgba(89, 211, 232, 0.07), transparent 70%),
+    rgba(0, 0, 0, 0.22);
+}
+/* A hairline of the assistant's colour along the top edge of its room. */
+.jarvis-console::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--jarvis-ring) 30%, var(--jarvis-ring) 70%, transparent);
+  pointer-events: none;
+}
+
+/* The readout strip under the tabs: what the assistant is, and what it is
+   doing, in the flat technical voice a HUD uses. */
+.jarvis-readout {
+  @apply flex items-center gap-2 px-4 py-2 text-[11px];
+  color: var(--jarvis);
+  letter-spacing: 0.06em;
+  border-bottom: 1px solid var(--line);
+  background: rgba(0, 0, 0, 0.18);
+}
+.jarvis-readout .sep { color: var(--text-4); }
+.jarvis-readout .val { color: var(--text-2); letter-spacing: 0; }
+
+/* The assistant's own messages. A bracketed rail rather than a bubble: the
+   team speaks in bubbles, and the assistant should not look like one more
+   teammate — it is the program answering. */
+.jarvis-say {
+  position: relative;
+  padding: 10px 12px 10px 14px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--jarvis-ring);
+  background: linear-gradient(180deg, rgba(89, 211, 232, 0.06), transparent 60%), rgba(0, 0, 0, 0.2);
+}
+.jarvis-say::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--jarvis);
+  opacity: 0.85;
+}
+
+/* The owner's own turn. Same family, opposite side, no glow — a person
+   speaking, not an instrument. */
+.jarvis-you {
+  padding: 9px 12px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line-strong);
+  background: rgba(255, 255, 255, 0.045);
+}
+
+/* "생각하는 중" — a bar sweeping through the reply that hasn't arrived yet.
+   Better than three dots because it occupies the shape the answer will. */
+.jarvis-thinking {
+  position: relative;
+  overflow: hidden;
+}
+.jarvis-thinking::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--jarvis) 16%, transparent),
+    transparent
+  );
+  transform: translateX(-100%);
+  animation: jarvis-scan 1.4s linear infinite;
+}
+@keyframes jarvis-scan {
+  to { transform: translateX(100%); }
+}
+
+/* The composer, as a command line. The caret mark is decorative; the real
+   affordance is still the textarea and its placeholder. */
+.jarvis-input {
+  border-color: var(--jarvis-ring) !important;
+  background: rgba(0, 0, 0, 0.3) !important;
+}
+.jarvis-input:focus {
+  border-color: var(--jarvis) !important;
+  box-shadow: 0 0 0 3px var(--jarvis-dim) !important;
+}
+.jarvis-caret {
+  color: var(--jarvis);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}

@@ -1,13 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Artifact, DiffPayload } from '@aiteam/shared';
 import { personaFor, roleKo } from '../agents';
-import { useRunStore, type AskEntry } from '../store/runStore';
-import { AskBar, AskMessage } from './AskBar';
+import { useRunStore } from '../store/runStore';
+import { AssistantPanel } from './AssistantPanel';
 
 type ChatItem =
   | { kind: 'agent'; id: string; at: string; artifact: Artifact }
-  | { kind: 'system'; id: string; at: string; icon: string; text: string }
-  | { kind: 'ask'; id: string; at: string; entry: AskEntry };
+  | { kind: 'system'; id: string; at: string; icon: string; text: string };
 
 /** Artifact types whose payload is a git diff — all of them render the patch. */
 const CODE_ARTIFACT_TYPES = new Set(['diff', 'ui-diff', 'rework']);
@@ -33,36 +32,56 @@ function summaryOf(a: Artifact): string {
 }
 
 /**
- * The team's live conversation: every artifact an agent produces becomes a
- * message (real content — the agent's own summary + what it changed), merged
- * chronologically with system lines (sleep/wake/errors) from the activity feed.
+ * The right-hand column: two rooms behind one switch (M29).
+ *
+ * The team's record and the owner's conversation with the assistant used to
+ * share a single scroll, which was right while the assistant only spoke when
+ * spoken to. It stopped being right when the assistant began speaking on its
+ * own — a 3am failure, an idea it went and found — because those lines landed
+ * between two stage hand-offs and read as one more agent reporting in.
+ *
+ * A tab, not two panels side by side: this column is already the narrow one,
+ * and splitting it would have made both halves too short to read.
  */
 export function TeamChat() {
   const artifacts = useRunStore((s) => s.artifacts);
   const log = useRunStore((s) => s.activityLog);
   const stages = useRunStore((s) => s.stages);
   const askLog = useRunStore((s) => s.askLog);
+  const [tab, setTab] = useState<'team' | 'assistant'>('team');
   const [openId, setOpenId] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  // Three sources, one timeline: the agents' hand-offs, the system's own
-  // notes, and the owner's conversation with the assistant. Keeping the ask
-  // thread in a separate box would have meant two places to look for "what
-  // is going on", which is the problem this column exists to solve.
+  // Two sources, one timeline: the agents' hand-offs and the system's own
+  // notes. Both are a record of something that already happened, which is what
+  // separates them from the assistant's tab.
   const items: ChatItem[] = useMemo(
     () =>
       [
         ...artifacts.map((a) => ({ kind: 'agent' as const, id: a.id, at: a.createdAt, artifact: a })),
         ...log.map((l) => ({ kind: 'system' as const, id: l.id, at: l.at, icon: l.icon, text: l.text })),
-        ...askLog.map((e) => ({ kind: 'ask' as const, id: e.id, at: e.at, entry: e })),
       ].sort((a, b) => a.at.localeCompare(b.at)),
-    [artifacts, log, askLog],
+    [artifacts, log],
   );
+
+  // Now that the assistant can speak unprompted, it can speak into a room the
+  // owner isn't looking at. The dot is the only thing that makes the split
+  // safe: without it, "먼저 말 걸기" would quietly become "혼잣말".
+  const seenRef = useRef(askLog.length);
+  const [unread, setUnread] = useState(false);
+  useEffect(() => {
+    if (tab === 'assistant') {
+      seenRef.current = askLog.length;
+      setUnread(false);
+    } else if (askLog.length > seenRef.current) {
+      setUnread(true);
+    }
+  }, [askLog.length, tab]);
 
   useEffect(() => {
     const el = scrollRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [items.length]);
+  }, [items.length, tab]);
 
   /** Who this hand-off goes to (the next stage in the pipeline), if any. */
   function nextRole(producedBy: string): string | null {
@@ -73,15 +92,38 @@ export function TeamChat() {
 
   return (
     <section className="panel flex h-full min-h-[340px] flex-col">
-      <div className="panel-head">
-        <div className="min-w-0">
-          <h2 className="h-title">팀 대화</h2>
-          <p className="h-sub">팀이 주고받는 이야기 · 아래에서 물어보거나 시킬 수 있어요</p>
+      <div className="px-4 py-3" style={{ borderBottom: '1px solid var(--line)' }}>
+        <div className="tabs" role="tablist" aria-label="대화 종류">
+          <button
+            type="button"
+            role="tab"
+            className="tab"
+            aria-selected={tab === 'team'}
+            onClick={() => setTab('team')}
+          >
+            팀 대화
+            {items.length > 0 && (
+              <span className="nums text-[11px]" style={{ color: 'var(--text-4)' }}>
+                {items.length}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            className="tab tab-jarvis"
+            aria-selected={tab === 'assistant'}
+            onClick={() => setTab('assistant')}
+          >
+            비서
+            {unread && <span className="tab-dot" aria-label="새 소식" />}
+          </button>
         </div>
-        {items.length > 0 && <span className="chip nums">{items.length}</span>}
       </div>
 
-      {items.length === 0 ? (
+      {tab === 'assistant' ? (
+        <AssistantPanel />
+      ) : items.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
           <span className="text-[26px]" aria-hidden="true">
             💬
@@ -92,15 +134,14 @@ export function TeamChat() {
           <p className="mt-1 text-[12.5px] leading-relaxed" style={{ color: 'var(--text-3)' }}>
             일이 시작되면 팀원들이 주고받는 이야기가 올라와요.
             <br />
-            그 전에도 아래에서 물어보실 수 있어요.
+            물어보고 싶은 게 있으면 위의 <strong style={{ color: 'var(--jarvis)' }}>비서</strong> 를
+            눌러보세요.
           </p>
         </div>
       ) : (
         <div ref={scrollRef} className="flex flex-1 flex-col gap-3 overflow-y-auto px-4 py-4">
           {items.map((item) =>
-            item.kind === 'ask' ? (
-              <AskMessage key={item.id} entry={item.entry} />
-            ) : item.kind === 'system' ? (
+            item.kind === 'system' ? (
               /* System lines are dividers, not messages — centred, quiet, and
                  with a hairline so they read as a break in the conversation. */
               <div key={item.id} className="flex items-center gap-2.5 py-0.5">
@@ -126,10 +167,6 @@ export function TeamChat() {
           )}
         </div>
       )}
-
-      {/* Pinned to the bottom of the column: the same place the conversation
-          is read is the place it can be joined. */}
-      <AskBar />
     </section>
   );
 }

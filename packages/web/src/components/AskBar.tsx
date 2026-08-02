@@ -158,16 +158,7 @@ export function AskMessage({ entry }: { entry: AskEntry }) {
   if (entry.role === 'you') {
     return (
       <div className="anim-rise flex justify-end">
-        <p
-          className="max-w-[85%] whitespace-pre-wrap break-words px-3.5 py-2.5 text-[13.5px] leading-relaxed"
-          style={{
-            borderRadius: 'var(--r-md)',
-            borderBottomRightRadius: 'var(--r-sm)',
-            background: 'var(--accent-dim)',
-            border: '1px solid var(--accent-ring)',
-            color: 'var(--text-1)',
-          }}
-        >
+        <p className="jarvis-you max-w-[85%] whitespace-pre-wrap break-words text-[13.5px] leading-relaxed">
           {entry.text}
         </p>
       </div>
@@ -182,21 +173,16 @@ export function AskMessage({ entry }: { entry: AskEntry }) {
         <AssistantCore size={28} state={coreState} decorative />
       </span>
       <div className="min-w-0 flex-1">
-        <p className="text-[13px] font-semibold" style={{ color: 'var(--jarvis)' }}>
+        <p
+          className="text-[11px] font-semibold"
+          style={{ color: 'var(--jarvis)', letterSpacing: '0.08em' }}
+        >
           비서
         </p>
-        {/* The assistant's bubble carries its own hue on the left edge — the
-            one place the owner is being spoken to rather than reported at. */}
-        <div
-          className="mt-1.5 px-3.5 py-3"
-          style={{
-            borderRadius: 'var(--r-md)',
-            borderTopLeftRadius: 'var(--r-sm)',
-            border: '1px solid var(--line)',
-            borderLeft: '2px solid var(--jarvis-ring)',
-            background: 'var(--surface-2)',
-          }}
-        >
+        {/* A bracketed rail, not a bubble. The team speaks in bubbles; a bubble
+            here would make the assistant look like a tenth teammate, which is
+            the one thing it is not. */}
+        <div className={`jarvis-say mt-1.5 ${entry.pending ? 'jarvis-thinking' : ''}`}>
           <p
             className="whitespace-pre-wrap break-words text-[13.5px] leading-relaxed"
             style={{ color: entry.pending ? 'var(--text-3)' : 'var(--text-2)' }}
@@ -305,9 +291,14 @@ export function AskBar() {
       )}
 
       <div className="flex items-end gap-2">
+        {/* Decorative caret. The affordance is the field and its placeholder —
+            this just marks the line as the one you speak into. */}
+        <span className="jarvis-caret pb-2.5 text-[14px] leading-none" aria-hidden="true">
+          &gt;
+        </span>
         <textarea
           ref={inputRef}
-          className="field max-h-[120px] min-h-[40px] flex-1 resize-none py-2 text-[13.5px]"
+          className="field jarvis-input max-h-[120px] min-h-[40px] flex-1 resize-none py-2 text-[13.5px]"
           placeholder="물어보거나 시켜보세요 — 예) 왜 실패했어?"
           value={text}
           rows={1}
@@ -323,8 +314,15 @@ export function AskBar() {
         />
         <button
           type="button"
-          className="btn-primary shrink-0 px-3.5"
-          style={{ minHeight: 40 }}
+          className="shrink-0 px-3.5 text-[13px] font-medium"
+          style={{
+            minHeight: 40,
+            borderRadius: 'var(--r-sm)',
+            border: '1px solid var(--jarvis-ring)',
+            background: 'var(--jarvis-dim)',
+            color: 'var(--jarvis)',
+            opacity: sending || !text.trim() ? 0.45 : 1,
+          }}
           onClick={() => void send(text)}
           disabled={sending || !text.trim()}
         >
