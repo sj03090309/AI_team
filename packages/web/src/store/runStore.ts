@@ -72,10 +72,21 @@ interface RunStoreState {
    * The owner's own conversation with the assistant (M19). Kept in the store
    * so it merges into the team chat chronologically — one surface where the
    * agents report and the owner can ask, rather than a second chat box.
-   * Not persisted: a thread about "왜 3번이 실패했어?" is about right now.
+   *
+   * Kept in sessionStorage rather than nowhere (M25). The thread really is
+   * about right now, so it should not follow the owner into next week — but
+   * "right now" survives a refresh, and it used to not: reloading threw away
+   * both the answer and any proposal that had not been clicked yet, so a
+   * suggestion the owner was still thinking about vanished for pressing F5.
+   * sessionStorage is exactly that scope: this tab, this sitting.
    */
   askLog: AskEntry[];
   appendAsk: (entry: AskEntry) => void;
+  /** Swaps a "생각하는 중…" placeholder for the real answer, in place. */
+  resolveAsk: (id: string, text: string, actions?: AssistantAction[]) => void;
+  /** Puts a question in the composer without sending it (the briefing's "이거 왜 그래?"). */
+  askDraft: string | null;
+  setAskDraft: (text: string | null) => void;
 
   loadPresets: () => Promise<void>;
   loadTasks: () => Promise<void>;
@@ -222,6 +233,38 @@ export interface AskEntry {
   pending?: boolean;
 }
 
+/**
+ * The assistant thread, kept across a reload of this tab (M25).
+ *
+ * Wrapped in try/catch on both sides: sessionStorage throws in private-mode
+ * Safari and when the quota is full, and losing a chat log is never worth
+ * taking the dashboard down with it.
+ */
+const ASK_LOG_KEY = 'aiteam.askLog';
+/** Enough to scroll back through, small enough to never be the reason a write fails. */
+const ASK_LOG_KEEP = 40;
+
+function loadAskLog(): AskEntry[] {
+  try {
+    const raw = sessionStorage.getItem(ASK_LOG_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as AskEntry[];
+    // A turn that was still being written when the tab reloaded will never
+    // arrive — restoring it would leave "생각하는 중…" spinning forever.
+    return Array.isArray(parsed) ? parsed.filter((e) => !e.pending) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveAskLog(log: AskEntry[]): void {
+  try {
+    sessionStorage.setItem(ASK_LOG_KEY, JSON.stringify(log.slice(-ASK_LOG_KEEP)));
+  } catch {
+    /* full or unavailable — the thread is still on screen, which is what matters */
+  }
+}
+
 /** One human-readable line in the live activity feed (the side "진행 상황" panel). */
 export interface ActivityEntry {
   id: string;
@@ -293,9 +336,26 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
   hydrated: false,
   studyTick: 0,
   blockedTaskIds: new Set(),
-  askLog: [],
+  askLog: loadAskLog(),
+  askDraft: null,
 
-  appendAsk: (entry: AskEntry) => set((st) => ({ askLog: [...st.askLog, entry] })),
+  appendAsk: (entry: AskEntry) =>
+    set((st) => {
+      const askLog = [...st.askLog, entry];
+      saveAskLog(askLog);
+      return { askLog };
+    }),
+
+  resolveAsk: (id: string, text: string, actions?: AssistantAction[]) =>
+    set((st) => {
+      const askLog = st.askLog.map((e) =>
+        e.id === id ? { ...e, text, actions, pending: false } : e,
+      );
+      saveAskLog(askLog);
+      return { askLog };
+    }),
+
+  setAskDraft: (askDraft: string | null) => set({ askDraft }),
 
   loadPresets: async () => {
     const presets = await getPresets();
@@ -447,6 +507,25 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
       if (event.status === 'completed') notify(title, '일을 다 끝냈어요');
       else if (event.status === 'failed') notify(title, '일이 실패했어요 — 확인해 주세요');
       // 'cancelled' isn't notified — the owner just clicked cancel themselves.
+
+      // M25: the assistant says something itself when work needs the owner,
+      // instead of waiting to be asked. The briefing already greets on
+      // arrival, but a task that dies at 3am while the tab sits open produced
+      // nothing in the one place the owner is actually looking — the
+      // conversation. Written from the event, with no model call: it costs
+      // nothing, it works while the quota window is spent, and it cannot
+      // invent a reason it doesn't have.
+      if (event.status === 'failed' || event.status === 'needs-review') {
+        get().appendAsk({
+          id: crypto.randomUUID(),
+          at: new Date().toISOString(),
+          role: 'assistant',
+          text:
+            event.status === 'failed'
+              ? `「${shortTask(title)}」가 멈췄어요. 왜 그런지 물어보시면 기록을 보고 알려드릴게요.`
+              : `「${shortTask(title)}」는 다 만들었는데 팀장이 수정을 요구했어요. 뭐라고 했는지 물어보세요.`,
+        });
+      }
     } else if (event.type === 'auth-error') {
       notify('로그인이 풀렸어요', '다시 열쇠를 발급받아야 이어서 할 수 있어요');
     }

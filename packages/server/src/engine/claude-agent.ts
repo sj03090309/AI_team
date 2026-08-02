@@ -397,6 +397,27 @@ function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
     };
   }
 
+  // Test hook: a canned assistant reply. The assistant's value is the whole
+  // chain — parse the proposals out, check each against real rows, rewrite the
+  // labels — and none of that is exercised by a fake that answers "[fake
+  // assistant]". This lets a test hand it a reply containing real ids and
+  // assert on what comes out the far end.
+  const cannedAssistant = process.env.AITEAM_TEST_ASSISTANT_TEXT;
+  if (cannedAssistant && params.stage === 'assistant') {
+    return {
+      text: cannedAssistant,
+      usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 },
+      totalCostUsd: 0,
+      rateLimit: { status: 'allowed', resetsAt: null },
+      authError: false,
+      isError: false,
+      cancelled: false,
+      transientError: false,
+      maxTurnsReached: false,
+      errorDetail: null,
+    };
+  }
+
   // Test hook: fake CEO verdict that files backlog items.
   if (process.env.AITEAM_TEST_CEO_ITEMS === '1' && params.stage === 'ceo') {
     writeFileSync(join(params.cwd, 'ceo.txt'), 'verdict\n');

@@ -6,6 +6,12 @@
       "runtimeExecutable": "pnpm",
       "runtimeArgs": ["--filter", "@aiteam/web", "dev"],
       "port": 5173
+    },
+    {
+      "name": "web-preview",
+      "runtimeExecutable": "env",
+      "runtimeArgs": ["PORT=8787", "WEB_PORT=5199", "pnpm", "--filter", "@aiteam/web", "dev"],
+      "port": 5199
     }
   ]
 }

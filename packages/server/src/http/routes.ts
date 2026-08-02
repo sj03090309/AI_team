@@ -138,11 +138,18 @@ const updateTaskBodySchema = z.object({
   prompt: z.string().min(1).optional(),
 });
 
-/** One question for the assistant, plus enough thread to follow along. */
+/**
+ * One question for the assistant, plus enough thread to follow along.
+ *
+ * Every field is bounded, including each turn of the thread (M22). The count
+ * was capped but the size was not, and the thread is replayed into the prompt
+ * on every turn — so twenty unbounded strings meant one client could make a
+ * single question cost arbitrarily much of the window the queue runs on.
+ */
 const askBodySchema = z.object({
   message: z.string().min(1, '무엇을 물어볼지 적어주세요').max(2000),
   history: z
-    .array(z.object({ role: z.enum(['you', 'assistant']), text: z.string() }))
+    .array(z.object({ role: z.enum(['you', 'assistant']), text: z.string().max(2000) }))
     .max(20)
     .optional(),
 });

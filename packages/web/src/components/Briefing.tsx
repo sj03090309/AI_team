@@ -44,12 +44,16 @@ function ActionGroup({
   hint,
   items,
   tone,
+  ask,
 }: {
   label: string;
   hint: string;
   items: BriefingItem[];
   tone: 'warn' | 'danger' | 'ok';
+  /** What to put in the assistant's box when the owner wants to know more. */
+  ask: (item: BriefingItem) => string;
 }) {
+  const setAskDraft = useRunStore((s) => s.setAskDraft);
   if (items.length === 0) return null;
   const color = tone === 'danger' ? 'var(--danger)' : tone === 'ok' ? 'var(--ok)' : 'var(--warn)';
 
@@ -83,6 +87,18 @@ function ActionGroup({
                 {it.reason}
               </p>
             )}
+            {/* The report says what happened; only the assistant can say why.
+                Until M25 the two lived on the same screen with nothing joining
+                them, so "왜?" meant retyping the task's name into the chat box
+                by hand. This drops the question in the composer — unsent, so
+                the owner still decides. */}
+            <button
+              type="button"
+              className="btn-quiet mt-0.5 text-[11.5px]"
+              onClick={() => setAskDraft(ask(it))}
+            >
+              비서에게 물어보기
+            </button>
           </li>
         ))}
         {items.length > 4 && (
@@ -175,24 +191,28 @@ export function Briefing() {
             hint="다 만들었는데 팀장이 수정을 요구했어요"
             items={needsYou.needsReview}
             tone="warn"
+            ask={(it) => `"${it.title}" 팀장이 뭐라고 했어?`}
           />
           <ActionGroup
             label="실패"
             hint="멈췄어요 — 다시 시도하거나 지워주세요"
             items={needsYou.failed}
             tone="danger"
+            ask={(it) => `"${it.title}" 왜 실패했어?`}
           />
           <ActionGroup
             label="대기 중"
             hint="앞 작업이 실패해서 멈춰 있어요"
             items={needsYou.blocked}
             tone="warn"
+            ask={(it) => `"${it.title}" 뭐 때문에 못 하고 있어?`}
           />
           <ActionGroup
             label="반영만 하면 돼요"
             hint="검토까지 끝나서 올릴 준비가 됐어요"
             items={needsYou.readyToMerge}
             tone="ok"
+            ask={(it) => `"${it.title}" 뭘 바꾼 거야?`}
           />
         </div>
       )}

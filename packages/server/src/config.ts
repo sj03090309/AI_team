@@ -89,6 +89,24 @@ export const config = {
   dbPath: process.env.DB_PATH ?? './data/aiteam.db',
   defaultTokenBudget: requireEnvNumber('DEFAULT_TOKEN_BUDGET', 200_000),
   /**
+   * Ceiling on what the assistant may spend per rate-limit window (M22).
+   *
+   * Every question is a model call booked against the same window the queue
+   * draws from, and the queue is the reason this app exists — waking up to
+   * "밤새 아무것도 못 했어요, 대신 채팅은 많이 했어요" would be the worst
+   * possible trade. The burst limiter already stops a runaway from asking 500
+   * times a minute, but it counts *questions*, and questions are not all the
+   * same size; only tokens are.
+   *
+   * One task's default budget is the line: whatever goes wrong with the
+   * assistant, at most one task's worth of the window is lost, and the rest of
+   * the night still belongs to the work.
+   */
+  assistantWindowTokenBudget: requireEnvNumber(
+    'ASSISTANT_TOKEN_BUDGET',
+    requireEnvNumber('DEFAULT_TOKEN_BUDGET', 200_000),
+  ),
+  /**
    * How many DISTINCT workspaces the scheduler may run at once (M12).
    *
    * Previously hardcoded to 1 system-wide via db/runs.findActiveRun() — a

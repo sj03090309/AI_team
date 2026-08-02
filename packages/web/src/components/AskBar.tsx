@@ -1,8 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   askAssistant,
   cancelTask,
   createTask,
+  mergeRunPr,
+  queueBacklogItem,
   retryTask,
   type AssistantAction,
   type AskTurn,
@@ -25,6 +27,97 @@ import { useRunStore, type AskEntry } from '../store/runStore';
 
 const SUGGESTIONS = ['지금 상황 어때?', '뭘 봐줘야 해?', '어제 뭐 했어?'];
 
+/**
+ * One proposal, showing what it does before it is clicked (M21).
+ *
+ * The button used to be the whole card: "aiteam에 맡기기", with the instruction
+ * that would actually be handed to the team hidden in a `title` tooltip nobody
+ * reads. That made this the softest spot in the assistant. The folder is
+ * checked against folders the owner really uses, but the *instruction* is
+ * whatever the model wrote, and the model reads lessons, backlog notes and
+ * failure reasons — all written by agents out of whatever sat inside some
+ * repository. A poisoned line can therefore reach a legitimate folder with an
+ * illegitimate payload, and the owner clicks it because it is their assistant
+ * asking.
+ *
+ * So the payload is on screen, verbatim, framed as a quote rather than as
+ * chrome: it is the model's words, not the app's. Reading it is now the
+ * default rather than an extra step, which is the only thing that makes the
+ * click meaningful.
+ */
+function ProposalCard({
+  action,
+  done,
+  busy,
+  disabled,
+  onRun,
+}: {
+  action: AssistantAction;
+  done: boolean;
+  busy: boolean;
+  disabled: boolean;
+  onRun: () => void;
+}) {
+  if (done) {
+    return (
+      <p className="text-[12.5px]" style={{ color: 'var(--ok)' }}>
+        ✓ {action.label} — 처리했어요
+      </p>
+    );
+  }
+
+  // A queue payload is the model's own words verbatim; a promote preview is
+  // the team's. Both get quoted rather than presented as the app speaking.
+  const quoted = action.kind === 'queue' || action.kind === 'promote';
+  // Merging pushes commits onto the branch the owner shares with everyone
+  // else. Every other proposal here stays inside this machine and can be
+  // undone by queueing something else; this one leaves and does not come back,
+  // so it says so before it is pressed rather than after.
+  const leavesTheMachine = action.kind === 'merge';
+
+  return (
+    <div
+      className="px-3 py-2.5"
+      style={{
+        borderRadius: 'var(--r-sm)',
+        border: `1px solid ${leavesTheMachine ? 'var(--warn)' : 'var(--line)'}`,
+        background: leavesTheMachine ? 'var(--warn-dim)' : 'var(--surface-1)',
+      }}
+    >
+      <p
+        className="text-[11.5px] font-medium"
+        style={{ color: leavesTheMachine ? 'var(--warn)' : 'var(--text-3)' }}
+      >
+        {action.kind === 'queue'
+          ? '팀에게 이렇게 전달돼요'
+          : leavesTheMachine
+            ? '되돌리기 어려운 작업이에요'
+            : '이걸 하게 돼요'}
+      </p>
+
+      <p
+        className="mt-1 whitespace-pre-wrap break-words text-[12.5px] leading-relaxed"
+        style={{
+          color: 'var(--text-2)',
+          ...(quoted ? { borderLeft: '2px solid var(--accent-ring)', paddingLeft: 8 } : null),
+        }}
+      >
+        {action.detail}
+      </p>
+
+      <button
+        type="button"
+        className="btn-primary mt-2.5 px-3 py-1.5 text-[13px]"
+        style={{ minHeight: 32 }}
+        onClick={onRun}
+        disabled={disabled}
+      >
+        {busy ? '…' : action.label}
+      </button>
+    </div>
+  );
+}
+
 /** One turn in the thread — the owner's on the right, the assistant's on the left. */
 export function AskMessage({ entry }: { entry: AskEntry }) {
   const loadTasks = useRunStore((s) => s.loadTasks);
@@ -41,6 +134,10 @@ export function AskMessage({ entry }: { entry: AskEntry }) {
         await retryTask(action.taskId);
       } else if (action.kind === 'cancel' && action.taskId) {
         await cancelTask(action.taskId);
+      } else if (action.kind === 'merge' && action.runId) {
+        await mergeRunPr(action.runId);
+      } else if (action.kind === 'promote' && action.backlogItemId) {
+        await queueBacklogItem(action.backlogItemId);
       }
       setDoneIdx((prev) => new Set(prev).add(index));
       await loadTasks();
@@ -107,35 +204,20 @@ export function AskMessage({ entry }: { entry: AskEntry }) {
             {entry.text}
           </p>
 
-          {/* Proposals. The label says what will happen, and once it has
-              happened the button stops being a button. */}
+          {/* Proposals. Each shows what it will do *before* it is clicked —
+              see ProposalCard. Once it has happened it stops being a button. */}
           {entry.actions && entry.actions.length > 0 && (
-            <div className="mt-2.5 flex flex-wrap gap-2">
-              {entry.actions.map((a, i) =>
-                doneIdx.has(i) ? (
-                  <span key={i} className="text-[12.5px]" style={{ color: 'var(--ok)' }}>
-                    ✓ {a.label} 완료
-                  </span>
-                ) : (
-                  <button
-                    key={i}
-                    type="button"
-                    className="btn-primary px-3 py-1.5 text-[13px]"
-                    style={{ minHeight: 32 }}
-                    onClick={() => run(a, i)}
-                    disabled={busy !== null}
-                    title={
-                      a.kind === 'queue'
-                        ? a.prompt
-                        : a.kind === 'cancel'
-                          ? '지금 하는 일을 멈춰요'
-                          : '멈춘 지점부터 이어서 다시 해요'
-                    }
-                  >
-                    {busy === i ? '…' : a.label}
-                  </button>
-                ),
-              )}
+            <div className="mt-3 flex flex-col gap-2">
+              {entry.actions.map((a, i) => (
+                <ProposalCard
+                  key={i}
+                  action={a}
+                  done={doneIdx.has(i)}
+                  busy={busy === i}
+                  disabled={busy !== null}
+                  onRun={() => run(a, i)}
+                />
+              ))}
             </div>
           )}
         </div>
@@ -148,8 +230,23 @@ export function AskMessage({ entry }: { entry: AskEntry }) {
 export function AskBar() {
   const askLog = useRunStore((s) => s.askLog);
   const appendAsk = useRunStore((s) => s.appendAsk);
+  const resolveAsk = useRunStore((s) => s.resolveAsk);
+  const askDraft = useRunStore((s) => s.askDraft);
+  const setAskDraft = useRunStore((s) => s.setAskDraft);
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  // The briefing hands a question over here rather than sending it (M25). The
+  // owner sees what is about to be asked and can change it — a report that
+  // silently spends a model call on their behalf would be a different, worse
+  // thing than a report with a shortcut on it.
+  useEffect(() => {
+    if (askDraft == null) return;
+    setText(askDraft);
+    setAskDraft(null);
+    inputRef.current?.focus();
+  }, [askDraft, setAskDraft]);
 
   async function send(message: string) {
     const msg = message.trim();
@@ -176,24 +273,15 @@ export function AskBar() {
 
     try {
       const reply = await askAssistant(msg, history);
-      replacePending(placeholderId, reply.text, reply.actions);
+      resolveAsk(placeholderId, reply.text, reply.actions);
     } catch (err) {
-      replacePending(
+      resolveAsk(
         placeholderId,
         `답을 가져오지 못했어요: ${err instanceof Error ? err.message : String(err)}`,
       );
     } finally {
       setSending(false);
     }
-  }
-
-  /** Swaps the "생각하는 중" bubble for the real answer, in place. */
-  function replacePending(id: string, answer: string, actions?: AssistantAction[]) {
-    useRunStore.setState((st) => ({
-      askLog: st.askLog.map((e) =>
-        e.id === id ? { ...e, text: answer, actions, pending: false } : e,
-      ),
-    }));
   }
 
   return (
@@ -218,6 +306,7 @@ export function AskBar() {
 
       <div className="flex items-end gap-2">
         <textarea
+          ref={inputRef}
           className="field max-h-[120px] min-h-[40px] flex-1 resize-none py-2 text-[13.5px]"
           placeholder="물어보거나 시켜보세요 — 예) 왜 실패했어?"
           value={text}

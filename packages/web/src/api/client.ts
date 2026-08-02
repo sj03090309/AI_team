@@ -252,11 +252,21 @@ export interface RoleTrends {
 // --- 비서에게 묻기 (M19) ---
 
 export interface AssistantAction {
-  kind: 'queue' | 'retry' | 'cancel';
+  kind: 'queue' | 'retry' | 'cancel' | 'merge' | 'promote';
   workspacePath?: string;
   prompt?: string;
   taskId?: string;
+  /** 'merge': the run holding the PR, resolved server-side. */
+  runId?: string;
+  /** 'promote': the filed suggestion to turn into a real task. */
+  backlogItemId?: string;
   label: string;
+  /**
+   * What the button actually does, written by the server from real state (M21).
+   * For 'queue' it is the verbatim instruction the team receives. Always shown
+   * — a proposal you can't read before clicking is one you can only trust.
+   */
+  detail: string;
 }
 
 export interface AssistantReply {
