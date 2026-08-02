@@ -9,7 +9,12 @@
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r --if-present test",
-    "start": "pnpm build && pnpm --filter @aiteam/server exec tsx src/index.ts"
+    "start": "pnpm build && pnpm --filter @aiteam/server exec tsx src/index.ts",
+    "up": "./scripts/aiteam.sh start",
+    "down": "./scripts/aiteam.sh stop",
+    "reup": "./scripts/aiteam.sh restart",
+    "status": "./scripts/aiteam.sh status",
+    "logs": "./scripts/aiteam.sh logs"
   },
   "devDependencies": {
     "concurrently": "^9.1.0",

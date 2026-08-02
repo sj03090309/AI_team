@@ -1,0 +1,214 @@
+#!/usr/bin/env bash
+#
+# 나의 AI 개발팀 — 켜고 끄는 스크립트.
+#
+# 이 프로그램은 두 가지 방식으로 돌 수 있고, 둘을 헷갈리면 "분명 재시작했는데
+# 코드가 안 바뀐" 상태에 빠진다. 실제로 그 일이 다섯 시간 반 동안 벌어졌다.
+#
+# 1. **서비스로 (scripts/install-service.sh가 등록)** — launchd가 관리한다.
+#    로그인할 때 자동으로 켜지고, 죽으면 되살린다. 그래서 `kill`은 소용이 없고
+#    (죽이면 macOS가 다시 띄운다) Ctrl+C가 닿을 터미널도 없다. 유일하게 통하는
+#    건 launchctl이다. 소스를 시작 시점에 한 번만 읽으므로, 코드를 고쳤으면
+#    **다시 시작해야** 반영된다 — 이게 그 다섯 시간의 정체였다.
+#
+# 2. **개발 모드 (`pnpm dev`)** — 파일이 바뀌면 알아서 다시 뜬다. 대신
+#    concurrently와 tsx watch라는 감시자가 붙는데, 이들은 아무 포트도 안 잡는다.
+#    포트 점유자만 죽이면 감시자가 살아남아 곧바로 서버를 다시 띄우므로, 껐다고
+#    말해놓고 몇 초 뒤 되살아난다.
+#
+# 그래서 이 스크립트는 둘 다 안다: 서비스면 launchctl로, 개발 모드면 감시자까지
+# 찾아서 정리한다.
+
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT" || exit 1
+
+# 포트는 .env를 따른다 (서버와 웹이 같은 값을 공유 — packages/web/vite.config.ts).
+[ -f .env ] && set -a && . ./.env 2>/dev/null && set +a
+API_PORT="${PORT:-8787}"
+WEB_PORT="${WEB_PORT:-5173}"
+
+SERVICE_LABEL="com.aiteam.runner"
+PLIST="$HOME/Library/LaunchAgents/$SERVICE_LABEL.plist"
+LOG_FILE="$ROOT/data/service.log"
+DEV_LOG="$ROOT/data/dev.log"
+URL="http://aiteam.localhost:${API_PORT}/"
+
+bold() { printf '\033[1m%s\033[0m\n' "$1"; }
+ok()   { printf '\033[32m%s\033[0m\n' "$1"; }
+warn() { printf '\033[33m%s\033[0m\n' "$1"; }
+err()  { printf '\033[31m%s\033[0m\n' "$1"; }
+
+service_installed() { [ -f "$PLIST" ]; }
+service_loaded()    { launchctl list 2>/dev/null | grep -q "[[:space:]]$SERVICE_LABEL$"; }
+
+pids_on_port() { lsof -nP -tiTCP:"$1" -sTCP:LISTEN 2>/dev/null | sort -u; }
+running() { [ -n "$(pids_on_port "$API_PORT")" ]; }
+
+# 이 저장소에 속한 개발 프로세스들 — 포트를 쥐고 있든 아니든.
+#
+# 두 조건을 모두 만족해야 대상이다: node 계열이면서, 명령줄에 이 저장소 경로나
+# 워크스페이스 이름이 들어 있을 것. 둘 중 하나만 보면 이 컴퓨터의 무관한 node
+# 프로세스까지 휩쓸 수 있다.
+dev_pids() {
+  ps -eo pid=,command= 2>/dev/null | awk -v root="$ROOT" -v me="$$" -v parent="$PPID" '
+    $1 == me || $1 == parent || $1 <= 1 { next }
+    $0 !~ /node|pnpm|tsx|vite|concurrently|esbuild/ { next }
+    $0 ~ /@aiteam\/(server|web|shared)/ || index($0, root) > 0 { print $1 }
+  ' | sort -un
+}
+
+all_targets() {
+  printf '%s\n%s\n%s\n' "$(dev_pids)" "$(pids_on_port "$API_PORT")" "$(pids_on_port "$WEB_PORT")" \
+    | grep -E '^[0-9]+$' | sort -un
+}
+
+# ── 끄기 ────────────────────────────────────────────────────────────────────
+stop_all() {
+  local did=1
+
+  # 서비스가 먼저다. 이걸 안 내리면 아래에서 아무리 죽여도 launchd가 되살린다.
+  if service_installed && service_loaded; then
+    launchctl unload "$PLIST" 2>/dev/null
+    did=0
+  fi
+
+  local targets
+  targets="$(all_targets)"
+  if [ -n "$targets" ]; then
+    did=0
+    # shellcheck disable=SC2086
+    kill -TERM $targets 2>/dev/null
+  fi
+
+  [ "$did" -ne 0 ] && return 1
+
+  # 감시자가 먼저 죽어야 자식이 안 되살아나므로 매번 목록을 다시 만든다.
+  for _ in $(seq 1 12); do
+    sleep 0.5
+    local left
+    left="$(all_targets)"
+    [ -z "$left" ] && return 0
+    # shellcheck disable=SC2086
+    kill -TERM $left 2>/dev/null
+  done
+
+  local stubborn
+  stubborn="$(all_targets)"
+  # shellcheck disable=SC2086
+  [ -n "$stubborn" ] && kill -KILL $stubborn 2>/dev/null
+  sleep 1
+  return 0
+}
+
+# ── 뜰 때까지 기다리기 ──────────────────────────────────────────────────────
+wait_up() {
+  local log="$1"
+  for _ in $(seq 1 90); do
+    if running; then
+      echo
+      ok "켜졌어요."
+      bold "  $URL"
+      echo "  기록: $log"
+      command -v open >/dev/null && open "$URL" 2>/dev/null
+      return 0
+    fi
+    printf '.'
+    sleep 1
+  done
+  echo
+  err "90초 안에 안 떴어요. 마지막 기록:"
+  tail -n 20 "$log" 2>/dev/null | sed 's/^/  /'
+  return 1
+}
+
+# ── 켜기 ────────────────────────────────────────────────────────────────────
+start() {
+  mkdir -p "$ROOT/data"
+
+  if running; then
+    warn "이미 켜져 있어요."
+    bold "  $URL"
+    echo "  코드를 고쳤다면 restart 를 쓰세요 (그래야 새 코드로 바뀝니다)."
+    return 0
+  fi
+
+  if service_installed; then
+    printf '서비스를 켜는 중… '
+    launchctl load "$PLIST" 2>/dev/null
+    wait_up "$LOG_FILE"
+    return $?
+  fi
+
+  # 서비스가 없으면 개발 모드로. 파일이 바뀌면 알아서 다시 뜬다.
+  printf '개발 모드로 켜는 중… '
+  ( exec pnpm dev >>"$DEV_LOG" 2>&1 ) &
+  wait_up "$DEV_LOG"
+}
+
+# ── 새 코드로 다시 켜기 ─────────────────────────────────────────────────────
+# 서비스는 시작할 때 소스를 한 번 읽고, 화면은 빌드해 둔 파일을 내보낸다.
+# 그래서 "다시 켜기"에는 빌드가 반드시 들어가야 한다 — 이게 빠지면 껐다 켜도
+# 예전 화면이 그대로 나오고, 사람은 자기가 뭘 잘못했나 찾게 된다.
+restart() {
+  stop_all >/dev/null
+
+  if service_installed; then
+    printf '새 코드를 준비하는 중… '
+    if ! pnpm build >>"$LOG_FILE" 2>&1; then
+      echo
+      err "빌드에 실패해서 켜지 않았어요. 예전 코드가 그대로 남아 있습니다."
+      tail -n 20 "$LOG_FILE" 2>/dev/null | sed 's/^/  /'
+      return 1
+    fi
+    ok '완료'
+  fi
+
+  start
+}
+
+status() {
+  local api web
+  api="$(pids_on_port "$API_PORT")"
+  web="$(pids_on_port "$WEB_PORT")"
+
+  if service_installed; then
+    if service_loaded; then
+      echo "방식: 서비스 (로그인하면 자동으로 켜지고, 죽어도 되살아나요)"
+    else
+      echo "방식: 서비스 — 등록돼 있지만 지금은 꺼둔 상태"
+    fi
+  else
+    echo "방식: 개발 모드 (서비스 등록 안 됨)"
+  fi
+
+  if [ -z "$api" ] && [ -z "$web" ]; then
+    echo "꺼져 있어요."
+    return 1
+  fi
+
+  ok "켜져 있어요."
+  bold "  $URL"
+  [ -n "$api" ] && echo "  서버(:$API_PORT) PID $(echo "$api" | tr '\n' ' ')"
+  [ -n "$web" ] && echo "  화면(:$WEB_PORT) PID $(echo "$web" | tr '\n' ' ')"
+  [ -z "$api" ] && warn "  서버가 안 떠 있어요 — restart 를 권합니다."
+  return 0
+}
+
+case "${1:-start}" in
+  start)   start ;;
+  stop)    if stop_all; then ok "껐어요."; else echo "안 켜져 있었어요."; fi ;;
+  restart) restart ;;
+  status)  status ;;
+  logs)    tail -n 100 -f "$([ -f "$LOG_FILE" ] && echo "$LOG_FILE" || echo "$DEV_LOG")" ;;
+  *)
+    echo "쓰는 법: $0 [start|stop|restart|status|logs]"
+    echo "  start   켜기"
+    echo "  stop    끄기 (서비스면 자동 재시작도 함께 멈춤)"
+    echo "  restart 새 코드로 다시 켜기 — 코드를 고쳤으면 이걸 쓰세요"
+    echo "  status  지금 어떤 상태인지"
+    echo "  logs    기록 보기"
+    exit 1
+    ;;
+esac
