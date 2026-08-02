@@ -44,6 +44,7 @@ import { getOwnerPrinciples, saveOwnerPrinciples } from '../owner/profile.js';
 import { getLessons } from '../owner/lessons.js';
 import { listAllTrends } from '../owner/trends.js';
 import { buildBriefing } from '../briefing/index.js';
+import { askAssistant } from '../assistant/index.js';
 import { deleteBranch, mergePullRequest, parseOrigin } from '../git/github.js';
 import { discoverWorkspaces } from '../workspaces/discover.js';
 import { checkDeletable, folderNameOf, githubUrlOf, moveToTrash } from '../workspaces/remove.js';
@@ -135,6 +136,15 @@ const updateTaskBodySchema = z.object({
    * git history it produced, so changing it would make the record lie.
    */
   prompt: z.string().min(1).optional(),
+});
+
+/** One question for the assistant, plus enough thread to follow along. */
+const askBodySchema = z.object({
+  message: z.string().min(1, '무엇을 물어볼지 적어주세요').max(2000),
+  history: z
+    .array(z.object({ role: z.enum(['you', 'assistant']), text: z.string() }))
+    .max(20)
+    .optional(),
 });
 
 /** Several tasks queued from one paste — see POST /api/tasks/batch. */
@@ -706,6 +716,23 @@ export function registerHttpRoutes(app: FastifyInstance): void {
     const { since } = request.query as { since?: string };
     const from = since && !Number.isNaN(Date.parse(since)) ? since : null;
     return buildBriefing(from);
+  });
+
+  /**
+   * Ask the assistant something (M19). It answers from stored state and may
+   * propose actions, but never performs them — the returned `actions` become
+   * buttons the owner clicks, which then hit the ordinary write endpoints.
+   */
+  app.post('/api/ask', async (request, reply) => {
+    const parsed = askBodySchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'Invalid request body', issues: parsed.error.issues });
+    }
+    try {
+      return await askAssistant(parsed.data.message, parsed.data.history ?? []);
+    } catch (err) {
+      return reply.code(502).send({ error: err instanceof Error ? err.message : String(err) });
+    }
   });
 
   app.get('/api/trends', async () => {

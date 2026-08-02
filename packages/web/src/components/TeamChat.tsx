@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Artifact, DiffPayload } from '@aiteam/shared';
 import { personaFor, roleKo } from '../agents';
-import { useRunStore } from '../store/runStore';
+import { useRunStore, type AskEntry } from '../store/runStore';
+import { AskBar, AskMessage } from './AskBar';
 
 type ChatItem =
   | { kind: 'agent'; id: string; at: string; artifact: Artifact }
-  | { kind: 'system'; id: string; at: string; icon: string; text: string };
+  | { kind: 'system'; id: string; at: string; icon: string; text: string }
+  | { kind: 'ask'; id: string; at: string; entry: AskEntry };
 
 /** Artifact types whose payload is a git diff — all of them render the patch. */
 const CODE_ARTIFACT_TYPES = new Set(['diff', 'ui-diff', 'rework']);
@@ -39,16 +41,22 @@ export function TeamChat() {
   const artifacts = useRunStore((s) => s.artifacts);
   const log = useRunStore((s) => s.activityLog);
   const stages = useRunStore((s) => s.stages);
+  const askLog = useRunStore((s) => s.askLog);
   const [openId, setOpenId] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
+  // Three sources, one timeline: the agents' hand-offs, the system's own
+  // notes, and the owner's conversation with the assistant. Keeping the ask
+  // thread in a separate box would have meant two places to look for "what
+  // is going on", which is the problem this column exists to solve.
   const items: ChatItem[] = useMemo(
     () =>
       [
         ...artifacts.map((a) => ({ kind: 'agent' as const, id: a.id, at: a.createdAt, artifact: a })),
         ...log.map((l) => ({ kind: 'system' as const, id: l.id, at: l.at, icon: l.icon, text: l.text })),
+        ...askLog.map((e) => ({ kind: 'ask' as const, id: e.id, at: e.at, entry: e })),
       ].sort((a, b) => a.at.localeCompare(b.at)),
-    [artifacts, log],
+    [artifacts, log, askLog],
   );
 
   useEffect(() => {
@@ -66,7 +74,10 @@ export function TeamChat() {
   return (
     <section className="panel flex h-full min-h-[340px] flex-col">
       <div className="panel-head">
-        <h2 className="h-title">팀 대화</h2>
+        <div className="min-w-0">
+          <h2 className="h-title">팀 대화</h2>
+          <p className="h-sub">팀이 주고받는 이야기 · 아래에서 물어보거나 시킬 수 있어요</p>
+        </div>
         {items.length > 0 && <span className="chip nums">{items.length}</span>}
       </div>
 
@@ -79,15 +90,17 @@ export function TeamChat() {
             아직 조용해요
           </p>
           <p className="mt-1 text-[12.5px] leading-relaxed" style={{ color: 'var(--text-3)' }}>
-            일이 시작되면 팀원들이 주고받는
+            일이 시작되면 팀원들이 주고받는 이야기가 올라와요.
             <br />
-            이야기가 여기에 바로바로 올라와요.
+            그 전에도 아래에서 물어보실 수 있어요.
           </p>
         </div>
       ) : (
         <div ref={scrollRef} className="flex flex-1 flex-col gap-3 overflow-y-auto px-4 py-4">
           {items.map((item) =>
-            item.kind === 'system' ? (
+            item.kind === 'ask' ? (
+              <AskMessage key={item.id} entry={item.entry} />
+            ) : item.kind === 'system' ? (
               /* System lines are dividers, not messages — centred, quiet, and
                  with a hairline so they read as a break in the conversation. */
               <div key={item.id} className="flex items-center gap-2.5 py-0.5">
@@ -113,6 +126,10 @@ export function TeamChat() {
           )}
         </div>
       )}
+
+      {/* Pinned to the bottom of the column: the same place the conversation
+          is read is the place it can be joined. */}
+      <AskBar />
     </section>
   );
 }

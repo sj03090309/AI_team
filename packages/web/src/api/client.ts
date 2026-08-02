@@ -249,6 +249,42 @@ export interface RoleTrends {
   studiedAt: string;
 }
 
+// --- 비서에게 묻기 (M19) ---
+
+export interface AssistantAction {
+  kind: 'queue' | 'retry';
+  workspacePath?: string;
+  prompt?: string;
+  taskId?: string;
+  label: string;
+}
+
+export interface AssistantReply {
+  text: string;
+  /** Proposals, not results — the owner clicks to actually run them. */
+  actions: AssistantAction[];
+  /** True when the answer came from stored state instead of a model call. */
+  offline?: boolean;
+}
+
+export interface AskTurn {
+  role: 'you' | 'assistant';
+  text: string;
+}
+
+/** POST /api/ask — costs a small model call, so only on an explicit question. */
+export async function askAssistant(message: string, history: AskTurn[]): Promise<AssistantReply> {
+  const res = await fetch(`${API_BASE}/ask`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ message, history }),
+  });
+  if (!res.ok) {
+    throw new Error(await parseErrorMessage(res, `Failed to ask (HTTP ${res.status})`));
+  }
+  return (await res.json()) as AssistantReply;
+}
+
 // --- 브리핑: 없는 동안 있었던 일 (M18) ---
 
 export interface BriefingItem {

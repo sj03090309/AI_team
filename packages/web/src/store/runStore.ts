@@ -6,6 +6,7 @@ import {
   getQuota,
   getRun,
   getTasks,
+  type AssistantAction,
   type PresetSummary,
 } from '../api/client';
 import { roleKo } from '../agents';
@@ -67,6 +68,14 @@ interface RunStoreState {
    * folder failed (M17). Derived server-side and refetched with the list.
    */
   blockedTaskIds: Set<string>;
+  /**
+   * The owner's own conversation with the assistant (M19). Kept in the store
+   * so it merges into the team chat chronologically — one surface where the
+   * agents report and the owner can ask, rather than a second chat box.
+   * Not persisted: a thread about "왜 3번이 실패했어?" is about right now.
+   */
+  askLog: AskEntry[];
+  appendAsk: (entry: AskEntry) => void;
 
   loadPresets: () => Promise<void>;
   loadTasks: () => Promise<void>;
@@ -201,6 +210,18 @@ function setTasksIfChanged(
   });
 }
 
+/** One turn of the owner↔assistant conversation (M19). */
+export interface AskEntry {
+  id: string;
+  at: string;
+  role: 'you' | 'assistant';
+  text: string;
+  /** Assistant turns only: proposals the owner can commit with a click. */
+  actions?: AssistantAction[];
+  /** Assistant turns only: true while the answer is still being written. */
+  pending?: boolean;
+}
+
 /** One human-readable line in the live activity feed (the side "진행 상황" panel). */
 export interface ActivityEntry {
   id: string;
@@ -272,6 +293,9 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
   hydrated: false,
   studyTick: 0,
   blockedTaskIds: new Set(),
+  askLog: [],
+
+  appendAsk: (entry: AskEntry) => set((st) => ({ askLog: [...st.askLog, entry] })),
 
   loadPresets: async () => {
     const presets = await getPresets();
