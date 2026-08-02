@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { connectWs } from './api/ws';
 import { Backlog } from './components/Backlog';
+import { Briefing } from './components/Briefing';
 import { CharacterOffice } from './components/CharacterOffice';
 import { Overview } from './components/Overview';
 import { StatusBar } from './components/StatusBar';
@@ -71,6 +72,9 @@ export function App() {
         <div className="flex min-w-0 flex-col gap-5">
           {/* Numbers first: "is it working, is anything stuck?" is the question
               this page is opened to answer. */}
+          {/* Leads the page when there is something to say: what happened and
+              what needs the owner. Renders nothing on a quiet, idle visit. */}
+          <Briefing />
           <Overview />
           <CharacterOffice />
           <StatusBar />

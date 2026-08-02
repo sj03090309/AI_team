@@ -249,6 +249,44 @@ export interface RoleTrends {
   studiedAt: string;
 }
 
+// --- 브리핑: 없는 동안 있었던 일 (M18) ---
+
+export interface BriefingItem {
+  taskId: string;
+  title: string;
+  workspace: string;
+  reason: string | null;
+}
+
+export interface Briefing {
+  since: string | null;
+  generatedAt: string;
+  needsYou: {
+    needsReview: BriefingItem[];
+    failed: BriefingItem[];
+    blocked: BriefingItem[];
+    readyToMerge: BriefingItem[];
+  };
+  done: BriefingItem[];
+  now: {
+    running: BriefingItem[];
+    waiting: number;
+    sleeping: boolean;
+    sleepUntil: string | null;
+    windowTokensUsed: number;
+  };
+  grew: { newLessons: number; repeatedLessons: number; studiedRoles: string[] };
+  suggestions: number;
+}
+
+/** GET /api/briefing — assembled from stored state, so it costs nothing to ask. */
+export async function getBriefing(since: string | null): Promise<Briefing> {
+  const qs = since ? `?since=${encodeURIComponent(since)}` : '';
+  const res = await fetch(`${API_BASE}/briefing${qs}`);
+  if (!res.ok) throw new Error(`Failed to fetch briefing (HTTP ${res.status})`);
+  return (await res.json()) as Briefing;
+}
+
 /** GET /api/trends — what each teammate concluded while idle, newest first. */
 export async function getTrends(): Promise<RoleTrends[]> {
   const res = await fetch(`${API_BASE}/trends`);

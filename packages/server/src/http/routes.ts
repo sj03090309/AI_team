@@ -43,6 +43,7 @@ import { listPresets, resolvePreset } from '../presets/index.js';
 import { getOwnerPrinciples, saveOwnerPrinciples } from '../owner/profile.js';
 import { getLessons } from '../owner/lessons.js';
 import { listAllTrends } from '../owner/trends.js';
+import { buildBriefing } from '../briefing/index.js';
 import { deleteBranch, mergePullRequest, parseOrigin } from '../git/github.js';
 import { discoverWorkspaces } from '../workspaces/discover.js';
 import { checkDeletable, folderNameOf, githubUrlOf, moveToTrash } from '../workspaces/remove.js';
@@ -696,6 +697,17 @@ export function registerHttpRoutes(app: FastifyInstance): void {
    * What each teammate concluded about their own field during idle time
    * (M16). Grouped by role, newest study first — see owner/trends.ts.
    */
+  /**
+   * "없는 동안 이런 일이 있었습니다" (M18). `since` is when the owner last
+   * looked — the client keeps it, because "last looked" is a property of the
+   * browser someone left open, not of the server.
+   */
+  app.get('/api/briefing', async (request) => {
+    const { since } = request.query as { since?: string };
+    const from = since && !Number.isNaN(Date.parse(since)) ? since : null;
+    return buildBriefing(from);
+  });
+
   app.get('/api/trends', async () => {
     return { trends: listAllTrends() };
   });
