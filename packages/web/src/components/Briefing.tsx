@@ -162,7 +162,11 @@ export function Briefing() {
         : `${done.length}개를 끝냈어요`;
 
   return (
-    <section className="panel panel-live flex flex-col gap-4 p-5">
+    // The briefing is the assistant talking, so it gets the HUD treatment the
+    // rest of the page does not: corner brackets and one slow pass of light.
+    // Restricted to this one panel on purpose — on every panel the brackets
+    // would be wallpaper and would stop meaning "this is a readout".
+    <section className="panel panel-live hud hud-scan flex flex-col gap-4 p-5">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h2 className="text-[16px] font-semibold tracking-[-0.01em]" style={{ color: 'var(--text-1)' }}>

@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { connectWs } from './api/ws';
+import { HeaderCore } from './components/AssistantCore';
 import { Backlog } from './components/Backlog';
 import { Briefing } from './components/Briefing';
 import { CharacterOffice } from './components/CharacterOffice';
@@ -44,18 +45,11 @@ export function App() {
         }}
       >
         <div className="mx-auto flex max-w-[1480px] items-center gap-3.5 px-5 py-4 sm:px-8">
-          <div
-            className="flex h-9 w-9 shrink-0 items-center justify-center text-[15px] text-white"
-            style={{
-              borderRadius: 'var(--r-md)',
-              background: 'linear-gradient(160deg, var(--accent-hi), var(--accent))',
-              border: '1px solid rgba(255,255,255,0.2)',
-              boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.3)',
-            }}
-            aria-hidden="true"
-          >
-            ◆
-          </div>
+          {/* The assistant, present in the chrome rather than seated in the
+              office — see components/AssistantCore.tsx. It is also the page's
+              only always-visible status: what it is doing is readable from
+              across the room without parsing a single number. */}
+          <HeaderCore />
           <div className="min-w-0">
             <h1 className="text-[15px] font-semibold tracking-[-0.01em]" style={{ color: 'var(--text-1)' }}>
               나의 AI 개발팀

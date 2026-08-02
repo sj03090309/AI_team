@@ -35,6 +35,16 @@
        which failed even the 3:1 bar non-text UI has to clear. */
     --text-4: #736c8a;
 
+    /* The assistant's own colour (M28).
+       Distinct from --accent on purpose. Violet belongs to the team and to
+       "the next thing to click"; the assistant is neither — it is the program
+       itself answering. Giving it a second hue is what lets the header core,
+       the reply avatar and the assistant's own surfaces read as one presence
+       without competing with every primary button on the page. */
+    --jarvis: #59d3e8;
+    --jarvis-dim: rgba(89, 211, 232, 0.14);
+    --jarvis-ring: rgba(89, 211, 232, 0.4);
+
     /* Accent: reserved for the one action to take next. */
     --accent: #8b7cf6;
     --accent-hi: #a99bff;
@@ -476,3 +486,177 @@
 }
 .anim-backdrop { animation: backdrop-in var(--dur) var(--ease) both; }
 .anim-dialog { animation: dialog-in var(--dur-slow) var(--ease-out-back) both; }
+
+/* ============================================================================
+   비서 코어 (M28)
+   The assistant's face. See components/AssistantCore.tsx for why it exists and
+   why it is not a character in the office.
+
+   Everything here animates `transform` and `opacity` only. This element is on
+   screen every minute the dashboard is open, including all night, so anything
+   that forces layout or paint would be a fan spinning up for decoration.
+   ========================================================================= */
+.core {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+}
+
+/* The glow. A separate layer so it can pulse without touching the rings. */
+.core::before {
+  content: '';
+  position: absolute;
+  inset: -18%;
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--core-glow, var(--jarvis-dim)) 0%, transparent 68%);
+  opacity: 0.9;
+  animation: core-breathe 4.2s var(--ease) infinite;
+}
+
+.core svg {
+  position: relative;
+  overflow: visible;
+}
+.core svg circle,
+.core svg path {
+  fill: none;
+  stroke: var(--core-color, var(--jarvis));
+  stroke-linecap: round;
+  transform-origin: 24px 24px;
+}
+
+.core-ring-outer {
+  stroke-width: 1.25;
+  stroke-dasharray: 3 7;
+  opacity: 0.55;
+  animation: core-spin 14s linear infinite;
+}
+.core-ring-mid path {
+  stroke-width: 2;
+  opacity: 0.85;
+}
+.core-ring-mid {
+  transform-origin: 24px 24px;
+  animation: core-spin-back 9s linear infinite;
+}
+.core-ring-inner {
+  stroke-width: 1;
+  opacity: 0.3;
+}
+/* Scoped through `svg` so it outranks the `.core svg circle { fill: none }`
+   reset above — otherwise the one filled shape in the mark is invisible. */
+.core svg .core-center {
+  fill: var(--core-color, var(--jarvis));
+  stroke: none;
+  opacity: 0.95;
+  animation: core-breathe 4.2s var(--ease) infinite;
+}
+
+@keyframes core-spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes core-spin-back {
+  to { transform: rotate(-360deg); }
+}
+@keyframes core-breathe {
+  0%, 100% { opacity: 0.55; transform: scale(0.94); }
+  50%      { opacity: 1;    transform: scale(1.06); }
+}
+
+/* --- states. Each is a fact from the store, never a mood. --- */
+
+/* Waiting. Slow breath, rings barely moving — present, not busy. */
+.core-idle .core-ring-outer { animation-duration: 26s; }
+.core-idle .core-ring-mid   { animation-duration: 18s; }
+
+/* Working. The mechanism speeds up; that is the whole signal. */
+.core-working .core-ring-outer { animation-duration: 5s; }
+.core-working .core-ring-mid   { animation-duration: 3.2s; }
+.core-working svg .core-center { animation-duration: 1.6s; }
+
+/* Something needs a person. Amber, and a pulse short enough to catch the eye
+   from across the room — this is the one state that should interrupt. */
+.core-attention {
+  --core-color: var(--warn);
+  --core-glow: var(--warn-dim);
+}
+.core-attention svg .core-center { animation-duration: 1.1s; }
+.core-attention::before      { animation-duration: 1.1s; }
+
+/* Out of quota. Dimmed and still, so "asleep" is visible at a glance rather
+   than looking like the page froze. */
+.core-sleeping {
+  --core-color: var(--text-4);
+  --core-glow: transparent;
+  opacity: 0.75;
+}
+.core-sleeping .core-ring-outer,
+.core-sleeping .core-ring-mid { animation-play-state: paused; }
+.core-sleeping svg .core-center { animation-duration: 7s; }
+
+/* The global reduced-motion rule already clamps every animation to ~0ms, which
+   would leave the breathing mid-scale. Pin the resting look explicitly. */
+@media (prefers-reduced-motion: reduce) {
+  .core::before,
+  .core svg .core-center { opacity: 0.9; transform: none; }
+}
+
+/* ============================================================================
+   HUD 디테일 (M28)
+   Thin corner brackets, for the one or two panels that should read as a
+   readout rather than a card. Used sparingly on purpose: put these on every
+   panel and they stop meaning anything.
+   ========================================================================= */
+.hud {
+  position: relative;
+}
+.hud::before,
+.hud::after {
+  content: '';
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  border-color: var(--jarvis-ring);
+  border-style: solid;
+  opacity: 0.7;
+  pointer-events: none;
+}
+.hud::before {
+  top: 10px;
+  left: 10px;
+  border-width: 1px 0 0 1px;
+  border-top-left-radius: 3px;
+}
+.hud::after {
+  right: 10px;
+  bottom: 10px;
+  border-width: 0 1px 1px 0;
+  border-bottom-right-radius: 3px;
+}
+
+/* A single slow pass of light across a live panel. Long gap between sweeps —
+   the point is that you notice it once, not that it shimmers. */
+.hud-scan {
+  position: relative;
+  overflow: hidden;
+}
+.hud-scan::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    100deg,
+    transparent 42%,
+    color-mix(in srgb, var(--jarvis) 12%, transparent) 50%,
+    transparent 58%
+  );
+  transform: translateX(-100%);
+  animation: hud-sweep 7s var(--ease) infinite;
+  pointer-events: none;
+}
+@keyframes hud-sweep {
+  0%, 62% { transform: translateX(-100%); }
+  92%, 100% { transform: translateX(100%); }
+}

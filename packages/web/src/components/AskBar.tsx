@@ -10,6 +10,7 @@ import {
   type AskTurn,
 } from '../api/client';
 import { useRunStore, type AskEntry } from '../store/runStore';
+import { AssistantCore, useCoreState } from './AssistantCore';
 
 /**
  * Talking to the assistant.
@@ -122,6 +123,7 @@ function ProposalCard({
 export function AskMessage({ entry }: { entry: AskEntry }) {
   const loadTasks = useRunStore((s) => s.loadTasks);
   const appendAsk = useRunStore((s) => s.appendAsk);
+  const coreState = useCoreState();
   const [busy, setBusy] = useState<number | null>(null);
   const [doneIdx, setDoneIdx] = useState<Set<number>>(new Set());
 
@@ -174,26 +176,24 @@ export function AskMessage({ entry }: { entry: AskEntry }) {
 
   return (
     <div className="anim-rise flex gap-2.5">
-      <span
-        className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[12px]"
-        style={{
-          background: 'linear-gradient(160deg, var(--accent-hi), var(--accent))',
-          boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.3)',
-        }}
-        aria-hidden="true"
-      >
-        ◆
+      {/* The same core as the header, small. One presence in two places reads
+          as the assistant being here; two different marks read as two things. */}
+      <span className="mt-0.5 shrink-0">
+        <AssistantCore size={28} state={coreState} decorative />
       </span>
       <div className="min-w-0 flex-1">
-        <p className="text-[13px] font-semibold" style={{ color: 'var(--text-1)' }}>
+        <p className="text-[13px] font-semibold" style={{ color: 'var(--jarvis)' }}>
           비서
         </p>
+        {/* The assistant's bubble carries its own hue on the left edge — the
+            one place the owner is being spoken to rather than reported at. */}
         <div
           className="mt-1.5 px-3.5 py-3"
           style={{
             borderRadius: 'var(--r-md)',
             borderTopLeftRadius: 'var(--r-sm)',
             border: '1px solid var(--line)',
+            borderLeft: '2px solid var(--jarvis-ring)',
             background: 'var(--surface-2)',
           }}
         >
