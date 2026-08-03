@@ -10,7 +10,10 @@ import {
   type AskTurn,
 } from '../api/client';
 import { useRunStore, type AskEntry } from '../store/runStore';
-import { AssistantCore, useCoreState } from './AssistantCore';
+// coreState arrives as a prop rather than from the hook: one of these renders
+// per message, and each hook call is another store subscription re-running the
+// same selector over the task list on every change (M31).
+import { AssistantCore, type CoreState } from './AssistantCore';
 
 /**
  * Talking to the assistant.
@@ -120,10 +123,9 @@ function ProposalCard({
 }
 
 /** One turn in the thread — the owner's on the right, the assistant's on the left. */
-export function AskMessage({ entry }: { entry: AskEntry }) {
+export function AskMessage({ entry, coreState }: { entry: AskEntry; coreState: CoreState }) {
   const loadTasks = useRunStore((s) => s.loadTasks);
   const appendAsk = useRunStore((s) => s.appendAsk);
-  const coreState = useCoreState();
   const [busy, setBusy] = useState<number | null>(null);
   const [doneIdx, setDoneIdx] = useState<Set<number>>(new Set());
 
@@ -170,13 +172,12 @@ export function AskMessage({ entry }: { entry: AskEntry }) {
       {/* The same core as the header, small. One presence in two places reads
           as the assistant being here; two different marks read as two things. */}
       <span className="mt-0.5 shrink-0">
-        <AssistantCore size={28} state={coreState} decorative />
+        <AssistantCore size={26} state={coreState} decorative still />
       </span>
       <div className="min-w-0 flex-1">
-        <p
-          className="text-[11px] font-semibold"
-          style={{ color: 'var(--jarvis)', letterSpacing: '0.08em' }}
-        >
+        {/* No tracking on the Korean — letter-spacing on Hangul is what made
+            the first pass read as a font demo rather than as someone talking. */}
+        <p className="text-[12px] font-medium" style={{ color: 'var(--text-3)' }}>
           비서
         </p>
         {/* A bracketed rail, not a bubble. The team speaks in bubbles; a bubble
@@ -291,11 +292,6 @@ export function AskBar() {
       )}
 
       <div className="flex items-end gap-2">
-        {/* Decorative caret. The affordance is the field and its placeholder —
-            this just marks the line as the one you speak into. */}
-        <span className="jarvis-caret pb-2.5 text-[14px] leading-none" aria-hidden="true">
-          &gt;
-        </span>
         <textarea
           ref={inputRef}
           className="field jarvis-input max-h-[120px] min-h-[40px] flex-1 resize-none py-2 text-[13.5px]"
@@ -314,15 +310,8 @@ export function AskBar() {
         />
         <button
           type="button"
-          className="shrink-0 px-3.5 text-[13px] font-medium"
-          style={{
-            minHeight: 40,
-            borderRadius: 'var(--r-sm)',
-            border: '1px solid var(--jarvis-ring)',
-            background: 'var(--jarvis-dim)',
-            color: 'var(--jarvis)',
-            opacity: sending || !text.trim() ? 0.45 : 1,
-          }}
+          className="btn-primary shrink-0 px-3.5"
+          style={{ minHeight: 40 }}
           onClick={() => void send(text)}
           disabled={sending || !text.trim()}
         >

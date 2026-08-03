@@ -35,15 +35,21 @@
        which failed even the 3:1 bar non-text UI has to clear. */
     --text-4: #736c8a;
 
-    /* The assistant's own colour (M28).
+    /* The assistant's own colour (M28, muted in M31).
        Distinct from --accent on purpose. Violet belongs to the team and to
        "the next thing to click"; the assistant is neither — it is the program
        itself answering. Giving it a second hue is what lets the header core,
        the reply avatar and the assistant's own surfaces read as one presence
-       without competing with every primary button on the page. */
-    --jarvis: #59d3e8;
-    --jarvis-dim: rgba(89, 211, 232, 0.14);
-    --jarvis-ring: rgba(89, 211, 232, 0.4);
+       without competing with every primary button on the page.
+
+       It started at #59d3e8 and that was too loud: a fully saturated cyan
+       reads as a neon sign, and used across fills and glows it made the
+       assistant look like a costume rather than an instrument. Pulled back
+       toward steel — still unmistakably its own colour at a hairline's width,
+       no longer shouting when several appear at once. */
+    --jarvis: #7ab5c8;
+    --jarvis-dim: rgba(122, 181, 200, 0.12);
+    --jarvis-ring: rgba(122, 181, 200, 0.32);
 
     /* Accent: reserved for the one action to take next. */
     --accent: #8b7cf6;
@@ -466,6 +472,28 @@
 .anim-blink { animation: pixel-blink 4.5s ease-in-out infinite; }
 .pixel-crisp { image-rendering: pixelated; shape-rendering: crispEdges; }
 
+/* Movement between simulation ticks (M31).
+   The office thinks at ~8fps, which is correct for a walk cycle — a sprite
+   that changes frame 60 times a second stops reading as pixel art. But the
+   same 8fps applied to *position* is a jump every 130ms, and that is what
+   made the room stutter. Interpolating position only leaves every drawn pixel
+   exactly as authored while the travel between them becomes continuous.
+   Linear on purpose: a single footstep has no easing in it, and easing each
+   tick makes the walk lurch. */
+.mover {
+  transition: transform 130ms linear;
+  will-change: transform;
+}
+.mover-label {
+  transition:
+    left 130ms linear,
+    top 130ms linear;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mover,
+  .mover-label { transition: none; }
+}
+
 /* New content sliding into the chat, rather than appearing abruptly. */
 @keyframes rise-in {
   from { opacity: 0; transform: translateY(4px); }
@@ -510,8 +538,8 @@
   position: absolute;
   inset: -18%;
   border-radius: 50%;
-  background: radial-gradient(circle, var(--core-glow, var(--jarvis-dim)) 0%, transparent 68%);
-  opacity: 0.9;
+  background: radial-gradient(circle, var(--core-glow, var(--jarvis-dim)) 0%, transparent 66%);
+  opacity: 0.55;
   animation: core-breathe 4.2s var(--ease) infinite;
 }
 
@@ -564,6 +592,18 @@
   0%, 100% { opacity: 0.55; transform: scale(0.94); }
   50%      { opacity: 1;    transform: scale(1.06); }
 }
+
+/* Drawn, not running (M31). See the `still` prop in AssistantCore.tsx — one of
+   these sits beside every message the assistant has sent, and animating each
+   copy meant dozens of infinite animations restating what the single header
+   core already reports. */
+.core-still::before,
+.core-still .core-ring-outer,
+.core-still .core-ring-mid,
+.core-still svg .core-center {
+  animation: none;
+}
+.core-still::before { opacity: 0.45; }
 
 /* --- states. Each is a fact from the store, never a mood. --- */
 
@@ -620,7 +660,7 @@
   height: 14px;
   border-color: var(--jarvis-ring);
   border-style: solid;
-  opacity: 0.7;
+  opacity: 0.45;
   pointer-events: none;
 }
 .hud::before {
@@ -636,52 +676,31 @@
   border-bottom-right-radius: 3px;
 }
 
-/* A single slow pass of light across a live panel. Long gap between sweeps —
-   the point is that you notice it once, not that it shimmers. */
-.hud-scan {
-  position: relative;
-  overflow: hidden;
-}
-.hud-scan::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    100deg,
-    transparent 42%,
-    color-mix(in srgb, var(--jarvis) 12%, transparent) 50%,
-    transparent 58%
-  );
-  transform: translateX(-100%);
-  animation: hud-sweep 7s var(--ease) infinite;
-  pointer-events: none;
-}
-@keyframes hud-sweep {
-  0%, 62% { transform: translateX(-100%); }
-  92%, 100% { transform: translateX(100%); }
-}
-
 /* ============================================================================
-   비서 콘솔 (M29)
-   The assistant gets its own tab, and its own room. The team's chat is a
-   record of what happened; this is a console you talk into. They stopped
-   belonging in one scroll once the assistant started speaking on its own.
+   비서 콘솔 (M31 — M29를 다시 씀)
+   The first pass reached for every sci-fi signal at once: saturated cyan on
+   fills, glow on anything that could carry one, a scanning bar, a `>` prompt,
+   letter-spaced Korean. Put together it read as a costume. The look this is
+   after is quieter than that — a well-made instrument is mostly dark, mostly
+   still, and spends its one accent on the single thing you need to notice.
+   So: colour lives in hairlines and small marks, never in fills; nothing
+   glows; and the space between things does the work the neon was doing.
    ========================================================================= */
 
 /* Tab strip. Two destinations, so it is a segmented control rather than a nav:
    the selected state has to be obvious at a glance from across the room. */
 .tabs {
   display: flex;
-  gap: 4px;
-  padding: 4px;
+  gap: 2px;
+  padding: 3px;
   border-radius: var(--r-md);
-  background: rgba(0, 0, 0, 0.24);
+  background: rgba(0, 0, 0, 0.2);
   border: 1px solid var(--line);
 }
 .tab {
   @apply relative flex items-center justify-center gap-1.5 px-3 py-1.5 text-[12.5px] font-medium;
   flex: 1;
-  border-radius: var(--r-sm);
+  border-radius: calc(var(--r-sm) - 1px);
   color: var(--text-3);
   transition:
     color var(--dur) var(--ease),
@@ -691,122 +710,98 @@
 .tab[aria-selected='true'] {
   color: var(--text-1);
   background: var(--surface-2);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
-/* The assistant tab wears its own colour when active, so the two rooms are
-   distinguishable before you read either label. */
+/* The assistant's tab is marked by a hairline underneath rather than a filled
+   pill. A block of colour here would compete with everything on the page; a
+   1px rule says the same thing and stays out of the way. */
 .tab-jarvis[aria-selected='true'] {
-  color: var(--jarvis);
-  background: var(--jarvis-dim);
-  box-shadow: inset 0 0 0 1px var(--jarvis-ring);
+  color: var(--text-1);
+  background: var(--surface-2);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    inset 0 -1px 0 var(--jarvis);
 }
-/* Something was said while you were in the other room. */
+/* Something was said while you were in the other room. No glow — at 5px a
+   solid dot is already the most conspicuous thing in a strip of grey text. */
 .tab-dot {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
   background: var(--jarvis);
-  box-shadow: 0 0 8px var(--jarvis);
-  animation: core-breathe 2s var(--ease) infinite;
 }
 
-/* The console surface. Darker than a panel and faintly ruled — it should read
-   as an instrument the owner is looking into, not as another card on the page.
-   Both layers are fixed-size gradients, so scrolling costs nothing. */
+/* The console surface. Darker than a panel, and that is the whole treatment:
+   no grid, no scanlines, no glow pooling at the top. The room reads as the
+   assistant's because it is quieter than the page around it, not because it
+   is decorated. */
 .jarvis-console {
   position: relative;
-  background:
-    linear-gradient(rgba(89, 211, 232, 0.028) 1px, transparent 1px) 0 0 / 100% 28px,
-    radial-gradient(680px 300px at 50% -8%, rgba(89, 211, 232, 0.07), transparent 70%),
-    rgba(0, 0, 0, 0.22);
+  background: rgba(0, 0, 0, 0.16);
 }
-/* A hairline of the assistant's colour along the top edge of its room. */
+/* One hairline along the top edge, at a third of full strength. Enough to
+   register as a seam; not enough to look lit. */
 .jarvis-console::before {
   content: '';
   position: absolute;
   inset: 0 0 auto 0;
   height: 1px;
-  background: linear-gradient(90deg, transparent, var(--jarvis-ring) 30%, var(--jarvis-ring) 70%, transparent);
+  background: var(--jarvis);
+  opacity: 0.28;
   pointer-events: none;
 }
 
-/* The readout strip under the tabs: what the assistant is, and what it is
-   doing, in the flat technical voice a HUD uses. */
+/* The readout strip: what the assistant is and what it is doing. No tracking
+   on the Korean — letter-spacing is what made the first version look like a
+   font demo. The numbers are tabular so they don't jitter as they change. */
 .jarvis-readout {
-  @apply flex items-center gap-2 px-4 py-2 text-[11px];
-  color: var(--jarvis);
-  letter-spacing: 0.06em;
+  @apply flex items-center gap-2 px-4 py-2 text-[11.5px];
+  color: var(--text-3);
   border-bottom: 1px solid var(--line);
-  background: rgba(0, 0, 0, 0.18);
 }
 .jarvis-readout .sep { color: var(--text-4); }
-.jarvis-readout .val { color: var(--text-2); letter-spacing: 0; }
+.jarvis-readout .val { color: var(--text-2); }
 
-/* The assistant's own messages. A bracketed rail rather than a bubble: the
-   team speaks in bubbles, and the assistant should not look like one more
-   teammate — it is the program answering. */
+/* The assistant's own messages.
+   A single hairline on the left, no border, no fill. Against the console's
+   darker surface that is enough to separate the assistant's voice from the
+   owner's — and it keeps the reply looking like text rather than like a card
+   with text inside it. */
 .jarvis-say {
   position: relative;
-  padding: 10px 12px 10px 14px;
-  border-radius: var(--r-sm);
-  border: 1px solid var(--jarvis-ring);
-  background: linear-gradient(180deg, rgba(89, 211, 232, 0.06), transparent 60%), rgba(0, 0, 0, 0.2);
+  padding: 2px 0 2px 13px;
 }
 .jarvis-say::before {
   content: '';
   position: absolute;
   left: 0;
-  top: 8px;
-  bottom: 8px;
-  width: 2px;
-  border-radius: 2px;
+  top: 3px;
+  bottom: 3px;
+  width: 1px;
   background: var(--jarvis);
-  opacity: 0.85;
+  opacity: 0.45;
 }
 
-/* The owner's own turn. Same family, opposite side, no glow — a person
-   speaking, not an instrument. */
+/* The owner's own turn. A quiet slab, right-aligned — a person speaking. */
 .jarvis-you {
-  padding: 9px 12px;
+  padding: 8px 12px;
   border-radius: var(--r-sm);
-  border: 1px solid var(--line-strong);
-  background: rgba(255, 255, 255, 0.045);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-1);
 }
 
-/* "생각하는 중" — a bar sweeping through the reply that hasn't arrived yet.
-   Better than three dots because it occupies the shape the answer will. */
-.jarvis-thinking {
-  position: relative;
-  overflow: hidden;
+/* Waiting for a reply. The rail brightens and dims where the answer will
+   appear — one property, no overlay, no sweep across the panel. */
+.jarvis-thinking::before {
+  animation: jarvis-wait 1.8s var(--ease) infinite;
 }
-.jarvis-thinking::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    90deg,
-    transparent,
-    color-mix(in srgb, var(--jarvis) 16%, transparent),
-    transparent
-  );
-  transform: translateX(-100%);
-  animation: jarvis-scan 1.4s linear infinite;
-}
-@keyframes jarvis-scan {
-  to { transform: translateX(100%); }
+@keyframes jarvis-wait {
+  0%, 100% { opacity: 0.18; }
+  50%      { opacity: 0.7; }
 }
 
-/* The composer, as a command line. The caret mark is decorative; the real
-   affordance is still the textarea and its placeholder. */
-.jarvis-input {
-  border-color: var(--jarvis-ring) !important;
-  background: rgba(0, 0, 0, 0.3) !important;
-}
+/* The composer. Focus is the only time it takes the assistant's colour. */
 .jarvis-input:focus {
   border-color: var(--jarvis) !important;
   box-shadow: 0 0 0 3px var(--jarvis-dim) !important;
-}
-.jarvis-caret {
-  color: var(--jarvis);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }

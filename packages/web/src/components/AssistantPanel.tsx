@@ -45,20 +45,13 @@ export function AssistantPanel() {
           place the dashboard is allowed to sound like a machine, because it is
           reporting on itself rather than talking to anyone. */}
       <div className="jarvis-readout">
-        <span>비서</span>
-        <span className="sep">·</span>
         <span className="val">{STATE_TEXT[coreState] ?? coreState}</span>
         {quota && (
           <>
             <span className="sep">·</span>
-            <span className="val nums">
-              이번 창 {quota.windowTokensUsed.toLocaleString()}
-            </span>
+            <span className="nums">이번 창 {quota.windowTokensUsed.toLocaleString()}</span>
           </>
         )}
-        <span className="ml-auto flex items-center gap-1.5">
-          <AssistantCore size={16} state={coreState} decorative />
-        </span>
       </div>
 
       {askLog.length === 0 ? (
@@ -79,7 +72,7 @@ export function AssistantPanel() {
           className="jarvis-console flex flex-1 flex-col gap-3 overflow-y-auto px-4 py-4"
         >
           {askLog.map((entry) => (
-            <AskMessage key={entry.id} entry={entry} />
+            <AskMessage key={entry.id} entry={entry} coreState={coreState} />
           ))}
         </div>
       )}

@@ -1325,7 +1325,23 @@ export function CharacterOffice() {
               const talking = !moving && m.intent.kind === 'chat';
 
               return (
-                <g key={p.name} transform={`translate(${m.x - 8} ${m.y + yOffset})`}>
+                // Position moves as a CSS transform rather than an SVG
+                // attribute, so the browser fills in the gap between ticks.
+                //
+                // The simulation runs at ~8fps (TICK), which is right for the
+                // *sprite* — a walk cycle that changes frame 60 times a second
+                // stops looking like pixel art. But the same 8fps applied to
+                // the character's position is a jump every 130ms, and that is
+                // what made the office look like it was stuttering rather than
+                // walking. Interpolating only the position keeps every drawn
+                // pixel exactly as authored while the movement between them
+                // becomes continuous. Linear, because a walk has no easing
+                // inside a single step — ease it and each tick lurches.
+                <g
+                  key={p.name}
+                  className="mover"
+                  style={{ transform: `translate(${m.x - 8}px, ${m.y + yOffset}px)` }}
+                >
                   <g transform={m.dir === -1 ? 'translate(16 0) scale(-1 1)' : undefined}>
                     <AgentSprite
                       colors={p.colors}
@@ -1361,7 +1377,7 @@ export function CharacterOffice() {
           return (
             <div
               key={`lbl-${p.name}`}
-              className="pointer-events-none absolute -translate-x-1/2 text-center"
+              className="mover-label pointer-events-none absolute -translate-x-1/2 text-center"
               style={{ left: `${(m.x / W) * 100}%`, top: `${(m.y / H) * 100}%` }}
             >
               {/* Names are words now ("서버 담당"), not abbreviations, so they
@@ -1400,7 +1416,7 @@ export function CharacterOffice() {
             if (!m) return null;
             return (
               <div
-                className="pointer-events-none absolute w-max max-w-[170px] -translate-x-1/2 -translate-y-full rounded-lg px-2 py-1 text-[10px] leading-snug text-slate-100"
+                className="mover-label pointer-events-none absolute w-max max-w-[170px] -translate-x-1/2 -translate-y-full rounded-lg px-2 py-1 text-[10px] leading-snug text-slate-100"
                 style={{
                   background: 'rgba(38, 30, 58, 0.72)',
                   border: '1px solid rgba(255, 255, 255, 0.18)',

@@ -57,16 +57,28 @@ export function AssistantCore({
   state,
   /** Set on the decorative copies (the chat avatar) so it isn't read twice. */
   decorative = false,
+  /**
+   * Draw it, don't run it (M31).
+   *
+   * One of these appears beside every message the assistant has ever sent, and
+   * each animated copy is three infinite animations — two rotations and a
+   * breathing glow. Twenty replies on screen meant sixty animations running
+   * forever to say the same thing the one in the header already says. The
+   * copies next to messages are a speaker's mark, not a status light; only
+   * the header's needs to move.
+   */
+  still = false,
 }: {
   size?: number;
   state: CoreState;
   decorative?: boolean;
+  still?: boolean;
 }) {
   const label = STATE_LABEL[state];
 
   return (
     <span
-      className={`core core-${state}`}
+      className={`core core-${state}${still ? ' core-still' : ''}`}
       style={{ width: size, height: size }}
       role={decorative ? undefined : 'img'}
       aria-label={decorative ? undefined : label}
