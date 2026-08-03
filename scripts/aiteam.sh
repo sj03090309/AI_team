@@ -21,7 +21,18 @@
 
 set -uo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# 이 스크립트는 PATH 어딘가(~/.local/bin/aiteam)에서 심볼릭 링크로 불린다.
+# 링크의 위치가 아니라 **원본이 있는 저장소**를 찾아야 하므로 끝까지 따라간다.
+# macOS의 readlink에는 -f가 없던 시절이 있어서 직접 돈다.
+SELF="${BASH_SOURCE[0]}"
+while [ -L "$SELF" ]; do
+  LINK="$(readlink "$SELF")"
+  case "$LINK" in
+    /*) SELF="$LINK" ;;
+    *)  SELF="$(dirname "$SELF")/$LINK" ;;
+  esac
+done
+ROOT="$(cd "$(dirname "$SELF")/.." && pwd)"
 cd "$ROOT" || exit 1
 
 # 포트는 .env를 따른다 (서버와 웹이 같은 값을 공유 — packages/web/vite.config.ts).
@@ -196,19 +207,51 @@ status() {
   return 0
 }
 
+# ── 어디서든 `aiteam` 으로 부를 수 있게 ─────────────────────────────────────
+# 손으로 심볼릭 링크를 한 번 걸어두면 그 설정은 그걸 건 사람의 기억에만 남는다.
+# 명령으로 넣어두면 새 컴퓨터에서도, 저장소를 옮긴 뒤에도 같은 한 줄로 끝난다.
+BIN_DIR="$HOME/.local/bin"
+BIN_LINK="$BIN_DIR/aiteam"
+
+install_cmd() {
+  mkdir -p "$BIN_DIR"
+  ln -sf "$ROOT/scripts/aiteam.sh" "$BIN_LINK"
+  ok "이제 어디서든 'aiteam' 으로 쓸 수 있어요."
+  echo "  $BIN_LINK -> $ROOT/scripts/aiteam.sh"
+  case ":$PATH:" in
+    *":$BIN_DIR:"*) ;;
+    *)
+      warn "다만 $BIN_DIR 가 PATH에 없어요. ~/.zshrc 에 아래 한 줄을 넣고 터미널을 다시 여세요:"
+      echo "  export PATH=\"\$HOME/.local/bin:\$PATH\""
+      ;;
+  esac
+}
+
+usage() {
+  echo "쓰는 법: aiteam [명령]"
+  echo "  start      켜기"
+  echo "  stop       끄기 (서비스면 자동 재시작도 함께 멈춤)"
+  echo "  restart    새 코드로 다시 켜기 — 코드를 고쳤으면 이걸 쓰세요"
+  echo "  status     지금 어떤 상태인지"
+  echo "  logs       기록 보기 (Ctrl+C로 나감)"
+  echo "  install    어디서든 'aiteam' 으로 부를 수 있게 등록"
+  echo "  uninstall  그 등록을 해제 (프로그램 자체는 그대로)"
+}
+
 case "${1:-start}" in
   start)   start ;;
   stop)    if stop_all; then ok "껐어요."; else echo "안 켜져 있었어요."; fi ;;
   restart) restart ;;
   status)  status ;;
   logs)    tail -n 100 -f "$([ -f "$LOG_FILE" ] && echo "$LOG_FILE" || echo "$DEV_LOG")" ;;
+  install) install_cmd ;;
+  uninstall)
+    rm -f "$BIN_LINK" && ok "'aiteam' 명령을 지웠어요. (프로그램은 그대로 있어요)"
+    ;;
+  -h|--help|help) usage ;;
   *)
-    echo "쓰는 법: $0 [start|stop|restart|status|logs]"
-    echo "  start   켜기"
-    echo "  stop    끄기 (서비스면 자동 재시작도 함께 멈춤)"
-    echo "  restart 새 코드로 다시 켜기 — 코드를 고쳤으면 이걸 쓰세요"
-    echo "  status  지금 어떤 상태인지"
-    echo "  logs    기록 보기"
+    err "모르는 명령이에요: $1"
+    usage
     exit 1
     ;;
 esac
