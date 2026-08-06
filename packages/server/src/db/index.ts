@@ -85,6 +85,7 @@ function runMigrationsWithBackup(database: Database.Database): void {
   if (needsLastPauseReasonMigration(database)) pending.push(migrateRunsAddLastPauseReason);
   if (needsTasksCancelledMigration(database)) pending.push(migrateTasksStatusAddCancelled);
   if (needsTasksNeedsReviewMigration(database)) pending.push(migrateTasksStatusAddNeedsReview);
+  if (needsPrMergedAtMigration(database)) pending.push(migrateRunsAddPrMergedAt);
   if (pending.length === 0) return;
 
   // Only snapshot when a migration will actually run — not on every boot.
@@ -130,6 +131,29 @@ function migrateRunsAddPrColumns(database: Database.Database): void {
 function needsPrColumnsMigration(database: Database.Database): boolean {
   const cols = database.prepare('PRAGMA table_info(runs)').all() as Array<{ name: string }>;
   return cols.length > 0 && !cols.some((c) => c.name === 'pr_url');
+}
+
+/**
+ * M34: 머지된 시각.
+ *
+ * 없어서 생긴 버그: 머지 라우트가 GitHub에는 반영해놓고 그 사실을 어디에도
+ * 적지 않았다. pr_number는 그대로 남으니 새로고침하면 "이대로 반영하기"가
+ * 다시 뜨고, 브리핑도 "올리면 끝"을 영원히 들고 있었다. 이미 한 일을 계속
+ * 시키는 화면은 화면을 안 믿게 만든다.
+ *
+ * pr_number를 지우지 않고 별도 컬럼을 두는 이유는 PR 링크가 살아 있어야 하기
+ * 때문이다 — 반영한 뒤에도 "그때 뭘 올렸더라"는 볼 수 있어야 한다.
+ */
+function migrateRunsAddPrMergedAt(database: Database.Database): void {
+  const cols = database.prepare('PRAGMA table_info(runs)').all() as Array<{ name: string }>;
+  if (!cols.some((c) => c.name === 'pr_merged_at')) {
+    database.exec('ALTER TABLE runs ADD COLUMN pr_merged_at TEXT');
+  }
+}
+
+function needsPrMergedAtMigration(database: Database.Database): boolean {
+  const cols = database.prepare('PRAGMA table_info(runs)').all() as Array<{ name: string }>;
+  return cols.length > 0 && !cols.some((c) => c.name === 'pr_merged_at');
 }
 
 function needsCurrentStageMigration(database: Database.Database): boolean {

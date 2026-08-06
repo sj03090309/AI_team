@@ -464,6 +464,9 @@ export function validateActions(actions: AssistantAction[]): AssistantAction[] {
       if (!config.hasGithubToken) continue;
       const run = getRun(task.runId);
       if (!run?.prNumber) continue;
+      // Already landed (M34) — proposing it again asks the owner to redo a
+      // thing they finished, on the one action that touches a shared branch.
+      if (run.prMergedAt) continue;
       out.push({
         ...a,
         runId: task.runId,

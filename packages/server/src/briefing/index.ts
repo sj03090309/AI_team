@@ -116,10 +116,13 @@ export function buildBriefing(since: string | null): Briefing {
   const running = tasks.filter((t) => t.status === 'running');
 
   // Approved and pushed, waiting on the human's one click. Reading the run row
-  // is the only way to know a PR exists (see runs.pr_number).
-  const readyToMerge = tasks.filter(
-    (t) => t.status === 'completed' && t.runId && runs.get(t.runId)?.prNumber != null,
-  );
+  // is the only way to know a PR exists (see runs.pr_number). Already-merged
+  // runs are excluded (M34): without that check this row survived the merge
+  // and the briefing kept opening with work the owner had already finished.
+  const readyToMerge = tasks.filter((t) => {
+    const run = t.runId ? runs.get(t.runId) : undefined;
+    return t.status === 'completed' && run?.prNumber != null && run.prMergedAt == null;
+  });
 
   const lessons = getLessons();
   const trends = listAllTrends();

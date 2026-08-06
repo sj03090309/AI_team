@@ -21,6 +21,10 @@ CREATE TABLE IF NOT EXISTS runs (
   pr_number INTEGER,
   pr_url TEXT,
   pr_branch TEXT,
+  -- M34: 사람이 실제로 반영한 시각. pr_number를 지우지 않고 따로 두는 이유는
+  -- 반영한 뒤에도 PR 링크는 살아 있어야 하기 때문. 이게 없던 동안에는 머지해도
+  -- "이대로 반영하기" 버튼이 새로고침마다 되살아났다.
+  pr_merged_at TEXT,
   -- M12: why this run most recently paused/failed/was cancelled, for the
   -- dashboard — see shared/src/run.ts Run.lastPauseReason.
   last_pause_reason TEXT,

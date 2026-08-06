@@ -18,6 +18,7 @@ import { rolloverWindowIfElapsed } from '../db/quota.js';
 import {
   findActiveRun,
   getRun,
+  markRunPrMerged,
   updateRunLastPauseReason,
   updateRunStatus,
   updateRunTokenBudget,
@@ -45,7 +46,12 @@ import { getLessons } from '../owner/lessons.js';
 import { listAllTrends } from '../owner/trends.js';
 import { buildBriefing } from '../briefing/index.js';
 import { askAssistant } from '../assistant/index.js';
-import { deleteBranch, mergePullRequest, parseOrigin } from '../git/github.js';
+import {
+  deleteBranch,
+  isPullRequestMerged,
+  mergePullRequest,
+  parseOrigin,
+} from '../git/github.js';
 import { discoverWorkspaces } from '../workspaces/discover.js';
 import { checkDeletable, folderNameOf, githubUrlOf, moveToTrash } from '../workspaces/remove.js';
 import { broadcast } from '../ws/hub.js';
@@ -628,6 +634,10 @@ export function registerHttpRoutes(app: FastifyInstance): void {
     const run = getRun(id);
     if (!run) return reply.code(404).send({ error: `Run "${id}" not found` });
     if (!run.prNumber) return reply.code(400).send({ error: '이 작업에는 올릴 PR이 없어요' });
+    // Already landed. Answering success without touching GitHub keeps a double
+    // click (or a stale tab) from turning into a second merge attempt on a
+    // closed PR, which GitHub answers with an error the owner cannot act on.
+    if (run.prMergedAt) return { merged: true, alreadyMerged: true, prUrl: run.prUrl };
 
     const token = getGithubToken();
     if (!token) return reply.code(400).send({ error: 'GITHUB_TOKEN이 설정되지 않았어요' });
@@ -638,11 +648,25 @@ export function registerHttpRoutes(app: FastifyInstance): void {
     const ref = parseOrigin(task.workspacePath);
     if (!ref) return reply.code(400).send({ error: 'GitHub 원격(origin)이 없어요' });
 
+    // GitHub may already have it — either from a merge this app made before it
+    // recorded them (M34), or from a merge done by hand in the browser. Either
+    // way, attempting it again only produces an error the owner can't act on.
+    if ((await isPullRequestMerged(ref, token, run.prNumber)) === true) {
+      markRunPrMerged(id);
+      return { merged: true, alreadyMerged: true, prUrl: run.prUrl };
+    }
+
     try {
       await mergePullRequest(ref, token, run.prNumber, `[AI팀] ${run.task.split('\n')[0].slice(0, 60)}`);
     } catch (err) {
       return reply.code(502).send({ error: err instanceof Error ? err.message : String(err) });
     }
+
+    // Write it down before anything else can fail. Until M34 this route
+    // recorded nothing at all, so the merge existed only on GitHub: refresh
+    // the page and "이대로 반영하기" was back, asking the owner to do a thing
+    // they had just done.
+    markRunPrMerged(id);
 
     // Tidy up the branch this run pushed, now that its commits are on the
     // default branch. Best-effort inside deleteBranch() — the merge already

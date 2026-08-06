@@ -126,6 +126,35 @@ async function findOpenPr(ref: RepoRef, token: string, head: string): Promise<Pu
  * nothing in the pipeline calls this. Squash-merges so one task lands as one
  * commit on the default branch.
  */
+/**
+ * Whether this PR has already been landed on GitHub (M34).
+ *
+ * The local record and GitHub can disagree, and did: before the merge route
+ * wrote anything down, every successful merge left a row still saying "open".
+ * Those rows exist in real databases now, and re-merging a closed PR just
+ * returns an error the owner can do nothing about. Asking first turns that
+ * dead end into "aleady done — noted", and the local record catches up.
+ *
+ * Returns null when the question can't be answered (network, permissions);
+ * the caller then proceeds with the normal merge attempt rather than guessing.
+ */
+export async function isPullRequestMerged(
+  ref: RepoRef,
+  token: string,
+  prNumber: number,
+): Promise<boolean | null> {
+  try {
+    const res = await fetch(`${API}/repos/${ref.owner}/${ref.repo}/pulls/${prNumber}`, {
+      headers: ghHeaders(token),
+    });
+    if (!res.ok) return null;
+    const pr = (await res.json()) as { merged?: boolean };
+    return pr.merged === true;
+  } catch {
+    return null;
+  }
+}
+
 export async function mergePullRequest(
   ref: RepoRef,
   token: string,

@@ -294,7 +294,13 @@ export function TaskQueue() {
     setError(null);
     try {
       await mergeRunPr(runId);
-      setPrs((prev) => ({ ...prev, [runId]: { ...prev[runId], prNumber: null } }));
+      // Re-read the real state instead of faking it locally. This used to set
+      // prNumber to null, which looked right until the next refetch replaced
+      // it with the server's copy — where nothing had changed, because the
+      // route wrote nothing down. Now the server records the merge and this
+      // just asks it what happened (M34).
+      const fresh = await getRunPr(runId);
+      if (fresh) setPrs((prev) => ({ ...prev, [runId]: fresh }));
       await loadTasks();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -869,16 +875,30 @@ export function TaskQueue() {
                   >
                     바뀐 내용 보기
                   </a>
-                  <button
-                    type="button"
-                    className="btn-primary shrink-0 px-3 py-1.5 text-[13px]"
-                    style={{ minHeight: 34 }}
-                    onClick={() => handleMerge(task.runId!)}
-                    disabled={merging === task.runId}
-                    title="확인한 변경 내용을 진짜 프로젝트에 합쳐요"
-                  >
-                    {merging === task.runId ? '반영 중…' : '이대로 반영하기'}
-                  </button>
+                  {/* Once it is landed the button stops being a button (M34).
+                      It used to reappear on every refresh, because the merge
+                      was recorded on GitHub and nowhere else — so the queue
+                      kept asking the owner to do something already done. */}
+                  {prs[task.runId]!.prMergedAt ? (
+                    <span
+                      className="shrink-0 self-center text-[12.5px]"
+                      style={{ color: 'var(--ok)' }}
+                      title={`${new Date(prs[task.runId]!.prMergedAt!).toLocaleString('ko-KR')}에 반영했어요`}
+                    >
+                      ✓ 반영됨
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn-primary shrink-0 px-3 py-1.5 text-[13px]"
+                      style={{ minHeight: 34 }}
+                      onClick={() => handleMerge(task.runId!)}
+                      disabled={merging === task.runId}
+                      title="확인한 변경 내용을 진짜 프로젝트에 합쳐요"
+                    >
+                      {merging === task.runId ? '반영 중…' : '이대로 반영하기'}
+                    </button>
+                  )}
                 </>
               )}
 

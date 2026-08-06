@@ -14,6 +14,7 @@ interface RunRow {
   pr_number: number | null;
   pr_url: string | null;
   pr_branch: string | null;
+  pr_merged_at: string | null;
   last_pause_reason: string | null;
   created_at: string;
   updated_at: string;
@@ -33,6 +34,7 @@ function rowToRun(row: RunRow): Run {
     prNumber: row.pr_number,
     prUrl: row.pr_url,
     prBranch: row.pr_branch,
+    prMergedAt: row.pr_merged_at,
     lastPauseReason: row.last_pause_reason,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -143,7 +145,21 @@ export function updateRunPr(
 ): void {
   getDb()
     .prepare(
-      'UPDATE runs SET pr_number = @number, pr_url = @url, pr_branch = @branch, updated_at = @now WHERE id = @id',
+      'UPDATE runs SET pr_number = @number, pr_url = @url, pr_branch = @branch, pr_merged_at = NULL, updated_at = @now WHERE id = @id',
     )
     .run({ id, number: pr.number, url: pr.url, branch: pr.branch, now: new Date().toISOString() });
+}
+
+/**
+ * Records that the owner landed this run's PR (M34).
+ *
+ * The merge route used to reply "merged: true" and write nothing down, so the
+ * only place the merge existed was GitHub. Every surface that reads runs —
+ * the queue's button, the briefing's "올리면 끝" row, the assistant's merge
+ * proposal — kept seeing an open PR and kept offering to merge it again.
+ */
+export function markRunPrMerged(id: string, at = new Date().toISOString()): void {
+  getDb()
+    .prepare('UPDATE runs SET pr_merged_at = @at, updated_at = @at WHERE id = @id')
+    .run({ id, at });
 }

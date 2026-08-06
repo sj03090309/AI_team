@@ -465,13 +465,20 @@ export interface RunPr {
   prNumber: number | null;
   prUrl: string | null;
   prBranch: string | null;
+  /** Set once the owner landed it — the queue shows "반영됨" instead of the button. */
+  prMergedAt: string | null;
 }
 
 /** GET /api/runs/:id — PR 정보만 뽑아 쓰기 위한 얇은 래퍼. */
 export async function getRunPr(runId: string): Promise<RunPr | null> {
   const run = await getRun(runId);
   if (!run) return null;
-  return { prNumber: run.prNumber, prUrl: run.prUrl, prBranch: run.prBranch };
+  return {
+    prNumber: run.prNumber,
+    prUrl: run.prUrl,
+    prBranch: run.prBranch,
+    prMergedAt: run.prMergedAt,
+  };
 }
 
 /** POST /api/runs/:id/merge — PR을 squash 머지 (원클릭 "올리기"). */

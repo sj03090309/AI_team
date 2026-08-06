@@ -37,6 +37,16 @@ export interface Run {
   prUrl: string | null;
   prBranch: string | null;
   /**
+   * When the owner actually landed that PR (M34). Null while it is still open.
+   *
+   * Separate from clearing prNumber so the link survives the merge — "그때 뭘
+   * 올렸더라"는 나중에도 볼 수 있어야 한다. Everything that offers to merge
+   * checks this first; without it the button, the briefing row and the
+   * assistant's proposal all came back after a refresh and asked the owner to
+   * do a thing they had already done.
+   */
+  prMergedAt: string | null;
+  /**
    * Human-readable reason the run most recently paused/failed/was cancelled
    * (M12), e.g. "Connection lost during stage \"pm\"". Null once a run
    * completes cleanly or hasn't hit anything yet. Without this, diagnosing a
