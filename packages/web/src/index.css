@@ -805,3 +805,53 @@
   border-color: var(--jarvis) !important;
   box-shadow: 0 0 0 3px var(--jarvis-dim) !important;
 }
+
+/* ============================================================================
+   브리핑 한 줄 (M32)
+   One row per thing that needs the owner. The whole row is the button — the
+   old design put a "비서에게 물어보기" button on every item, which at sixteen
+   rows is sixteen buttons all saying the same thing.
+   ========================================================================= */
+.brief-row {
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid transparent;
+  transition:
+    background var(--dur) var(--ease),
+    border-color var(--dur) var(--ease);
+}
+.brief-row:hover {
+  background: var(--surface-1);
+  border-color: var(--line);
+}
+
+/* Fixed width so the titles beside them line up into a single column the eye
+   can run down. Without it every row starts at a different x. */
+.brief-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 3.4rem;
+  padding: 1px 0;
+  border-radius: 999px;
+  border: 1px solid;
+  font-size: 10.5px;
+  font-weight: 600;
+  opacity: 0.9;
+}
+
+/* The affordance appears on approach rather than sitting there on every row —
+   present when you are pointing at something, invisible while you scan. */
+.brief-arrow {
+  color: var(--jarvis);
+  opacity: 0;
+  transition: opacity var(--dur) var(--ease);
+}
+.brief-row:hover .brief-arrow,
+.brief-row:focus-visible .brief-arrow {
+  opacity: 1;
+}
+/* Touch and keyboard never hover, so the hint has to be permanent there. */
+@media (hover: none) {
+  .brief-arrow { opacity: 0.75; }
+}

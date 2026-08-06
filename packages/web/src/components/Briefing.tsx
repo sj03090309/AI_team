@@ -3,16 +3,35 @@ import { getBriefing, type Briefing as BriefingData, type BriefingItem } from '.
 import { useRunStore } from '../store/runStore';
 
 /**
- * "없는 동안 이런 일이 있었습니다."
+ * "없는 동안 이런 일이 있었습니다." — the first thing the owner sees (M32).
  *
  * Every number here was already somewhere on this page. What was missing was
- * anyone saying what it added up to — the owner had to open the dashboard,
- * read four panels and assemble the conclusion themselves. A tool that works
- * all night and then makes you do the reading is an instrument panel; one that
- * greets you with "5개 끝냈고 2개는 봐주셔야 해요" is an assistant.
+ * anyone saying what it added up to: the owner had to open the dashboard, read
+ * four panels and assemble the conclusion themselves. A tool that works all
+ * night and then makes you do the reading is an instrument panel; one that
+ * greets you with "2가지만 봐주시면 돼요" is an assistant.
  *
- * Ordered by who has to act. What needs the owner comes first — everything
- * else is context for it.
+ * The first version said that, then immediately made you read again. It split
+ * the answer across four separately-headed lists — 봐주세요 / 실패 / 대기 /
+ * 반영 — so "what do I do?" had four scan paths instead of one, and it ended
+ * with a single run-on sentence carrying five unrelated facts (running,
+ * sleeping, lessons, studies, suggestions) that had to be parsed word by word
+ * to find the number you wanted. Every row also carried its own
+ * "비서에게 물어보기" button; at sixteen rows that is sixteen buttons saying
+ * the same thing.
+ *
+ * So this is one list and one strip:
+ *
+ * - **One list**, ordered by what blocks what — a failure stops the queue
+ *   behind it, so it outranks a review request, which outranks work that is
+ *   merely waiting on a click. The tone label lives in a fixed column so the
+ *   titles line up and the eye runs straight down them.
+ * - **Three rows at most.** The queue below is the complete list; a briefing
+ *   that reprints it is not a briefing.
+ * - **One strip of numbers**, each labelled, tabular, and only present when
+ *   it is non-zero. Facts you scan rather than read.
+ * - **The whole row is the button.** Clicking asks the assistant about that
+ *   item, which is what the repeated buttons did, minus the repetition.
  */
 
 /** When the owner last saw the dashboard. Per-browser, hence localStorage. */
@@ -38,76 +57,116 @@ function timeKo(iso: string): string {
   return new Date(iso).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
 }
 
-/** One actionable row. `tone` drives the left rule and the label colour. */
-function ActionGroup({
-  label,
-  hint,
-  items,
-  tone,
-  ask,
-}: {
+type Tone = 'danger' | 'warn' | 'ok';
+
+interface Row {
+  item: BriefingItem;
   label: string;
-  hint: string;
-  items: BriefingItem[];
-  tone: 'warn' | 'danger' | 'ok';
-  /** What to put in the assistant's box when the owner wants to know more. */
-  ask: (item: BriefingItem) => string;
-}) {
-  const setAskDraft = useRunStore((s) => s.setAskDraft);
-  if (items.length === 0) return null;
-  const color = tone === 'danger' ? 'var(--danger)' : tone === 'ok' ? 'var(--ok)' : 'var(--warn)';
+  tone: Tone;
+  /** What to put in the assistant's box when this row is clicked. */
+  ask: string;
+}
+
+const TONE_COLOR: Record<Tone, string> = {
+  danger: 'var(--danger)',
+  warn: 'var(--warn)',
+  ok: 'var(--ok)',
+};
+
+/** Rows the owner must act on, hardest-blocking first. */
+function buildRows(needsYou: BriefingData['needsYou']): Row[] {
+  return [
+    // A failure holds back everything queued behind it in the same folder,
+    // so it is always the first thing to look at.
+    ...needsYou.failed.map((item) => ({
+      item,
+      label: '멈춤',
+      tone: 'danger' as const,
+      ask: `"${item.title}" 왜 실패했어?`,
+    })),
+    ...needsYou.needsReview.map((item) => ({
+      item,
+      label: '봐주세요',
+      tone: 'warn' as const,
+      ask: `"${item.title}" 팀장이 뭐라고 했어?`,
+    })),
+    // Blocked work is a symptom of a failure already listed above, so it sits
+    // below the cause rather than competing with it.
+    ...needsYou.blocked.map((item) => ({
+      item,
+      label: '대기',
+      tone: 'warn' as const,
+      ask: `"${item.title}" 뭐 때문에 못 하고 있어?`,
+    })),
+    ...needsYou.readyToMerge.map((item) => ({
+      item,
+      label: '올리면 끝',
+      tone: 'ok' as const,
+      ask: `"${item.title}" 뭘 바꾼 거야?`,
+    })),
+  ];
+}
+
+/** One line: what state it is in, what it is, where, and why. */
+function ActionRow({ row, onAsk }: { row: Row; onAsk: () => void }) {
+  const { item, label, tone } = row;
 
   return (
-    <div className="pl-3" style={{ borderLeft: `2px solid ${color}` }}>
-      <p className="flex items-baseline gap-2">
-        <span className="text-[13.5px] font-semibold" style={{ color }}>
-          {label} {items.length}
+    <button
+      type="button"
+      onClick={onAsk}
+      className="brief-row group w-full text-left"
+      title={`${item.title} — 비서에게 물어보기`}
+    >
+      <span className="flex items-center gap-2.5">
+        <span
+          className="brief-tag shrink-0"
+          style={{ color: TONE_COLOR[tone], borderColor: TONE_COLOR[tone] }}
+        >
+          {label}
         </span>
-        <span className="text-[12px]" style={{ color: 'var(--text-3)' }}>
-          {hint}
+        <span className="min-w-0 flex-1 truncate text-[13.5px]" style={{ color: 'var(--text-1)' }}>
+          {item.title}
         </span>
-      </p>
-      <ul className="mt-1.5 flex flex-col gap-1.5">
-        {items.slice(0, 4).map((it) => (
-          <li key={it.taskId} className="min-w-0">
-            <p className="truncate text-[13px]" style={{ color: 'var(--text-2)' }} title={it.title}>
-              {it.title}
-              <span className="ml-1.5 text-[11.5px]" style={{ color: 'var(--text-4)' }}>
-                📁 {it.workspace}
-              </span>
-            </p>
-            {/* The reason is the difference between "something failed" and
-                "here is what to do about it". */}
-            {it.reason && (
-              <p
-                className="line-clamp-2 text-[11.5px] leading-snug"
-                style={{ color: 'var(--text-3)' }}
-                title={it.reason}
-              >
-                {it.reason}
-              </p>
-            )}
-            {/* The report says what happened; only the assistant can say why.
-                Until M25 the two lived on the same screen with nothing joining
-                them, so "왜?" meant retyping the task's name into the chat box
-                by hand. This drops the question in the composer — unsent, so
-                the owner still decides. */}
-            <button
-              type="button"
-              className="btn-quiet mt-0.5 text-[11.5px]"
-              onClick={() => setAskDraft(ask(it))}
-            >
-              비서에게 물어보기
-            </button>
-          </li>
-        ))}
-        {items.length > 4 && (
-          <li className="text-[12px]" style={{ color: 'var(--text-4)' }}>
-            외 {items.length - 4}개 — 아래 목록에서 볼 수 있어요
-          </li>
-        )}
-      </ul>
-    </div>
+        <span
+          className="hidden shrink-0 text-[11.5px] sm:inline"
+          style={{ color: 'var(--text-4)' }}
+        >
+          {item.workspace}
+        </span>
+        <span className="brief-arrow shrink-0 text-[12px]" aria-hidden="true">
+          물어보기 →
+        </span>
+      </span>
+      {/* The reason is the difference between "something failed" and "here is
+          what to do about it". One line — the full text is a question away. */}
+      {item.reason && (
+        <span
+          className="mt-1 block truncate text-[12px]"
+          // Lands exactly under the title rather than under the tag: tag width
+          // (3.4rem) plus the flex gap (0.625rem). A few pixels off and the
+          // line reads as a separate item instead of as this one's reason.
+          style={{ color: 'var(--text-3)', paddingLeft: 'calc(3.4rem + 0.625rem)' }}
+        >
+          {item.reason}
+        </span>
+      )}
+    </button>
+  );
+}
+
+/** A number worth glancing at. Rendered only when it is not zero. */
+function Stat({ label, value, tone }: { label: string; value: number; tone?: string }) {
+  if (value === 0) return null;
+  return (
+    <span className="flex items-baseline gap-1.5">
+      <span className="text-[12px]" style={{ color: 'var(--text-3)' }}>
+        {label}
+      </span>
+      <span className="nums text-[13px] font-semibold" style={{ color: tone ?? 'var(--text-1)' }}>
+        {value}
+      </span>
+    </span>
   );
 }
 
@@ -115,6 +174,7 @@ export function Briefing() {
   const tasks = useRunStore((s) => s.tasks);
   const studyTick = useRunStore((s) => s.studyTick);
   const hydrated = useRunStore((s) => s.hydrated);
+  const setAskDraft = useRunStore((s) => s.setAskDraft);
 
   const [data, setData] = useState<BriefingData | null>(null);
   /**
@@ -144,39 +204,36 @@ export function Briefing() {
   if (!data || dismissed) return null;
 
   const { needsYou, done, now, grew } = data;
-  const actionCount =
-    needsYou.needsReview.length +
-    needsYou.failed.length +
-    needsYou.blocked.length +
-    needsYou.readyToMerge.length;
+  const rows = buildRows(needsYou);
 
   // Nothing happened and nothing is wrong — say nothing rather than greet an
   // empty room every time the page is opened.
-  if (actionCount === 0 && done.length === 0 && now.running.length === 0) return null;
+  if (rows.length === 0 && done.length === 0 && now.running.length === 0) return null;
+
+  const shown = rows.slice(0, 3);
 
   const headline =
-    actionCount > 0
-      ? `${actionCount}가지는 봐주셔야 해요`
+    rows.length > 0
+      ? `${rows.length}가지만 봐주시면 돼요`
       : now.running.length > 0
         ? '지금도 일하고 있어요'
         : `${done.length}개를 끝냈어요`;
 
   return (
     // The briefing is the assistant talking, so it carries the one mark the
-    // rest of the page does not: faint corner brackets. It used to also sweep
-    // a band of light across itself every seven seconds, which is the kind of
-    // thing that looks like a prop the second time you see it.
+    // rest of the page does not: faint corner brackets.
     <section className="panel panel-live hud flex flex-col gap-4 p-5">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="text-[16px] font-semibold tracking-[-0.01em]" style={{ color: 'var(--text-1)' }}>
-            {greeting()}. {headline}
-          </h2>
-          <p className="mt-1 text-[12.5px]" style={{ color: 'var(--text-3)' }}>
-            {sinceLabel(data.since)} 있었던 일이에요
-            {done.length > 0 && ` · 끝낸 일 ${done.length}개`}
-            {now.waiting > 0 && ` · 대기 ${now.waiting}개`}
+          <p className="text-[12.5px]" style={{ color: 'var(--text-3)' }}>
+            {greeting()} · {sinceLabel(data.since)} 있었던 일이에요
           </p>
+          <h2
+            className="mt-0.5 text-[17px] font-semibold tracking-[-0.01em]"
+            style={{ color: 'var(--text-1)' }}
+          >
+            {headline}
+          </h2>
         </div>
         <button
           type="button"
@@ -188,66 +245,39 @@ export function Briefing() {
         </button>
       </div>
 
-      {actionCount > 0 && (
-        <div className="flex flex-col gap-3">
-          <ActionGroup
-            label="봐주세요"
-            hint="다 만들었는데 팀장이 수정을 요구했어요"
-            items={needsYou.needsReview}
-            tone="warn"
-            ask={(it) => `"${it.title}" 팀장이 뭐라고 했어?`}
-          />
-          <ActionGroup
-            label="실패"
-            hint="멈췄어요 — 다시 시도하거나 지워주세요"
-            items={needsYou.failed}
-            tone="danger"
-            ask={(it) => `"${it.title}" 왜 실패했어?`}
-          />
-          <ActionGroup
-            label="대기 중"
-            hint="앞 작업이 실패해서 멈춰 있어요"
-            items={needsYou.blocked}
-            tone="warn"
-            ask={(it) => `"${it.title}" 뭐 때문에 못 하고 있어?`}
-          />
-          <ActionGroup
-            label="반영만 하면 돼요"
-            hint="검토까지 끝나서 올릴 준비가 됐어요"
-            items={needsYou.readyToMerge}
-            tone="ok"
-            ask={(it) => `"${it.title}" 뭘 바꾼 거야?`}
-          />
+      {shown.length > 0 && (
+        <div className="flex flex-col gap-1">
+          {shown.map((row) => (
+            <ActionRow key={row.item.taskId} row={row} onAsk={() => setAskDraft(row.ask)} />
+          ))}
+          {rows.length > shown.length && (
+            <p className="px-2 pt-1 text-[12px]" style={{ color: 'var(--text-4)' }}>
+              외 {rows.length - shown.length}개는 아래 할 일 목록에 있어요
+            </p>
+          )}
         </div>
       )}
 
-      {/* The quiet payoff of leaving it running: it finished things, and it
-          got better at its job. Both are easy to miss when only problems are
-          reported. */}
-      <p className="text-[12.5px] leading-relaxed" style={{ color: 'var(--text-3)' }}>
-        {now.running.length > 0 && (
-          <>
-            지금은 <strong style={{ color: 'var(--ok)' }}>{now.running.length}곳</strong>에서 일하는 중이에요.{' '}
-          </>
-        )}
+      {/* Facts to glance at, not a sentence to read. The quiet payoff of
+          leaving it running lives here: it finished things, and it got better
+          at its job — both easy to miss when only problems get reported. */}
+      <div
+        className="flex flex-wrap items-baseline gap-x-5 gap-y-2 pt-1"
+        style={{ borderTop: '1px solid var(--line)' }}
+      >
+        <Stat label="끝낸 일" value={done.length} tone="var(--ok)" />
+        <Stat label="진행 중" value={now.running.length} tone="var(--ok)" />
+        <Stat label="대기" value={now.waiting} />
+        <Stat label="새로 배운 것" value={grew.newLessons} />
+        <Stat label="반복해서 틀린 것" value={grew.repeatedLessons} tone="var(--warn)" />
+        <Stat label="공부한 팀원" value={grew.studiedRoles.length} />
+        <Stat label="해볼 만한 제안" value={data.suggestions} />
         {now.sleeping && now.sleepUntil && (
-          <>
-            사용량을 다 써서 <strong style={{ color: 'var(--accent-hi)' }}>{timeKo(now.sleepUntil)}</strong>에
-            일어나 이어서 해요.{' '}
-          </>
+          <span className="text-[12.5px]" style={{ color: 'var(--accent-hi)' }}>
+            사용량을 다 써서 {timeKo(now.sleepUntil)}에 일어나요
+          </span>
         )}
-        {grew.newLessons > 0 && <>새로 배운 게 {grew.newLessons}가지 있어요. </>}
-        {grew.studiedRoles.length > 0 && (
-          <>{grew.studiedRoles.length}명이 자기 분야를 공부했고요. </>
-        )}
-        {grew.repeatedLessons > 0 && (
-          <>
-            <strong style={{ color: 'var(--warn)' }}>{grew.repeatedLessons}가지</strong>는 팀이 반복해서
-            틀리는 부분이라 눈여겨볼 만해요.{' '}
-          </>
-        )}
-        {data.suggestions > 0 && <>해보면 좋을 제안도 {data.suggestions}개 있어요.</>}
-      </p>
+      </div>
     </section>
   );
 }
