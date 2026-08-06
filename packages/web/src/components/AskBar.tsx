@@ -1,13 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  askAssistant,
   cancelTask,
   createTask,
   mergeRunPr,
   queueBacklogItem,
   retryTask,
   type AssistantAction,
-  type AskTurn,
 } from '../api/client';
 import { useRunStore, type AskEntry } from '../store/runStore';
 // coreState arrives as a prop rather than from the hook: one of these renders
@@ -216,18 +214,17 @@ export function AskMessage({ entry, coreState }: { entry: AskEntry; coreState: C
 /** The input pinned to the bottom of the chat column. */
 export function AskBar() {
   const askLog = useRunStore((s) => s.askLog);
-  const appendAsk = useRunStore((s) => s.appendAsk);
-  const resolveAsk = useRunStore((s) => s.resolveAsk);
+  const sendAsk = useRunStore((s) => s.sendAsk);
+  const sending = useRunStore((s) => s.asking);
   const askDraft = useRunStore((s) => s.askDraft);
   const setAskDraft = useRunStore((s) => s.setAskDraft);
   const [text, setText] = useState('');
-  const [sending, setSending] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
-  // The briefing hands a question over here rather than sending it (M25). The
-  // owner sees what is about to be asked and can change it — a report that
-  // silently spends a model call on their behalf would be a different, worse
-  // thing than a report with a shortcut on it.
+  // Somewhere else wants a question typed but not sent — the composer is still
+  // the place that happens. (The briefing no longer uses this; it asks
+  // outright. Kept because "put this in the box" is a genuinely different
+  // gesture from "ask this", and something will want it again.)
   useEffect(() => {
     if (askDraft == null) return;
     setText(askDraft);
@@ -236,39 +233,9 @@ export function AskBar() {
   }, [askDraft, setAskDraft]);
 
   async function send(message: string) {
-    const msg = message.trim();
-    if (!msg || sending) return;
-
-    // The thread the model sees is what was already answered — the turn being
-    // typed is passed separately, so it can't appear twice.
-    const history: AskTurn[] = askLog
-      .filter((e) => !e.pending)
-      .map((e) => ({ role: e.role, text: e.text }));
-
-    appendAsk({ id: crypto.randomUUID(), at: new Date().toISOString(), role: 'you', text: msg });
+    if (!message.trim() || sending) return;
     setText('');
-    setSending(true);
-
-    const placeholderId = crypto.randomUUID();
-    appendAsk({
-      id: placeholderId,
-      at: new Date().toISOString(),
-      role: 'assistant',
-      text: '생각하는 중…',
-      pending: true,
-    });
-
-    try {
-      const reply = await askAssistant(msg, history);
-      resolveAsk(placeholderId, reply.text, reply.actions);
-    } catch (err) {
-      resolveAsk(
-        placeholderId,
-        `답을 가져오지 못했어요: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    } finally {
-      setSending(false);
-    }
+    await sendAsk(message);
   }
 
   return (

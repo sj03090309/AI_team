@@ -1,11 +1,13 @@
 import { create } from 'zustand';
 import type { Artifact, QuotaState, RunStatus, Task, WsEvent } from '@aiteam/shared';
 import {
+  askAssistant,
   getArtifacts,
   getPresets,
   getQuota,
   getRun,
   getTasks,
+  type AskTurn,
   type AssistantAction,
   type PresetSummary,
 } from '../api/client';
@@ -86,7 +88,21 @@ interface RunStoreState {
   appendAsk: (entry: AskEntry) => void;
   /** Swaps a "생각하는 중…" placeholder for the real answer, in place. */
   resolveAsk: (id: string, text: string, actions?: AssistantAction[]) => void;
-  /** Puts a question in the composer without sending it (the briefing's "이거 왜 그래?"). */
+  /**
+   * Asks the assistant and threads the reply back into the log (M33).
+   *
+   * Lives here rather than inside the composer because the composer is no
+   * longer the only thing that asks: the briefing's rows do too, and a flow
+   * that only one component can start is a flow every other component has to
+   * reimplement.
+   */
+  sendAsk: (message: string) => Promise<void>;
+  /** True while a question is in flight — one at a time, from any entry point. */
+  asking: boolean;
+  /** Which side of the right-hand column is showing. In the store so the briefing can switch to it. */
+  chatTab: 'team' | 'assistant';
+  setChatTab: (tab: 'team' | 'assistant') => void;
+  /** Puts a question in the composer *without* sending it. Distinct gesture from sendAsk. */
   askDraft: string | null;
   setAskDraft: (text: string | null) => void;
   /**
@@ -364,6 +380,48 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
       saveAskLog(askLog);
       return { askLog };
     }),
+
+  asking: false,
+  chatTab: 'team',
+  setChatTab: (chatTab: 'team' | 'assistant') => set({ chatTab }),
+
+  sendAsk: async (message: string) => {
+    const msg = message.trim();
+    // One question at a time. Without this the briefing's rows are three
+    // clicks away from three model calls the owner did not mean to spend.
+    if (!msg || get().asking) return;
+
+    const appendAsk = get().appendAsk;
+    // The thread the model sees is what was already answered — the turn being
+    // asked is passed separately, so it can't appear twice.
+    const history: AskTurn[] = get()
+      .askLog.filter((e) => !e.pending)
+      .map((e) => ({ role: e.role, text: e.text }));
+
+    appendAsk({ id: crypto.randomUUID(), at: new Date().toISOString(), role: 'you', text: msg });
+    set({ asking: true });
+
+    const placeholderId = crypto.randomUUID();
+    appendAsk({
+      id: placeholderId,
+      at: new Date().toISOString(),
+      role: 'assistant',
+      text: '생각하는 중…',
+      pending: true,
+    });
+
+    try {
+      const reply = await askAssistant(msg, history);
+      get().resolveAsk(placeholderId, reply.text, reply.actions);
+    } catch (err) {
+      get().resolveAsk(
+        placeholderId,
+        `답을 가져오지 못했어요: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    } finally {
+      set({ asking: false });
+    }
+  },
 
   setAskDraft: (askDraft: string | null) => set({ askDraft }),
 

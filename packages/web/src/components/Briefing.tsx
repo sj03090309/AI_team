@@ -108,13 +108,14 @@ function buildRows(needsYou: BriefingData['needsYou']): Row[] {
 }
 
 /** One line: what state it is in, what it is, where, and why. */
-function ActionRow({ row, onAsk }: { row: Row; onAsk: () => void }) {
+function ActionRow({ row, onAsk, busy }: { row: Row; onAsk: () => void; busy: boolean }) {
   const { item, label, tone } = row;
 
   return (
     <button
       type="button"
       onClick={onAsk}
+      disabled={busy}
       className="brief-row group w-full text-left"
       title={`${item.title} — 비서에게 물어보기`}
     >
@@ -135,7 +136,7 @@ function ActionRow({ row, onAsk }: { row: Row; onAsk: () => void }) {
           {item.workspace}
         </span>
         <span className="brief-arrow shrink-0 text-[12px]" aria-hidden="true">
-          물어보기 →
+          {busy ? '묻는 중…' : '물어보기 →'}
         </span>
       </span>
       {/* The reason is the difference between "something failed" and "here is
@@ -174,7 +175,9 @@ export function Briefing() {
   const tasks = useRunStore((s) => s.tasks);
   const studyTick = useRunStore((s) => s.studyTick);
   const hydrated = useRunStore((s) => s.hydrated);
-  const setAskDraft = useRunStore((s) => s.setAskDraft);
+  const sendAsk = useRunStore((s) => s.sendAsk);
+  const setChatTab = useRunStore((s) => s.setChatTab);
+  const asking = useRunStore((s) => s.asking);
 
   const [data, setData] = useState<BriefingData | null>(null);
   /**
@@ -248,7 +251,19 @@ export function Briefing() {
       {shown.length > 0 && (
         <div className="flex flex-col gap-1">
           {shown.map((row) => (
-            <ActionRow key={row.item.taskId} row={row} onAsk={() => setAskDraft(row.ask)} />
+            <ActionRow
+              key={row.item.taskId}
+              row={row}
+              busy={asking}
+              // Straight to the assistant, answer already on its way. This used
+              // to only fill the composer and wait for a second click; the
+              // extra step bought nothing, because a question you chose from a
+              // list is a question you already meant to ask.
+              onAsk={() => {
+                setChatTab('assistant');
+                void sendAsk(row.ask);
+              }}
+            />
           ))}
           {rows.length > shown.length && (
             <p className="px-2 pt-1 text-[12px]" style={{ color: 'var(--text-4)' }}>

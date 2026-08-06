@@ -48,7 +48,11 @@ export function TeamChat() {
   const log = useRunStore((s) => s.activityLog);
   const stages = useRunStore((s) => s.stages);
   const askLog = useRunStore((s) => s.askLog);
-  const [tab, setTab] = useState<'team' | 'assistant'>('team');
+  // In the store rather than local state: the briefing asks the assistant a
+  // question directly, and the answer has to arrive somewhere the owner is
+  // looking (M33).
+  const tab = useRunStore((s) => s.chatTab);
+  const setTab = useRunStore((s) => s.setChatTab);
   const [openId, setOpenId] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
