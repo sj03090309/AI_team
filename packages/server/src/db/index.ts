@@ -76,7 +76,7 @@ function runMigrationsWithBackup(database: Database.Database): void {
   // through the buggy pre-fix version of migrateRunsStatusAddCancelled needs
   // this regardless of what else it does or doesn't need — see
   // needsForeignKeyRepair's doc comment.
-  if (needsForeignKeyRepair(database)) pending.push(repairLedgerArtifactsForeignKeys);
+  if (needsForeignKeyRepair(database)) pending.push(repairShadowedForeignKeys);
   if (needsPausedMigration(database)) pending.push(migrateRunsStatusAddPaused);
   if (needsCurrentStageMigration(database)) pending.push(migrateRunsAddCurrentStage);
   if (needsParentTaskMigration(database)) pending.push(migrateTasksAddParentTaskId);
@@ -298,31 +298,42 @@ function migrateRunsStatusAddCancelled(database: Database.Database): void {
  * migrateRunsStatusAddCancelled (or, in theory, the pre-existing
  * migrateRunsStatusAddPaused, which had the identical exposure and simply
  * hadn't been hit yet) — before `legacy_alter_table` was added above, both
- * left `ledger`/`artifacts` pointing at a `runs_pre_mN` table that no longer
- * exists, so every INSERT into either has been failing outright since. This
- * doesn't touch `runs` itself; it only rewrites the two dependents' stored FK
+ * left dependent tables pointing at a `runs_pre_mN` table that no longer
+ * exists, so every INSERT into them has been failing outright since. This
+ * doesn't touch `runs` itself; it only rewrites the dependents' stored FK
  * text back to `REFERENCES runs(id)`, preserving every row untouched.
+ *
+ * Scans EVERY table rather than a hardcoded list (M39). It used to name
+ * `ledger` and `artifacts` explicitly, which was correct on the day it was
+ * written and silently wrong afterwards: `backlog` gained a
+ * `run_id REFERENCES runs(id)` in M10, so the next `runs` rename shadowed it
+ * too and the repair walked straight past it. Found live — the idea scout was
+ * failing with "no such table: main.runs_pre_m12" on every round and a queued
+ * task crashed on it. A list of dependents is a thing that goes stale; asking
+ * the schema is not.
  */
-function needsForeignKeyRepair(database: Database.Database): boolean {
-  const rows = database
-    .prepare(
-      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name IN ('ledger', 'artifacts')",
-    )
-    .all() as Array<{ sql: string }>;
-  return rows.some((r) => /REFERENCES\s+"?runs_pre_m\d+"?/i.test(r.sql));
+const SHADOWED_FK = /REFERENCES\s+"?runs_pre_m\d+"?/i;
+
+function tablesWithShadowedFk(
+  database: Database.Database,
+): Array<{ name: string; sql: string }> {
+  return (
+    database
+      .prepare("SELECT name, sql FROM sqlite_master WHERE type = 'table' AND sql IS NOT NULL")
+      .all() as Array<{ name: string; sql: string }>
+  ).filter((r) => SHADOWED_FK.test(r.sql));
 }
 
-function repairLedgerArtifactsForeignKeys(database: Database.Database): void {
-  const rows = database
-    .prepare(
-      "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name IN ('ledger', 'artifacts')",
-    )
-    .all() as Array<{ name: string; sql: string }>;
+function needsForeignKeyRepair(database: Database.Database): boolean {
+  return tablesWithShadowedFk(database).length > 0;
+}
+
+function repairShadowedForeignKeys(database: Database.Database): void {
+  const rows = tablesWithShadowedFk(database);
 
   database.pragma('foreign_keys = OFF');
   database.pragma('legacy_alter_table = ON');
   for (const { name, sql } of rows) {
-    if (!/REFERENCES\s+"?runs_pre_m\d+"?/i.test(sql)) continue;
     const fixedSql = sql
       .replace(/REFERENCES\s+"?runs_pre_m\d+"?/gi, 'REFERENCES runs')
       .replace(new RegExp(`CREATE TABLE ${name}`, 'i'), `CREATE TABLE ${name}_repaired`);
