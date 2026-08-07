@@ -240,6 +240,21 @@ test('다시 시도/멈추기 버튼에 어느 작업인지가 박힌다', () =>
   assert.doesNotMatch(lied.detail, /아무 일도/);
 });
 
+test('비서는 중학생이 읽을 수 있게 말하라는 지시를 받는다', async () => {
+  // 오너는 프로그래머가 아니다. 비서가 "techlead가 fmtPct의 sign 조건을 반려"
+  // 같은 문장을 돌려주면 아무것도 전달되지 않는다. 이 규칙이 조용히 사라지면
+  // 모델은 곧바로 개발자 말투로 돌아간다.
+  const { assistantSystemPrompt } = await import('../src/assistant/index.js');
+  assert.match(assistantSystemPrompt(), /중학교 1학년/, '읽기 수준을 명시해야 한다');
+  assert.match(assistantSystemPrompt(), /쉬운 말/, '어려운 말을 바꿔 쓰라고 해야 한다');
+  // 쉽게 = 대충이 아니다. 이 안전장치가 같이 있어야 "문제가 좀 있어요"로 안 도망간다.
+  assert.match(
+    assistantSystemPrompt(),
+    /두루뭉술|사실은 하나도 빼지/,
+    '쉽게 쓰되 사실을 빼면 안 된다는 제약도 함께 있어야 한다',
+  );
+});
+
 test('자료 구역이 지시가 아니라 자료임을 프롬프트에 명시한다', () => {
   const ctx = buildAssistantContext();
   assert.match(ctx, /자료 시작/);
