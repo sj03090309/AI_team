@@ -442,11 +442,28 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     // cancel always wins) and before every other stage-result branch, since a
     // stage that ALSO reports success/error is still a runaway if it blew
     // way past its estimate getting there. See RUNAWAY_BUDGET_MULTIPLIER.
+    //
+    // Measured on THIS stage's own spend, not the run's running total (M38).
+    // Comparing the cumulative figure meant a seven-stage task tripped the
+    // guard by simply having seven stages: pm 145k + designer 169k + backend
+    // 639k already sat at 953k of the 1M line, so the next stage to run —
+    // whatever it was, however well-behaved — pushed it over and got blamed
+    // for "using 1,506,573 tokens" when its own spend was 553k. A real
+    // observed failure: a stock-dashboard build died at the security review
+    // with that message, and the security engineer had done nothing wrong.
+    // The thing this guard exists to catch is one stage stuck in a loop, so
+    // one stage is what it has to measure.
+    const stageTokens =
+      result.usage.inputTokens +
+      result.usage.outputTokens +
+      result.usage.cacheReadTokens +
+      result.usage.cacheWriteTokens;
+
     if (
       !result.cancelled &&
       afterUsageRun &&
       afterUsageRun.tokenBudget > 0 &&
-      afterUsageRun.tokensUsed > afterUsageRun.tokenBudget * RUNAWAY_BUDGET_MULTIPLIER
+      stageTokens > afterUsageRun.tokenBudget * RUNAWAY_BUDGET_MULTIPLIER
     ) {
       gitCheckpoint(workspacePath, `[wip] ${stageDef.stage} (stopped: over budget)`);
       emit({
@@ -460,8 +477,10 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
       return failRun(
         runId,
         emit,
-        `Stage "${stageDef.stage}" used ${afterUsageRun.tokensUsed.toLocaleString()} tokens — over ` +
-          `${RUNAWAY_BUDGET_MULTIPLIER}x the ${afterUsageRun.tokenBudget.toLocaleString()} budget, likely stuck. Stopped rather than let it keep spending.`,
+        `"${stageDef.stage}" 단계가 혼자 ${stageTokens.toLocaleString()} 토큰을 썼어요 — ` +
+          `예산 ${afterUsageRun.tokenBudget.toLocaleString()}의 ${RUNAWAY_BUDGET_MULTIPLIER}배가 넘습니다. ` +
+          `같은 파일을 반복해서 읽는 등 갇힌 것으로 보고 멈췄어요 ` +
+          `(이 작업 전체 누적 ${afterUsageRun.tokensUsed.toLocaleString()}).`,
       );
     }
 

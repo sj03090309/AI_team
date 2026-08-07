@@ -472,10 +472,18 @@ function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
   // exercised without an hour of real agent turns. Every other stage keeps
   // the normal 2-token fake usage.
   const hugeUsageStage = process.env.AITEAM_TEST_HUGE_USAGE_STAGE;
+  // M38: AITEAM_TEST_EVERY_STAGE_USAGE gives EVERY stage the same moderate
+  // spend, so a multi-stage run can pile up past the runaway threshold without
+  // any single stage going near it. That is the shape the guard used to get
+  // wrong — it compared the running total, so a long, well-behaved pipeline
+  // tripped it and blamed whichever stage happened to be last.
+  const everyStage = Number(process.env.AITEAM_TEST_EVERY_STAGE_USAGE ?? '0');
   const usage =
     hugeUsageStage && params.stage === hugeUsageStage
       ? { inputTokens: 1, outputTokens: 50_000, cacheReadTokens: 0, cacheWriteTokens: 0 }
-      : { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 };
+      : everyStage > 0
+        ? { inputTokens: 1, outputTokens: everyStage, cacheReadTokens: 0, cacheWriteTokens: 0 }
+        : { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 };
 
   // M16: AITEAM_TEST_TREND_TEXT=1 makes a fake stage answer in the study
   // format, so the idle-study loop (scheduler → studyRole → parse → save) can
