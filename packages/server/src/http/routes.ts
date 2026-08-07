@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { taskStatusSchema, type WsEvent } from '@aiteam/shared';
+import { taskStatusSchema, type TaskStatus, type WsEvent } from '@aiteam/shared';
 import { config, getGithubToken } from '../config.js';
 import { listArtifactsByRun } from '../db/artifacts.js';
 import {
@@ -65,6 +65,23 @@ const createRunBodySchema = z.object({
   // survives because it is NOT NULL — see orchestrator/pipeline.createRun.
   // Accepting the field here advertised a knob that silently did nothing.
 });
+
+/**
+ * Statuses a task can be put back in the queue from (M40).
+ *
+ * Named here because three places used to answer this question separately —
+ * the queue's button, the assistant's proposal validator, and this route — and
+ * they disagreed. The two that only *offer* the action listed 'needs-review';
+ * the one that actually *performs* it did not, so the button existed and did
+ * nothing. Whoever adds the next status should have exactly one line to change.
+ *
+ * 'completed' stays out: "여기에 더 만들기" is the door for finished work.
+ */
+const RETRYABLE_TASK_STATUSES: ReadonlySet<TaskStatus> = new Set<TaskStatus>([
+  'failed',
+  'cancelled',
+  'needs-review',
+]);
 
 const createTaskBodySchema = z.object({
   title: z.string().optional(),
@@ -508,14 +525,21 @@ export function registerHttpRoutes(app: FastifyInstance): void {
    * "여기에 더 만들기" is the right door for finished work, and re-running a
    * finished pipeline would just spend tokens re-deriving what is already
    * committed.
+   *
+   * 'needs-review' belongs here too (M40). M17 added that status for work the
+   * tech lead rejected, the queue and the assistant both offer 다시 시도 on it
+   * — and this route kept answering 400. The button was there, the click did
+   * nothing, and the only trace was a status code in the log. Rejected work is
+   * exactly what a retry is for: the rework stage re-runs, every approved
+   * stage before it is skipped on its existing artifact.
    */
   app.post('/api/tasks/:id/retry', async (request, reply) => {
     const { id } = request.params as { id: string };
     const task = getTask(id);
     if (!task) return reply.code(404).send({ error: `Task "${id}" not found` });
 
-    if (task.status !== 'failed' && task.status !== 'cancelled') {
-      return reply.code(400).send({ error: '멈춘 일만 다시 시도할 수 있어요' });
+    if (!RETRYABLE_TASK_STATUSES.has(task.status)) {
+      return reply.code(400).send({ error: '멈춘 일이나 봐달라고 한 일만 다시 시도할 수 있어요' });
     }
 
     // The folder can be gone (결과물 삭제) or renamed since the run stopped;

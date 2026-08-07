@@ -106,6 +106,52 @@ test('취소한 작업도 다시 시도할 수 있다', async () => {
   assert.equal(getTask(task.id)!.status, 'paused');
 });
 
+test('팀장이 반려한 작업(봐주세요)도 다시 시도할 수 있다', async () => {
+  // 실사용에서 걸린 버그: 화면에도 비서에도 "다시 시도" 버튼이 뜨는데 누르면
+  // 서버가 400을 돌려줬다. 버튼은 있고 눌러도 아무 일이 없으니, 로그를 열기
+  // 전까지는 프로그램이 그냥 멈춰 있는 것처럼 보였다.
+  const workspacePath = initWorkspace();
+  const task = insertTask({
+    id: randomUUID(),
+    prompt: '팀장이 반려한 작업',
+    preset: 'build-fix',
+    workspacePath,
+  });
+  updateTask(task.id, { status: 'needs-review' });
+
+  const res = await app.inject({ method: 'POST', url: `/api/tasks/${task.id}/retry` });
+  assert.equal(res.statusCode, 200, `반려된 일이야말로 다시 시도의 대상이다 (${res.body})`);
+  assert.equal(getTask(task.id)!.status, 'paused');
+});
+
+test('재시도 가능 상태를 화면·비서·서버가 똑같이 본다', async () => {
+  // 이 버그의 본체는 상태 하나가 아니라 **세 곳이 각자 답하고 있었다**는 것이다.
+  // 제안만 하는 두 곳은 needs-review를 포함했고, 실제로 실행하는 한 곳만 빠져
+  // 있었다. 목록이 갈라지면 언제든 같은 일이 다시 난다.
+  const workspacePath = initWorkspace();
+  const { validateActions } = await import('../src/assistant/index.js');
+
+  for (const status of ['failed', 'cancelled', 'needs-review'] as const) {
+    const t = insertTask({
+      id: randomUUID(),
+      prompt: `일치 확인 ${status}`,
+      preset: 'build-fix',
+      workspacePath,
+    });
+    updateTask(t.id, { status });
+
+    // 비서: 제안이 버튼이 되는가
+    const proposed = validateActions([
+      { kind: 'retry', taskId: t.id, label: 'x', detail: '' },
+    ]).length;
+    assert.equal(proposed, 1, `비서는 ${status}를 재시도 가능으로 본다`);
+
+    // 서버: 실제로 받아주는가
+    const res = await app.inject({ method: 'POST', url: `/api/tasks/${t.id}/retry` });
+    assert.equal(res.statusCode, 200, `서버도 ${status}를 받아줘야 한다 (${res.body})`);
+  }
+});
+
 test('아직 끝나지 않았거나 이미 완료된 작업은 다시 시도 대상이 아니다', async () => {
   const workspacePath = initWorkspace();
   const mk = (status: 'completed' | 'running' | 'pending') => {
