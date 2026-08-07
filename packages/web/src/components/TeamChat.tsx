@@ -138,8 +138,7 @@ export function TeamChat() {
           <p className="mt-1 text-[12.5px] leading-relaxed" style={{ color: 'var(--text-3)' }}>
             일이 시작되면 팀원들이 주고받는 이야기가 올라와요.
             <br />
-            물어보고 싶은 게 있으면 위의 <strong style={{ color: 'var(--jarvis)' }}>비서</strong> 를
-            눌러보세요.
+            물어볼 게 있으면 위의 <strong style={{ color: 'var(--jarvis)' }}>비서</strong>를 눌러보세요.
           </p>
         </div>
       ) : (

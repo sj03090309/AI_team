@@ -1291,7 +1291,7 @@ export function CharacterOffice() {
       <div className="panel-head">
         <div className="min-w-0">
           <h2 className="h-title">우리 팀 사무실</h2>
-          <p className="h-sub">이름 아래 글씨가 지금 그 사람이 하는 일이에요.</p>
+          <p className="h-sub">이름 아래가 지금 하는 일이에요.</p>
         </div>
         <span className="chip" style={TEAM_CHIP[team.activity]}>
           <span className={`chip-dot ${team.activity === 'working' ? 'animate-pulse' : ''}`} />

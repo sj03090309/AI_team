@@ -61,8 +61,6 @@ export function AssistantPanel() {
             무엇을 도와드릴까요?
           </p>
           <p className="mt-1.5 text-[12.5px] leading-relaxed" style={{ color: 'var(--text-3)' }}>
-            지금 상황, 왜 멈췄는지, 다음에 뭘 만들지 —
-            <br />
             아래에 물어보시면 기록을 보고 답해드려요.
           </p>
         </div>

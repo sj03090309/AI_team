@@ -61,10 +61,7 @@ export function TeamStudy() {
       >
         <div className="min-w-0">
           <h2 className="h-title">요즘 흐름 공부</h2>
-          <p className="h-sub">
-            맡은 일이 없을 때 각자 자기 분야를 점검한 내용이에요. 그대로 따르지 않고 한 번 걸러서
-            판단해 둡니다.
-          </p>
+          <p className="h-sub">쉴 때 각자 공부한 것 — 걸러서 받아들입니다.</p>
         </div>
         <span className="flex shrink-0 items-center gap-2">
           {cautious > 0 && (

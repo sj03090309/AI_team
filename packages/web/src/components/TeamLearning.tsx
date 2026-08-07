@@ -54,9 +54,7 @@ export function TeamLearning() {
       >
         <div className="min-w-0">
           <h2 className="h-title">팀이 배운 것</h2>
-          <p className="h-sub">
-            일하면서 스스로 쌓은 교훈이에요. 다음 작업 때 해당 담당자에게 자동으로 전달돼요.
-          </p>
+          <p className="h-sub">스스로 쌓은 교훈 — 다음 작업 때 자동으로 전달돼요.</p>
         </div>
         <span className="flex shrink-0 items-center gap-2">
           {repeated > 0 && (

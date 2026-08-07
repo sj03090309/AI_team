@@ -72,7 +72,7 @@ export function Backlog() {
       <div className="panel-head">
         <div className="min-w-0">
           <h2 className="h-title">💡 이렇게 더 하면 좋겠어요</h2>
-          <p className="h-sub">팀이 일하면서 떠올린 제안이에요. 마음에 들면 바로 맡기세요.</p>
+          <p className="h-sub">팀이 일하다 떠올린 것들이에요.</p>
         </div>
         <span
           className="chip nums"
