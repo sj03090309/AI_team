@@ -6,7 +6,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { taskStatusSchema, type TaskStatus, type WsEvent } from '@aiteam/shared';
 import { config, getGithubToken } from '../config.js';
-import { listArtifactsByRun } from '../db/artifacts.js';
+import { clearReworkArtifact, listArtifactsByRun } from '../db/artifacts.js';
 import {
   deleteBacklogByWorkspace,
   getBacklogItem,
@@ -558,6 +558,18 @@ export function registerHttpRoutes(app: FastifyInstance): void {
       if (run.tokensUsed >= run.tokenBudget) {
         updateRunTokenBudget(run.id, run.tokensUsed + config.defaultTokenBudget);
       }
+
+      // Same reasoning, applied to the rework budget (M44). A rejected task
+      // whose one rework pass is already spent has every artifact on disk, so
+      // a resume skips every stage and lands back on 봐주세요 in two seconds —
+      // the button answers 200 and nothing happens. The one-pass cap is there
+      // to stop the pipeline ping-ponging on its own overnight; a person
+      // clicking 다시 시도 is not that loop, it is someone deciding to spend
+      // more. Give the engineer another turn at the reviewer's findings.
+      if (task.status === 'needs-review') {
+        clearReworkArtifact(run.id);
+      }
+
       updateRunLastPauseReason(run.id, null);
       updateRunStatus(run.id, 'paused');
     }

@@ -16,6 +16,15 @@ export interface StageDefinition {
   /** Artifact type this stage produces. */
   produces: ArtifactType;
   /**
+   * Run even if an artifact of `produces` already exists (M44).
+   *
+   * The resume path skips a stage whose artifact is on disk, which is what
+   * makes a paused run cheap to continue. The post-rework re-review is the one
+   * stage that must ignore that: its whole job is to replace a verdict written
+   * before the fix existed.
+   */
+  rerun?: boolean;
+  /**
    * Claude Agent SDK permission mode for this stage's agentic session.
    * 'plan' = read-only exploration, no file mutations (planner/reviewer);
    * 'acceptEdits' = auto-approved file edits scoped to the workspace cwd

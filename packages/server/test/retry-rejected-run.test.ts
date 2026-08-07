@@ -109,3 +109,35 @@ test('재작업은 재개를 반복해도 한 번만 (밤새 리뷰 핑퐁 방�
 
   delete process.env.AITEAM_TEST_REJECT_STAGE;
 });
+
+test('재작업 뒤에는 팀장이 다시 본다 (고친 걸 아무도 확인 안 하면 안 됨)', async () => {
+  // 이게 마지막 남은 구멍이었다. 재작업은 리뷰 **뒤에** 도는데, 최종 판정은 그
+  // 리뷰 아티팩트를 그대로 읽었다 — 즉 고치기 **전에** 쓰인 판정이다. 그래서
+  // 엔지니어가 실제로 고친 작업도 계속 `봐주세요`로 끝났고, 화면에 뜨는 이유는
+  // 이미 없어진 버그를 설명하고 있었다.
+  process.env.AITEAM_TEST_REJECT_STAGE = 'techlead';
+  const workspacePath = initWorkspace();
+  const run = createRun({ task: '재작업 후 재검토', preset, tokenBudget: 200_000 });
+
+  await runPipeline({
+    runId: run.id,
+    task: '재작업 후 재검토',
+    preset,
+    workspacePath,
+    onEvent: () => {},
+  });
+
+  const arts = listArtifactsByRun(run.id);
+  // 리뷰는 두 번 나온다(원래 판정 + 재검토). 마지막 것이 최종 판정이다.
+  const reviews = arts.filter((a) => a.type === 'review').sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const rework = arts.find((a) => a.type === 'rework');
+  const review = reviews[reviews.length - 1];
+  assert.ok(rework && review, '재작업과 리뷰가 모두 있어야 한다');
+  assert.equal(reviews.length, 2, `재작업 뒤 재검토가 있어야 한다 (리뷰 ${reviews.length}건)`);
+  assert.ok(
+    review.createdAt >= rework.createdAt,
+    `판정은 수정 뒤에 내려져야 한다 (리뷰 ${review.createdAt}, 재작업 ${rework.createdAt})`,
+  );
+
+  delete process.env.AITEAM_TEST_REJECT_STAGE;
+});
