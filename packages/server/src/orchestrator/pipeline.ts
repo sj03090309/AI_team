@@ -239,8 +239,46 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     });
   }
 
-  // Mutable: a rejected review appends one fix stage (see the end of the loop).
+  // Mutable: a rejected review appends one fix stage (see maybeScheduleRework).
   const stages: StageDefinition[] = [...preset.stages];
+
+  /**
+   * Closes the review loop: if the tech lead asked for changes, hand the
+   * findings straight back to the engineer who wrote the code instead of
+   * ending the run with a known bug still in the workspace.
+   *
+   * Called from BOTH paths a review stage can take — freshly run, and skipped
+   * because a previous invocation already produced it. The second case is what
+   * a 다시 시도 on a rejected task is made of, and it used to fall through
+   * without ever asking this question.
+   *
+   * Still capped at one pass: `rework` in artifactsByType means the engineer
+   * already had their turn on this run, and an unbounded review↔fix loop is
+   * how a night's quota disappears.
+   */
+  function maybeScheduleRework(stageDef: StageDefinition, payload: unknown): void {
+    if (stageDef.produces !== 'review') return;
+    if (artifactsByType.has('rework')) return;
+    if (stages.some((s) => s.produces === 'rework')) return;
+    if (!verdictNeedsRework((payload as { summary?: string } | null)?.summary ?? '')) return;
+
+    const codeStage =
+      stages.find((s) => s.produces === 'diff') ?? stages.find((s) => s.produces === 'ui-diff');
+    if (!codeStage) return;
+
+    const consumes: ArtifactType[] = ['review'];
+    if (artifactsByType.has('diff')) consumes.push('diff');
+    if (artifactsByType.has('ui-diff')) consumes.push('ui-diff');
+    stages.push({
+      stage: codeStage.stage,
+      consumes,
+      produces: 'rework',
+      permissionMode: 'acceptEdits',
+      maxTurns: 24,
+    });
+    console.log(`[pipeline] 리뷰가 수정을 요구 — "${codeStage.stage}"에게 재작업 1회 배정`);
+  }
+
   for (let stageIndex = 0; stageIndex < stages.length; stageIndex++) {
     const stageDef = stages[stageIndex];
     const agent = loadAgentDefinition(stageDef.stage);
@@ -260,6 +298,14 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
         status: 'completed',
         completedAt: new Date().toISOString(),
       });
+      // A skipped stage still has to be able to open the rework loop (M41).
+      // The loop used to live only on the path a stage takes after actually
+      // running, so resuming a rejected task skipped the review — the one
+      // stage whose verdict schedules the rework — and the run walked straight
+      // to the same 반려 it started with. Every 다시 시도 on a rejected task
+      // therefore finished in about two seconds having changed nothing, which
+      // from the outside is indistinguishable from the button being dead.
+      maybeScheduleRework(stageDef, artifactsByType.get(stageDef.produces)?.payload);
       continue;
     }
 
@@ -683,31 +729,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
       );
     }
 
-    // Close the review loop: if the tech lead asked for changes, hand the
-    // findings straight back to the engineer who wrote the code instead of
-    // ending the run with a known bug still in the workspace.
-    if (
-      stageDef.produces === 'review' &&
-      !artifactsByType.has('rework') &&
-      !stages.some((s) => s.produces === 'rework') &&
-      verdictNeedsRework(((payload as { summary?: string }).summary ?? ''))
-    ) {
-      const codeStage =
-        stages.find((s) => s.produces === 'diff') ?? stages.find((s) => s.produces === 'ui-diff');
-      if (codeStage) {
-        const consumes: ArtifactType[] = ['review'];
-        if (artifactsByType.has('diff')) consumes.push('diff');
-        if (artifactsByType.has('ui-diff')) consumes.push('ui-diff');
-        stages.push({
-          stage: codeStage.stage,
-          consumes,
-          produces: 'rework',
-          permissionMode: 'acceptEdits',
-          maxTurns: 24,
-        });
-        console.log(`[pipeline] 리뷰가 수정을 요구 — "${codeStage.stage}"에게 재작업 1회 배정`);
-      }
-    }
+    maybeScheduleRework(stageDef, payload);
   }
 
   updateRunCurrentStage(runId, null);
