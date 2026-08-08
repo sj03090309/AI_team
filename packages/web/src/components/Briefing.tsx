@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import { getBriefing, type Briefing as BriefingData, type BriefingItem } from '../api/client';
+import {
+  getBriefing,
+  mergeRunPr,
+  retryTask,
+  type Briefing as BriefingData,
+  type BriefingItem,
+} from '../api/client';
 import { useRunStore } from '../store/runStore';
 
 /**
@@ -63,14 +69,31 @@ interface Row {
   item: BriefingItem;
   label: string;
   tone: Tone;
-  /** What to put in the assistant's box when this row is clicked. */
-  ask: string;
+  /**
+   * What pressing this row actually does (M45).
+   *
+   * The briefing used to hand every row to the assistant — one click seeded a
+   * question, then you read the answer, then you went and pressed the real
+   * button somewhere else. But the owner already knows what a 멈춤 row needs:
+   * it needs retrying. Routing that through a conversation was three steps
+   * where one would do.
+   *
+   * `null` means there is nothing to press. A 대기 row is a symptom of a
+   * failure listed above it, and retrying the symptom does nothing — fixing
+   * the cause releases it.
+   */
+  fix: 'retry' | 'merge' | null;
 }
 
 const TONE_COLOR: Record<Tone, string> = {
   danger: 'var(--danger)',
   warn: 'var(--warn)',
   ok: 'var(--ok)',
+};
+
+const FIX_LABEL: Record<'retry' | 'merge', string> = {
+  retry: '다시 시도',
+  merge: '반영하기',
 };
 
 /** Rows the owner must act on, hardest-blocking first. */
@@ -82,44 +105,49 @@ function buildRows(needsYou: BriefingData['needsYou']): Row[] {
       item,
       label: '멈춤',
       tone: 'danger' as const,
-      ask: `"${item.title}" 왜 실패했어?`,
+      fix: 'retry' as const,
     })),
     ...needsYou.needsReview.map((item) => ({
       item,
       label: '봐주세요',
       tone: 'warn' as const,
-      ask: `"${item.title}" 팀장이 뭐라고 했어?`,
+      fix: 'retry' as const,
     })),
     // Blocked work is a symptom of a failure already listed above, so it sits
-    // below the cause rather than competing with it.
+    // below the cause rather than competing with it — and has no button of its
+    // own, because the thing to press is the cause's.
     ...needsYou.blocked.map((item) => ({
       item,
       label: '대기',
       tone: 'warn' as const,
-      ask: `"${item.title}" 뭐 때문에 못 하고 있어?`,
+      fix: null,
     })),
     ...needsYou.readyToMerge.map((item) => ({
       item,
       label: '올리면 끝',
       tone: 'ok' as const,
-      ask: `"${item.title}" 뭘 바꾼 거야?`,
+      fix: 'merge' as const,
     })),
   ];
 }
 
-/** One line: what state it is in, what it is, where, and why. */
-function ActionRow({ row, onAsk, busy }: { row: Row; onAsk: () => void; busy: boolean }) {
-  const { item, label, tone } = row;
+/** One line: what state it is in, what it is, where, why — and the fix. */
+function ActionRow({
+  row,
+  onFix,
+  busy,
+  done,
+}: {
+  row: Row;
+  onFix: () => void;
+  busy: boolean;
+  done: boolean;
+}) {
+  const { item, label, tone, fix } = row;
 
   return (
-    <button
-      type="button"
-      onClick={onAsk}
-      disabled={busy}
-      className="brief-row group w-full text-left"
-      title={`${item.title} — 비서에게 물어보기`}
-    >
-      <span className="flex items-center gap-2.5">
+    <div className="brief-row">
+      <div className="flex items-center gap-2.5">
         <span
           className="brief-tag shrink-0"
           style={{ color: TONE_COLOR[tone], borderColor: TONE_COLOR[tone] }}
@@ -129,30 +157,57 @@ function ActionRow({ row, onAsk, busy }: { row: Row; onAsk: () => void; busy: bo
         <span className="min-w-0 flex-1 truncate text-[13.5px]" style={{ color: 'var(--text-1)' }}>
           {item.title}
         </span>
-        <span
-          className="hidden shrink-0 text-[11.5px] sm:inline"
-          style={{ color: 'var(--text-4)' }}
-        >
+        <span className="hidden shrink-0 text-[11.5px] sm:inline" style={{ color: 'var(--text-4)' }}>
           {item.workspace}
         </span>
-        <span className="brief-arrow shrink-0 text-[12px]" aria-hidden="true">
-          {busy ? '묻는 중…' : '물어보기 →'}
-        </span>
-      </span>
+
+        {/* The row is no longer a doorway to a conversation — it carries the
+            button that resolves it. A 대기 row gets none, because the thing to
+            press belongs to the failure above it. */}
+        {done ? (
+          <span className="shrink-0 text-[12px]" style={{ color: 'var(--ok)' }}>
+            ✓ 맡겼어요
+          </span>
+        ) : fix ? (
+          <button
+            type="button"
+            onClick={onFix}
+            disabled={busy}
+            className="brief-fix shrink-0"
+            style={
+              fix === 'merge'
+                ? { borderColor: 'var(--warn)', color: 'var(--warn)' }
+                : undefined
+            }
+            title={
+              fix === 'merge'
+                ? '확인한 변경 내용을 진짜 프로젝트에 합쳐요'
+                : '멈춘 지점부터 이어서 다시 해요'
+            }
+          >
+            {busy ? '…' : FIX_LABEL[fix]}
+          </button>
+        ) : (
+          <span className="shrink-0 text-[11.5px]" style={{ color: 'var(--text-4)' }}>
+            앞 작업 먼저
+          </span>
+        )}
+      </div>
+
       {/* The reason is the difference between "something failed" and "here is
-          what to do about it". One line — the full text is a question away. */}
+          what to do about it". */}
       {item.reason && (
-        <span
-          className="mt-1 block truncate text-[12px]"
+        <p
+          className="mt-1 truncate text-[12px]"
           // Lands exactly under the title rather than under the tag: tag width
           // (3.4rem) plus the flex gap (0.625rem). A few pixels off and the
           // line reads as a separate item instead of as this one's reason.
           style={{ color: 'var(--text-3)', paddingLeft: 'calc(3.4rem + 0.625rem)' }}
         >
           {item.reason}
-        </span>
+        </p>
       )}
-    </button>
+    </div>
   );
 }
 
@@ -175,11 +230,13 @@ export function Briefing() {
   const tasks = useRunStore((s) => s.tasks);
   const studyTick = useRunStore((s) => s.studyTick);
   const hydrated = useRunStore((s) => s.hydrated);
-  const sendAsk = useRunStore((s) => s.sendAsk);
-  const setChatTab = useRunStore((s) => s.setChatTab);
-  const asking = useRunStore((s) => s.asking);
+  const loadTasks = useRunStore((s) => s.loadTasks);
 
   const [data, setData] = useState<BriefingData | null>(null);
+  /** taskId currently being acted on, and the ones already handled this visit. */
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [handled, setHandled] = useState<Set<string>>(new Set());
+  const [fixError, setFixError] = useState<string | null>(null);
   /**
    * Frozen at mount. If this tracked "now" it would empty itself while being
    * read — the report is about the stretch the owner was away for, so the
@@ -204,6 +261,61 @@ export function Briefing() {
     return () => clearTimeout(id);
   }, [hydrated]);
 
+  /**
+   * Does the thing the row describes (M45).
+   *
+   * Retry and merge are the two real repairs the briefing can name, and both
+   * already exist as ordinary endpoints — this just stops making the owner
+   * walk to them. Failures are surfaced inline rather than thrown away: a
+   * button that silently does nothing is the exact bug this dashboard has
+   * produced three times already.
+   */
+  async function applyFix(row: Row): Promise<boolean> {
+    const { item, fix } = row;
+    if (!fix) return false;
+    try {
+      if (fix === 'retry') {
+        await retryTask(item.taskId);
+      } else {
+        if (!item.runId) return false;
+        await mergeRunPr(item.runId);
+      }
+      setHandled((prev) => new Set(prev).add(item.taskId));
+      return true;
+    } catch (err) {
+      setFixError(err instanceof Error ? err.message : String(err));
+      return false;
+    }
+  }
+
+  async function fixOne(row: Row) {
+    setBusyId(row.item.taskId);
+    setFixError(null);
+    await applyFix(row);
+    setBusyId(null);
+    await loadTasks();
+    refresh();
+  }
+
+  /**
+   * One press for everything that can be retried.
+   *
+   * Deliberately excludes 반영하기. Retrying is local and reversible — the
+   * worst case is tokens spent on this machine. Merging pushes commits onto a
+   * branch shared with everyone else, and "fix it all" is not the frame in
+   * which anyone should land three PRs they haven't looked at.
+   */
+  async function fixAllRetryable(retryable: Row[]) {
+    setFixError(null);
+    for (const row of retryable) {
+      setBusyId(row.item.taskId);
+      await applyFix(row);
+    }
+    setBusyId(null);
+    await loadTasks();
+    refresh();
+  }
+
   if (!data || dismissed) return null;
 
   const { needsYou, done, now, grew } = data;
@@ -214,6 +326,9 @@ export function Briefing() {
   if (rows.length === 0 && done.length === 0 && now.running.length === 0) return null;
 
   const shown = rows.slice(0, 3);
+  // Every row that can be repaired without leaving this machine. Merges are
+  // excluded on purpose — see fixAllRetryable.
+  const retryable = rows.filter((r) => r.fix === 'retry' && !handled.has(r.item.taskId));
 
   const headline =
     rows.length > 0
@@ -254,20 +369,34 @@ export function Briefing() {
             <ActionRow
               key={row.item.taskId}
               row={row}
-              busy={asking}
-              // Straight to the assistant, answer already on its way. This used
-              // to only fill the composer and wait for a second click; the
-              // extra step bought nothing, because a question you chose from a
-              // list is a question you already meant to ask.
-              onAsk={() => {
-                setChatTab('assistant');
-                void sendAsk(row.ask);
-              }}
+              busy={busyId === row.item.taskId}
+              done={handled.has(row.item.taskId)}
+              onFix={() => void fixOne(row)}
             />
           ))}
           {rows.length > shown.length && (
             <p className="px-2 pt-1 text-[12px]" style={{ color: 'var(--text-4)' }}>
               외 {rows.length - shown.length}개는 아래 할 일 목록에 있어요
+            </p>
+          )}
+
+          {/* The one press the owner actually wants on a bad morning. Only
+              appears when it would do more than the row buttons already do. */}
+          {retryable.length > 1 && (
+            <button
+              type="button"
+              className="btn-primary mt-2 self-start px-3 py-1.5 text-[13px]"
+              style={{ minHeight: 32 }}
+              onClick={() => void fixAllRetryable(retryable)}
+              disabled={busyId !== null}
+            >
+              {busyId !== null ? '맡기는 중…' : `${retryable.length}개 전부 다시 시도`}
+            </button>
+          )}
+
+          {fixError && (
+            <p className="px-2 pt-1 text-[12px]" style={{ color: 'var(--danger)' }} role="alert">
+              {fixError}
             </p>
           )}
         </div>

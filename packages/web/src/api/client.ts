@@ -302,6 +302,8 @@ export interface BriefingItem {
   title: string;
   workspace: string;
   reason: string | null;
+  /** The run behind this row — landing a finished PR is keyed by run (M45). */
+  runId: string | null;
 }
 
 export interface Briefing {

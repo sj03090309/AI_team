@@ -27,6 +27,14 @@ export interface BriefingItem {
   workspace: string;
   /** Why it wants attention — the run's recorded reason, when there is one. */
   reason: string | null;
+  /**
+   * The run behind this row, when there is one (M45).
+   *
+   * Needed because the briefing stopped being a list you read and became a
+   * list you act on: landing a finished PR is keyed by run, not by task. Null
+   * for rows with no run yet (a task blocked before it ever started).
+   */
+  runId: string | null;
 }
 
 export interface Briefing {
@@ -85,6 +93,7 @@ function toItem(task: Task, withReason: boolean, runs: RunLookup): BriefingItem 
     title: titleOf(task),
     workspace: folderOf(task),
     reason: withReason && task.runId ? (runs.get(task.runId)?.lastPauseReason ?? null) : null,
+    runId: task.runId,
   };
 }
 
