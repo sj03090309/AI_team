@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Artifact, DiffPayload } from '@aiteam/shared';
 import { personaFor, roleKo } from '../agents';
+import { dayLabel, headline, whenLabel } from '../format';
 import { useRunStore } from '../store/runStore';
 import { AssistantPanel } from './AssistantPanel';
+import { Markdown } from './Markdown';
 
 type ChatItem =
   | { kind: 'agent'; id: string; at: string; artifact: Artifact }
@@ -22,10 +24,6 @@ const ARTIFACT_VERB: Record<string, string> = {
   rework: '지적받은 곳을 고쳤어요',
   'test-result': '잘 되는지 하나씩 확인했어요',
 };
-
-function timeLabel(iso: string): string {
-  return new Date(iso).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
-}
 
 function summaryOf(a: Artifact): string {
   return (a.payload as { summary?: string } | null)?.summary ?? '';
@@ -53,6 +51,10 @@ export function TeamChat() {
   // looking (M33).
   const tab = useRunStore((s) => s.chatTab);
   const setTab = useRunStore((s) => s.setChatTab);
+  const currentRun = useRunStore((s) => s.currentRun);
+  const tasks = useRunStore((s) => s.tasks);
+  const viewedRunId = useRunStore((s) => s.viewedRunId);
+  const viewRun = useRunStore((s) => s.viewRun);
   const [openId, setOpenId] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -87,6 +89,18 @@ export function TeamChat() {
     if (el) el.scrollTop = el.scrollHeight;
   }, [items.length, tab]);
 
+  // Which task this record belongs to. The chat only ever shows one run, and
+  // it used to say nothing about which — a hand-off from two months ago sat
+  // there looking like this morning's work.
+  const runTask = currentRun ? tasks.find((t) => t.runId === currentRun.id) : undefined;
+  const runTitle = runTask?.title || headline(runTask?.prompt ?? currentRun?.task ?? '');
+  const live = currentRun?.status === 'running' || currentRun?.status === 'paused';
+  // Something is running somewhere else while an old record is open — offer
+  // the way back, since that run's events are not landing here.
+  const runningElsewhere = tasks.find(
+    (t) => t.status === 'running' && t.runId && t.runId !== currentRun?.id,
+  );
+
   /** Who this hand-off goes to (the next stage in the pipeline), if any. */
   function nextRole(producedBy: string): string | null {
     const i = stages.findIndex((s) => s.stage === producedBy);
@@ -95,7 +109,7 @@ export function TeamChat() {
   }
 
   return (
-    <section className="panel flex h-full min-h-[340px] flex-col">
+    <section id="team-chat" className="panel flex h-full min-h-[340px] flex-col">
       <div className="px-4 py-3" style={{ borderBottom: '1px solid var(--line)' }}>
         <div className="tabs" role="tablist" aria-label="대화 종류">
           <button
@@ -124,6 +138,33 @@ export function TeamChat() {
           </button>
         </div>
       </div>
+
+      {tab === 'team' && currentRun && (
+        <div
+          className="flex items-center gap-2 px-4 py-2 text-[12px]"
+          style={{ borderBottom: '1px solid var(--line)', background: 'rgba(255,255,255,0.015)' }}
+        >
+          <span aria-hidden="true">{live ? '🟢' : '📂'}</span>
+          <span className="min-w-0 flex-1 truncate" style={{ color: 'var(--text-2)' }} title={runTitle}>
+            {runTitle || '이름 없는 작업'}
+          </span>
+          <span className="shrink-0" style={{ color: 'var(--text-4)' }}>
+            {live ? '지금 기록' : `${dayLabel(currentRun.updatedAt)} 기록`}
+          </span>
+          {runningElsewhere && (viewedRunId || !live) && (
+            <button
+              type="button"
+              className="btn-quiet shrink-0"
+              onClick={() => {
+                void viewRun(runningElsewhere.runId!).then(() => useRunStore.setState({ viewedRunId: null }));
+              }}
+              title="지금 일하고 있는 작업의 대화로 돌아가요"
+            >
+              지금 하는 일 보기
+            </button>
+          )}
+        </div>
+      )}
 
       {tab === 'assistant' ? (
         <AssistantPanel />
@@ -220,7 +261,7 @@ function AgentMessage({
             </span>
           )}
           <span className="nums ml-auto shrink-0 text-[11.5px]" style={{ color: 'var(--text-3)' }}>
-            {timeLabel(artifact.createdAt)}
+            {whenLabel(artifact.createdAt)}
           </span>
         </div>
 
@@ -240,12 +281,24 @@ function AgentMessage({
               deliverable as text, so a single message can be a full spec. Left
               unclamped it stretched the chat column past the height of the
               page. Six lines here; "자세히 보기" opens the rest. */}
-          <p
-            className={`mt-1 whitespace-pre-wrap break-words text-[13.5px] leading-relaxed ${open ? '' : 'line-clamp-6'}`}
-            style={{ color: 'var(--text-2)' }}
+          {/* Rendered, not printed raw (M46): the reports are markdown, and the
+              owner was reading `---`, `##` and `**` as part of the message.
+              Collapsed by height rather than line-clamp, which doesn't hold
+              across the block elements a rendered report is made of. */}
+          <div
+            className={`mt-1 break-words text-[13.5px] leading-relaxed ${open ? '' : 'max-h-[9.6rem] overflow-hidden'}`}
+            style={{
+              color: 'var(--text-2)',
+              ...(!open && summary.length > 280
+                ? {
+                    maskImage: 'linear-gradient(to bottom, black 72%, transparent)',
+                    WebkitMaskImage: 'linear-gradient(to bottom, black 72%, transparent)',
+                  }
+                : {}),
+            }}
           >
-            {summary || '(내용 없음)'}
-          </p>
+            {summary ? <Markdown text={summary} /> : '(내용 없음)'}
+          </div>
 
           {diff && diff.filesChanged.length > 0 && (
             <p className="mt-2 text-[12px]" style={{ color: 'var(--text-3)' }}>

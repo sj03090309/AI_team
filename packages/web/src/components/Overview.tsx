@@ -1,3 +1,4 @@
+import { compactCount } from '../format';
 import { selectTeamState, useRunStore } from '../store/runStore';
 
 /**
@@ -117,8 +118,8 @@ export function Overview() {
       />
       <Card
         label="이번 시간에 쓴 양"
-        value={(quota?.windowTokensUsed ?? 0).toLocaleString()}
-        hint="정해진 시간마다 쓸 수 있는 양이 다시 채워져요"
+        value={compactCount(quota?.windowTokensUsed ?? 0)}
+        hint={`${(quota?.windowTokensUsed ?? 0).toLocaleString()} — 다섯 시간마다 쓸 수 있는 양이 다시 채워져요`}
         loading={loading}
       />
     </section>

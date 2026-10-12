@@ -74,11 +74,18 @@ export function branchNameFor(title: string, runId: string): string {
  * afterwards, so a later `git push` by a human (or an agent that somehow got
  * shell access) has no saved credential to reuse.
  */
-export function pushBranch(cwd: string, ref: RepoRef, branch: string, token: string): void {
+export function pushBranch(
+  cwd: string,
+  ref: RepoRef,
+  branch: string,
+  token: string,
+  /** Commit to publish; defaults to HEAD. A later run may have committed on top since. */
+  commit = 'HEAD',
+): void {
   const authUrl = `https://x-access-token:${token}@github.com/${ref.owner}/${ref.repo}.git`;
-  // `HEAD:refs/heads/<branch>` pushes the current commit without switching
-  // branches locally — the workspace stays exactly as the agents left it.
-  git(cwd, ['push', '--force-with-lease', authUrl, `HEAD:refs/heads/${branch}`]);
+  // `<commit>:refs/heads/<branch>` pushes without switching branches locally —
+  // the workspace stays exactly as the agents left it.
+  git(cwd, ['push', '--force-with-lease', authUrl, `${commit}:refs/heads/${branch}`]);
 }
 
 export interface PullRequest {
@@ -120,13 +127,6 @@ async function findOpenPr(ref: RepoRef, token: string, head: string): Promise<Pu
 }
 
 /**
- * Merges a PR — the one-click "이제 올려줘" the owner asked for.
- *
- * Only ever called from an explicit HTTP request the owner triggers in the UI;
- * nothing in the pipeline calls this. Squash-merges so one task lands as one
- * commit on the default branch.
- */
-/**
  * Whether this PR has already been landed on GitHub (M34).
  *
  * The local record and GitHub can disagree, and did: before the merge route
@@ -155,21 +155,49 @@ export async function isPullRequestMerged(
   }
 }
 
+/**
+ * Merge methods in order of preference — see mergePullRequest.
+ * Exported for tests.
+ */
+export const MERGE_METHODS = ['merge', 'rebase', 'squash'] as const;
+
+/**
+ * Merges a PR — the one-click "이제 올려줘" the owner asked for.
+ *
+ * Only ever called from an explicit HTTP request the owner triggers in the UI;
+ * nothing in the pipeline calls this.
+ *
+ * A real merge commit first, not a squash. The agents commit straight onto the
+ * branch the owner has checked out, and the PR carries those same commits. A
+ * squash lands *different* commits on GitHub, so the owner's local branch and
+ * origin diverged after every merge — `git pull` stopped fast-forwarding, and
+ * the next task's PR, cut from the same local history, re-proposed the
+ * previous task's changes on top of their squashed copy. A merge commit keeps
+ * the local commits as they are, so pulling afterwards is a plain
+ * fast-forward. Repositories that forbid merge commits answer 405, and the
+ * next method is tried.
+ */
 export async function mergePullRequest(
   ref: RepoRef,
   token: string,
   prNumber: number,
   commitTitle: string,
 ): Promise<void> {
-  const res = await fetch(`${API}/repos/${ref.owner}/${ref.repo}/pulls/${prNumber}/merge`, {
-    method: 'PUT',
-    headers: { ...ghHeaders(token), 'content-type': 'application/json' },
-    body: JSON.stringify({ merge_method: 'squash', commit_title: commitTitle }),
-  });
-  if (!res.ok) {
+  let lastError = '';
+  for (const method of MERGE_METHODS) {
+    const res = await fetch(`${API}/repos/${ref.owner}/${ref.repo}/pulls/${prNumber}/merge`, {
+      method: 'PUT',
+      headers: { ...ghHeaders(token), 'content-type': 'application/json' },
+      body: JSON.stringify({ merge_method: method, commit_title: commitTitle }),
+    });
+    if (res.ok) return;
     const detail = await res.text();
-    throw new Error(`머지 실패 (HTTP ${res.status}): ${detail.slice(0, 200)}`);
+    lastError = `머지 실패 (HTTP ${res.status}): ${detail.slice(0, 200)}`;
+    // 405 = this method isn't allowed in this repo; anything else (conflict,
+    // permissions, checks pending) won't be fixed by trying another method.
+    if (res.status !== 405) break;
   }
+  throw new Error(lastError);
 }
 
 /**

@@ -50,3 +50,40 @@ test('제목이 비어도 안전한 브랜치명이 나온다', () => {
   const b = branchNameFor('', 'abc1234');
   assert.equal(b, 'aiteam/task-abc1234');
 });
+
+test('머지는 머지 커밋이 먼저고, 저장소가 막아두면(405) 다음 방식으로 넘어간다', async () => {
+  const { mergePullRequest } = await import('../src/git/github.js');
+  const tried: string[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (_url: string, init: { body: string }) => {
+    const method = JSON.parse(init.body).merge_method as string;
+    tried.push(method);
+    return method === 'squash'
+      ? new Response('{}', { status: 200 })
+      : new Response('{"message":"Merge commits are not allowed"}', { status: 405 });
+  }) as unknown as typeof fetch;
+  try {
+    await mergePullRequest({ owner: 'o', repo: 'r' }, 't', 1, 'title');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  // A squash would land different commits than the ones already on the
+  // owner's local branch, so it is only the last resort.
+  assert.deepEqual(tried, ['merge', 'rebase', 'squash']);
+});
+
+test('충돌·권한 같은 다른 실패는 방식을 바꿔도 소용없으니 바로 알린다', async () => {
+  const { mergePullRequest } = await import('../src/git/github.js');
+  const tried: string[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (_url: string, init: { body: string }) => {
+    tried.push(JSON.parse(init.body).merge_method);
+    return new Response('{"message":"Head branch was modified"}', { status: 409 });
+  }) as unknown as typeof fetch;
+  try {
+    await assert.rejects(mergePullRequest({ owner: 'o', repo: 'r' }, 't', 1, 'title'), /409/);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  assert.deepEqual(tried, ['merge']);
+});

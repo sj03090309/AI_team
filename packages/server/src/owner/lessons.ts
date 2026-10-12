@@ -46,6 +46,7 @@ const KNOWN_ROLES = new Set([
   'qa',
   'techlead',
   'devops',
+  'security',
   'ceo',
 ]);
 
@@ -209,6 +210,13 @@ export function addLessons(
   const now = new Date().toISOString();
   let added = 0;
   let reinforced = 0;
+  /**
+   * Lessons this harvest already counted. One report saying the same thing
+   * twice is one lesson learned once — not the team re-learning it. Without
+   * this, a report that repeated its own closing summary bumped every lesson
+   * in it to "2번 반복된 교훈" on first sight.
+   */
+  const counted = new Set<Lesson>();
 
   for (const item of incoming) {
     const text = item.text.trim().slice(0, 300);
@@ -218,7 +226,12 @@ export function addLessons(
 
     const roles = (item.roles ?? []).filter((r) => KNOWN_ROLES.has(r));
     const existing = findSame(lessons, print);
+    if (existing && counted.has(existing)) {
+      existing.text = preferredWording(existing.text, text);
+      continue;
+    }
     if (existing) {
+      counted.add(existing);
       existing.hits += 1;
       existing.at = now;
       existing.source = item.source;
@@ -236,7 +249,9 @@ export function addLessons(
     // Pushed straight onto `lessons` so findSame() sees it on the next
     // iteration — a report that states the same lesson twice must not create
     // two rows within a single harvest.
-    lessons.push({ text, source: item.source, at: now, hits: 1, roles, workspacePath });
+    const lesson: Lesson = { text, source: item.source, at: now, hits: 1, roles, workspacePath };
+    lessons.push(lesson);
+    counted.add(lesson);
     added += 1;
   }
 
@@ -253,6 +268,55 @@ export function addLessons(
   }
   persist(kept);
   return { added, reinforced };
+}
+
+const REPAIR_MARKER_KEY = 'lessons-double-count-repaired';
+
+/**
+ * One-time correction for lessons double-counted before addLessons() learned
+ * to count a harvest once.
+ *
+ * Every stage report used to be stored twice (the engine appended the SDK's
+ * final result after the identical streamed message), so each `[교훈]` line
+ * was harvested twice and landed at hits=2 the first time it was ever seen.
+ * The signature in a real database is unmistakable — 48 of 58 lessons at
+ * exactly 2, none above — and those false repeats were being injected as
+ * "팀이 계속 놓치고 있는 것", crowding out the lessons that do recur.
+ *
+ * Only exact 2s are touched: under the old counting a genuine second run
+ * lands a lesson at 3 or 4, so 2 can only mean "seen once". Runs once per
+ * database (a marker row records it), after the boot backup.
+ */
+export function repairDoubleCountedLessons(): number {
+  const db = getDb();
+  const done = db
+    .prepare('SELECT 1 FROM memory WHERE scope = ? AND key = ?')
+    .get(MEMORY_SCOPE, REPAIR_MARKER_KEY);
+  if (done) return 0;
+
+  const lessons = getLessons();
+  let fixed = 0;
+  for (const l of lessons) {
+    if (l.hits === 2) {
+      l.hits = 1;
+      fixed += 1;
+    }
+  }
+  if (fixed > 0) persist(lessons);
+
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO memory (id, scope, key, value, created_at, updated_at)
+     VALUES (@id, @scope, @key, @value, @now, @now)
+     ON CONFLICT(id) DO NOTHING`,
+  ).run({
+    id: `${MEMORY_SCOPE}:${REPAIR_MARKER_KEY}`,
+    scope: MEMORY_SCOPE,
+    key: REPAIR_MARKER_KEY,
+    value: JSON.stringify({ fixed }),
+    now,
+  });
+  return fixed;
 }
 
 /**

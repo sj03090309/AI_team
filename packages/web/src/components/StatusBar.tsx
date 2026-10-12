@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { jobKo, roleKo } from '../agents';
+import { dayLabel } from '../format';
 import { usePageVisible } from '../usePageVisible';
 import {
   selectTeamState,
@@ -96,11 +97,16 @@ export function StatusBar() {
   const stages = useRunStore((s) => s.stages);
   const quota = useRunStore((s) => s.quota);
   const tasks = useRunStore((s) => s.tasks);
-  const authError = useRunStore((s) => s.authErrorMessage);
   const [open, setOpen] = useState(false);
   const now = useNow();
 
   const team = selectTeamState({ tasks, quota, currentRun });
+  // The run on show may be one that finished long ago (the most recently
+  // touched one is restored on load, or the owner opened an old record).
+  // Showing it like live work — progress bar and all — read as "still going".
+  const live = currentRun?.status === 'running' || currentRun?.status === 'paused';
+  const runTask = currentRun ? tasks.find((t) => t.runId === currentRun.id) : undefined;
+  const runLabel = runTask?.title?.trim() || currentRun?.task || '';
   const sleeping = quota?.sleeping ?? false;
   const doneCount = stages.filter((s) => s.status === 'done').length;
   const running = stages.find((s) => s.status === 'running');
@@ -125,11 +131,16 @@ export function StatusBar() {
                   you couldn't tell what the team was working on. Two wrapped
                   lines here; the full text lives in the expanded panel below,
                   which is what the 자세히 toggle is for. */}
+              {!live && (
+                <span className="text-[12px]" style={{ color: 'var(--text-4)' }}>
+                  지난 작업 · {dayLabel(currentRun.updatedAt)}
+                </span>
+              )}
               <span
                 className="line-clamp-2 min-w-0 break-words text-[14px] leading-relaxed"
                 style={{ color: 'var(--text-2)' }}
               >
-                {currentRun.task}
+                {runLabel}
               </span>
               {stages.length > 0 && (
                 <div className="flex items-center gap-2.5">
@@ -211,33 +222,6 @@ export function StatusBar() {
               >
                 {currentRun.task}
               </pre>
-            </div>
-          )}
-
-          {authError && (
-            <div
-              className="mb-4 p-3.5 text-[13px] leading-relaxed"
-              style={{
-                borderRadius: 'var(--r-md)',
-                border: '1px solid rgba(242,112,127,0.32)',
-                background: 'var(--danger-dim)',
-                color: '#ffd9de',
-              }}
-            >
-              <p className="font-semibold" style={{ color: 'var(--danger)' }}>
-                로그인이 풀려서 멈췄어요.
-              </p>
-              <p className="mt-1.5">
-                터미널에서{' '}
-                <code className="rounded px-1.5 py-0.5 font-mono text-[12.5px]" style={{ background: 'rgba(0,0,0,0.35)' }}>
-                  claude setup-token
-                </code>{' '}
-                을 실행해 새 열쇠를 받고,{' '}
-                <code className="rounded px-1.5 py-0.5 font-mono text-[12.5px]" style={{ background: 'rgba(0,0,0,0.35)' }}>
-                  .env
-                </code>{' '}
-                파일에 붙여넣은 뒤 서버를 껐다 켜면 다시 이어서 해요.
-              </p>
             </div>
           )}
 

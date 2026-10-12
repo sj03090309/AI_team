@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { Artifact, QuotaState, RunStatus, Task, WsEvent } from '@aiteam/shared';
+import type { Artifact, QuotaState, Run, RunStatus, Task, WsEvent } from '@aiteam/shared';
 import {
   askAssistant,
   getArtifacts,
@@ -11,7 +11,7 @@ import {
   type AssistantAction,
   type PresetSummary,
 } from '../api/client';
-import { roleKo } from '../agents';
+import { roleKo, withParticle } from '../agents';
 import { notify } from '../notifications';
 
 export type StageUiStatus = 'pending' | 'running' | 'done' | 'failed';
@@ -31,6 +31,9 @@ export interface CurrentRun {
   costBudgetUsd: number;
   tokensUsed: number;
   costUsedUsd: number;
+  /** When the run began and last changed — the chat says "8월 8일" for an old one. */
+  createdAt: string;
+  updatedAt: string;
 }
 
 interface RunStoreState {
@@ -116,6 +119,15 @@ interface RunStoreState {
   loadPresets: () => Promise<void>;
   loadTasks: () => Promise<void>;
   loadQuota: () => Promise<void>;
+  /**
+   * Opens one run's record — its team chat and stage list — in place of
+   * whatever is showing (M46). Before this the only run you could ever look
+   * at was the most recently touched one: there was no way to go back and
+   * read what the team said about any other task.
+   */
+  viewRun: (runId: string) => Promise<void>;
+  /** Which run the owner opened by hand, if any; null = following the live one. */
+  viewedRunId: string | null;
   /** Rebuilds live state after a page refresh from REST (WS has no replay). */
   hydrate: () => Promise<void>;
   applyEvent: (event: WsEvent) => void;
@@ -182,6 +194,50 @@ export function selectTeamState(state: {
     label: pending > 0 ? '곧 시작해요' : '할 일 없음',
     pending,
     runningCount,
+  };
+}
+
+/** The quota snapshot plus the login-halt banner it carries (M46). */
+function quotaPatch(quota: QuotaState): Pick<RunStoreState, 'quota' | 'authErrorMessage'> {
+  return { quota, authErrorMessage: quota.authHalt?.message ?? null };
+}
+
+/**
+ * Per-stage status for a run, derived from what it already produced.
+ *
+ * 'auto' runs compose a pipeline whose name (e.g. "auto-fullstack-large") is
+ * NOT in the static /api/presets list, so preset lookup returns undefined.
+ * Fall back to what can still be known from the run itself: every artifact
+ * already produced is a finished stage, and run.currentStage is the one in
+ * progress.
+ */
+function stagesForRun(run: Run, artifacts: Artifact[], presets: PresetSummary[]): StageState[] {
+  const preset = presets.find((p) => p.name === run.preset);
+  if (preset) {
+    return preset.stages.map((s) => {
+      const done = artifacts.some((a) => a.type === s.produces);
+      const status: StageUiStatus = done ? 'done' : run.currentStage === s.stage ? 'running' : 'pending';
+      return { stage: s.stage, agent: s.stage, status };
+    });
+  }
+  const byStage = new Map<string, StageUiStatus>();
+  for (const a of artifacts) byStage.set(a.producedBy, 'done');
+  if (run.currentStage && run.status === 'running') byStage.set(run.currentStage, 'running');
+  return [...byStage].map(([stage, status]) => ({ stage, agent: stage, status }));
+}
+
+function toCurrentRun(run: Run): CurrentRun {
+  return {
+    id: run.id,
+    preset: run.preset,
+    task: run.task,
+    status: run.status,
+    tokenBudget: run.tokenBudget,
+    costBudgetUsd: run.costBudgetUsd,
+    tokensUsed: run.tokensUsed,
+    costUsedUsd: run.costUsedUsd,
+    createdAt: run.createdAt,
+    updatedAt: run.updatedAt,
   };
 }
 
@@ -300,6 +356,8 @@ export interface ActivityEntry {
 
 /** Single source of truth for teammate names lives in agents.ts (the roster). */
 const agentKo = roleKo;
+/** "기획자가" / "서버 담당이" — the particle follows the name's last syllable. */
+const subject = (name: string) => withParticle(agentKo(name), '이', '가');
 
 function timeKo(iso: string): string {
   return new Date(iso).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
@@ -314,11 +372,11 @@ function narrate(e: WsEvent): { icon: string; text: string } | null {
     case 'run-started':
       return { icon: '🚀', text: `새 일을 시작했어요 — "${shortTask(e.task)}"` };
     case 'stage-started':
-      return { icon: '✏️', text: `${agentKo(e.agent)}가 일을 시작했어요` };
+      return { icon: '✏️', text: `${subject(e.agent)} 일을 시작했어요` };
     // A completed stage speaks for itself in the team chat (its artifact
     // becomes the agent's message), so only narrate the abnormal case.
     case 'stage-completed':
-      return e.status === 'completed' ? null : { icon: '⏸️', text: `${agentKo(e.agent)}가 하던 일을 멈췄어요` };
+      return e.status === 'completed' ? null : { icon: '⏸️', text: `${subject(e.agent)} 하던 일을 멈췄어요` };
     case 'artifact-created':
       return null;
     case 'run-completed':
@@ -334,7 +392,7 @@ function narrate(e: WsEvent): { icon: string; text: string } | null {
     case 'resumed':
       return { icon: '▶️', text: '하던 곳부터 이어서 해요' };
     case 'studied':
-      return { icon: '📚', text: `${agentKo(e.role)}가 요즘 흐름을 ${e.noteCount}건 정리했어요` };
+      return { icon: '📚', text: `${subject(e.role)} 요즘 흐름을 ${e.noteCount}건 정리했어요` };
     case 'auth-error':
       return { icon: '🔑', text: '로그인이 풀려서 멈췄어요' };
     case 'task-queued':
@@ -438,8 +496,25 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
   },
 
   loadQuota: async () => {
-    const quota = await getQuota();
-    set({ quota });
+    set(quotaPatch(await getQuota()));
+  },
+
+  viewedRunId: null,
+
+  viewRun: async (runId: string) => {
+    const [run, artifacts] = await Promise.all([getRun(runId), getArtifacts(runId)]);
+    if (!run) return;
+    set({
+      currentRun: toCurrentRun(run),
+      stages: stagesForRun(run, artifacts, get().presets),
+      artifacts,
+      viewedRunId: runId,
+      haltReason: null,
+      // The live feed narrates *now*; mixed into an old run's record it would
+      // read as part of that night.
+      activityLog: [],
+      chatTab: 'team',
+    });
   },
 
   /**
@@ -462,7 +537,7 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
         presets,
         tasks,
         blockedTaskIds: new Set(taskList.blockedTaskIds),
-        quota,
+        ...quotaPatch(quota),
         hydrated: true,
       });
       firstBatchDone = true;
@@ -485,27 +560,7 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
     const run = await getRun(runId);
     if (!run) return;
     const artifacts = await getArtifacts(runId);
-
-    // 'auto' runs compose a pipeline whose name (e.g. "auto-fullstack-large")
-    // is NOT in the static /api/presets list, so preset lookup returns
-    // undefined and no desk would light up on refresh. Fall back to what we
-    // can still know from the run itself: every artifact already produced is a
-    // finished stage, and run.currentStage is the one in progress. That's
-    // enough to light the right desk even without the full stage list.
-    const preset = presets.find((p) => p.name === run.preset);
-    let stages: StageState[];
-    if (preset) {
-      stages = preset.stages.map((s) => {
-        const done = artifacts.some((a) => a.type === s.produces);
-        const status: StageUiStatus = done ? 'done' : run.currentStage === s.stage ? 'running' : 'pending';
-        return { stage: s.stage, agent: s.stage, status };
-      });
-    } else {
-      const byStage = new Map<string, StageUiStatus>();
-      for (const a of artifacts) byStage.set(a.producedBy, 'done');
-      if (run.currentStage && run.status === 'running') byStage.set(run.currentStage, 'running');
-      stages = [...byStage].map(([stage, status]) => ({ stage, agent: stage, status }));
-    }
+    const stages = stagesForRun(run, artifacts, presets);
 
     // The activity feed is live-only (WS has no replay), so a refresh would
     // show it empty. Seed a short summary of the current state so the "진행
@@ -521,21 +576,12 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
     if (quota.sleeping && quota.sleepUntil) {
       seed.push(entry('😴', `쉬는 중 — ${timeKo(quota.sleepUntil)}에 일어나 이어서 해요`));
     } else if (run.status === 'running' && run.currentStage) {
-      seed.push(entry('▶️', `${agentKo(run.currentStage)}가 일하는 중이에요`));
+      seed.push(entry('▶️', `${subject(run.currentStage)} 일하는 중이에요`));
     } else if (run.status === 'completed') {
       seed.push(entry('🎉', '지난 일을 끝냈어요'));
     }
     set({
-      currentRun: {
-        id: run.id,
-        preset: run.preset,
-        task: run.task,
-        status: run.status,
-        tokenBudget: run.tokenBudget,
-        costBudgetUsd: run.costBudgetUsd,
-        tokensUsed: run.tokensUsed,
-        costUsedUsd: run.costUsedUsd,
-      },
+      currentRun: toCurrentRun(run),
       stages,
       artifacts,
       activityLog: seed,
@@ -613,7 +659,11 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
             costBudgetUsd: event.costBudgetUsd,
             tokensUsed: 0,
             costUsedUsd: 0,
+            createdAt: event.createdAt,
+            updatedAt: new Date().toISOString(),
           },
+          // Live work takes the view back from whatever old record was open.
+          viewedRunId: null,
           stages: stagesForPreset(get().presets, event.preset),
           artifacts: [],
           selectedArtifactId: null,
@@ -675,7 +725,7 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
       case 'run-completed': {
         const run = get().currentRun;
         if (run && run.id === event.runId) {
-          set({ currentRun: { ...run, status: event.status } });
+          set({ currentRun: { ...run, status: event.status, updatedAt: event.completedAt } });
         }
         break;
       }
@@ -749,17 +799,15 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
       case 'waking':
       case 'resumed': {
         getQuota()
-          .then((quota) => set({ quota }))
+          .then((quota) => set(quotaPatch(quota)))
           .catch(() => {});
-        // A successful resume means auth is fine again — clear any stale banner.
-        if (event.type === 'resumed') set({ authErrorMessage: null });
         break;
       }
 
       case 'auth-error': {
         set({ authErrorMessage: event.message });
         getQuota()
-          .then((quota) => set({ quota }))
+          .then((quota) => set(quotaPatch(quota)))
           .catch(() => {});
         break;
       }

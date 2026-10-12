@@ -57,6 +57,41 @@ test('리셋 시각을 모르면(null) 사용량은 계속 누적된다', () => 
   assert.equal(rolloverWindowIfElapsed().windowTokensUsed, 500);
 });
 
+test('리셋 시각을 몰라도, 시작한 지 5시간이 지난 창은 끝난 것으로 본다', () => {
+  // The real database: a window started on 8월 8일, never rate-limited, still
+  // "이번 시간에 쓴 양 9,009,500" in October — every study and scout since had
+  // been piled onto it.
+  updateQuotaState({
+    windowTokensUsed: 9_009_500,
+    windowStartedAt: iso(-65 * 24 * 60 * 60_000),
+    windowResetAt: null,
+  });
+
+  const rolled = rolloverWindowIfElapsed();
+  assert.equal(rolled.windowTokensUsed, 0);
+  assert.equal(rolled.windowStartedAt, null);
+});
+
+test('시작한 지 5시간이 안 된 창은 리셋 시각을 몰라도 그대로 둔다', () => {
+  updateQuotaState({
+    windowTokensUsed: 70_000,
+    windowStartedAt: iso(-(5 * 60 - 1) * 60_000),
+    windowResetAt: null,
+  });
+
+  assert.equal(rolloverWindowIfElapsed().windowTokensUsed, 70_000);
+});
+
+test('알려준 리셋 시각이 아직 남았으면 시작한 지 오래됐어도 그 시각을 따른다', () => {
+  updateQuotaState({
+    windowTokensUsed: 40_000,
+    windowStartedAt: iso(-6 * 60 * 60_000),
+    windowResetAt: iso(30 * 60_000),
+  });
+
+  assert.equal(rolloverWindowIfElapsed().windowTokensUsed, 40_000);
+});
+
 test('리셋 직후의 사용량은 새 창에 기록된다', () => {
   updateQuotaState({
     windowTokensUsed: 999_999,

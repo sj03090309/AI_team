@@ -45,7 +45,19 @@ export interface RateLimitSignal {
 }
 
 export interface RunAgentStageResult {
+  /**
+   * Everything the stage said, start to finish — the running narration
+   * ("먼저 파일을 읽겠습니다…") followed by its closing report. Blocks are
+   * separated by a blank line. Harvesting `[교훈]`/`[개선]` lines reads this.
+   */
   text: string;
+  /**
+   * Only what the stage handed over: its closing message (padded with the
+   * blocks just before it when that alone is too thin to read). This is what
+   * the next stage, the verdict check and the team chat should see — the
+   * narration in front of it pushed the actual report past every summary cap.
+   */
+  report: string;
   usage: StageUsage;
   /** Notional USD cost as reported by the SDK's result message — informational only, not billed (Pro subscription login). */
   totalCostUsd: number;
@@ -345,6 +357,7 @@ function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
   if (isCancelled(params.runId)) {
     return {
       text: '',
+      report: '',
       usage: zeroUsage,
       totalCostUsd: 0,
       rateLimit: null,
@@ -365,6 +378,7 @@ function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
     const secs = Number(process.env.AITEAM_TEST_RL_RESET_SECS ?? '3');
     return {
       text: '',
+      report: '',
       usage: zeroUsage,
       totalCostUsd: 0,
       rateLimit: { status: 'rejected', resetsAt: Math.floor(Date.now() / 1000) + secs },
@@ -385,6 +399,7 @@ function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
     writeFileSync(netMarker, 'seen');
     return {
       text: '',
+      report: '',
       usage: zeroUsage,
       totalCostUsd: 0,
       rateLimit: { status: 'allowed', resetsAt: null },
@@ -406,6 +421,7 @@ function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
   if (cannedAssistant && (params.stage === 'assistant' || params.stage === 'scout')) {
     return {
       text: cannedAssistant,
+      report: cannedAssistant,
       usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 },
       totalCostUsd: 0,
       rateLimit: { status: 'allowed', resetsAt: null },
@@ -421,13 +437,15 @@ function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
   // Test hook: fake CEO verdict that files backlog items.
   if (process.env.AITEAM_TEST_CEO_ITEMS === '1' && params.stage === 'ceo') {
     writeFileSync(join(params.cwd, 'ceo.txt'), 'verdict\n');
+    const verdict = [
+      '부분적으로 어긋남 — 동작은 하지만 오너 원칙 4(마감)에 미치지 못함.',
+      '',
+      '- [개선] 한글 파일명 빈 문자열 처리 :: remember.md:44에서 한글 토픽이 전부 제거되면 파일명이 비어 실패한다. 폴백 규칙 추가 필요.',
+      '- [개선] 에러 메시지 사용자 친화적으로 :: 실패 시 스택만 노출된다. 무엇을 해야 하는지 한 줄로 안내할 것.',
+    ].join('\n');
     return {
-      text: [
-        '부분적으로 어긋남 — 동작은 하지만 오너 원칙 4(마감)에 미치지 못함.',
-        '',
-        '- [개선] 한글 파일명 빈 문자열 처리 :: remember.md:44에서 한글 토픽이 전부 제거되면 파일명이 비어 실패한다. 폴백 규칙 추가 필요.',
-        '- [개선] 에러 메시지 사용자 친화적으로 :: 실패 시 스택만 노출된다. 무엇을 해야 하는지 한 줄로 안내할 것.',
-      ].join('\n'),
+      text: verdict,
+      report: verdict,
       usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 },
       totalCostUsd: 0,
       rateLimit: { status: 'allowed', resetsAt: null },
@@ -447,6 +465,7 @@ function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
   writeFileSync(join(params.cwd, `${params.stage}.txt`), `[fake ${params.stage}]\n`);
     return {
       text: '조건부 승인 — 한글 파일명 처리에 버그가 있어 수정 후 병합 필요합니다.',
+      report: '조건부 승인 — 한글 파일명 처리에 버그가 있어 수정 후 병합 필요합니다.',
       usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 },
       totalCostUsd: 0,
       rateLimit: { status: 'allowed', resetsAt: null },
@@ -489,11 +508,13 @@ function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
   // format, so the idle-study loop (scheduler → studyRole → parse → save) can
   // be exercised end to end without spending a real session on it.
   if (process.env.AITEAM_TEST_TREND_TEXT === '1') {
+    const notes = [
+      `- [흐름] ${params.stage} 분야의 검증된 방식 :: 도입 :: 지금 그대로 쓸 만하다`,
+      `- [흐름] 대규모 조직을 전제한 방식 :: 지양 :: 1인 규모라 관리 비용만 늘어난다`,
+    ].join('\n');
     return {
-      text: [
-        `- [흐름] ${params.stage} 분야의 검증된 방식 :: 도입 :: 지금 그대로 쓸 만하다`,
-        `- [흐름] 대규모 조직을 전제한 방식 :: 지양 :: 1인 규모라 관리 비용만 늘어난다`,
-      ].join('\n'),
+      text: notes,
+      report: notes,
       usage,
       totalCostUsd: 0,
       rateLimit: { status: 'allowed', resetsAt: null },
@@ -508,6 +529,7 @@ function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
 
   return {
     text: demoReportText(params.stage) ?? `[fake ${params.stage}] done`,
+    report: demoReportText(params.stage) ?? `[fake ${params.stage}] done`,
     usage,
     totalCostUsd: 0,
     rateLimit: { status: 'allowed', resetsAt: null },
@@ -564,6 +586,45 @@ export function isTransientMessage(msg: string): boolean {
   return TRANSIENT_RE.test(msg);
 }
 
+/** Below this, a closing message is a sign-off ("완료했습니다"), not a report. */
+const REPORT_MIN_CHARS = 400;
+
+function squash(s: string): string {
+  return s.replace(/\s+/g, '');
+}
+
+/**
+ * Assembles a stage's text from its assistant blocks and the SDK's final
+ * `result`.
+ *
+ * Two bugs lived here. The result message repeats the last assistant message
+ * verbatim, and it was appended anyway — so every report was stored twice,
+ * and every `[교훈]` line in it was harvested twice, which the lesson store
+ * counts as "the team learned this again" (48 of 58 real lessons sat at
+ * exactly hits=2). And the blocks were joined with no separator, gluing
+ * "스펙 작성합니다." straight onto "## 스펙".
+ *
+ * Exported for tests.
+ */
+export function assembleStageText(
+  blocks: string[],
+  finalResult: string | null | undefined,
+): { text: string; report: string } {
+  const parts = blocks.map((b) => b.trim()).filter(Boolean);
+  const final = (finalResult ?? '').trim();
+  // Already the tail of what was streamed (the normal case) — don't repeat it.
+  if (final && !squash(parts.join('')).endsWith(squash(final))) parts.push(final);
+
+  const picked: string[] = [];
+  let len = 0;
+  for (let i = parts.length - 1; i >= 0; i--) {
+    picked.unshift(parts[i]);
+    len += parts[i].length;
+    if (len >= REPORT_MIN_CHARS) break;
+  }
+  return { text: parts.join('\n\n'), report: picked.join('\n\n') };
+}
+
 /**
  * Runs one agentic (tool-using) Claude Code session for a single pipeline
  * stage via the Claude Agent SDK, scoped to `cwd`. Collects assistant text,
@@ -596,6 +657,7 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
   if (isCancelled(runId)) {
     return {
       text: '',
+      report: '',
       usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 },
       totalCostUsd: 0,
       rateLimit: null,
@@ -726,7 +788,7 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
     unregisterSession(runId);
 
     return {
-      text: textParts.join(''),
+      ...assembleStageText(textParts, null),
       usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 },
       totalCostUsd: 0,
       rateLimit: isRate ? (rateLimit ?? { status: 'rejected', resetsAt: null }) : rateLimit,
@@ -745,7 +807,7 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
     // Stream ended without ever emitting a result — treat as an error rather
     // than silently reporting success with zeroed usage.
     return {
-      text: textParts.join(''),
+      ...assembleStageText(textParts, null),
       usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 },
       totalCostUsd: 0,
       rateLimit,
@@ -758,15 +820,14 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
     };
   }
 
+  let finalResult: string | null = null;
   if (resultMessage.subtype === 'success') {
     const status = resultMessage.api_error_status;
     if (status === 401 || status === 403) {
       authError = true;
       errorDetail = errorDetail ?? `api_error_status ${status}`;
     }
-    if (resultMessage.result) {
-      textParts.push(resultMessage.result);
-    }
+    finalResult = resultMessage.result;
   } else {
     // SDKResultError: error_during_execution | error_max_turns | error_max_budget_usd | error_max_structured_output_retries
     errorDetail = errorDetail ?? `${resultMessage.subtype}: ${resultMessage.errors.join('; ')}`;
@@ -786,7 +847,7 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
   unregisterSession(runId);
 
   return {
-    text: textParts.join(''),
+    ...assembleStageText(textParts, finalResult),
     usage: {
       inputTokens: resultMessage.usage.input_tokens,
       outputTokens: resultMessage.usage.output_tokens,

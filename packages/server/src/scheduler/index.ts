@@ -46,9 +46,41 @@ let lastScoutAt = Date.now();
  * Set when a stage reports an authentication error (expired/revoked token).
  * Unlike a rate limit, waiting won't fix it — so the scheduler stops picking
  * up work entirely rather than failing every queued task in a loop. Cleared
- * only by restarting the process (after the operator fixes the token).
+ * by restarting the process, or by resumeAfterAuthFix() once the owner has
+ * put a fresh token in .env (the dashboard's "다시 시작" button).
  */
 let haltedAuth = false;
+/** What the auth failure said and when — kept so a page opened later can still show it. */
+let authHalt: { message: string; at: string } | null = null;
+
+/**
+ * Why the scheduler is stopped, if it is (null = running normally).
+ *
+ * The halt used to exist only as one WebSocket event. A dashboard opened the
+ * next morning — the only time anyone looks — never received it, so the
+ * queue sat frozen behind a perfectly normal-looking page.
+ */
+export function getAuthHalt(): { message: string; at: string } | null {
+  return authHalt;
+}
+
+/**
+ * Starts the queue again after the owner fixed the token (M46).
+ *
+ * Re-reads only the OAuth token from .env, so "claude setup-token → paste →
+ * 다시 확인" works without a terminal restart. Picks the queue back up on the
+ * next tick; if the token is still bad, the first stage fails the same way
+ * and the halt comes straight back — nothing is lost by trying.
+ */
+export function resumeAfterAuthFix(reloadToken: () => boolean): { resumed: boolean; tokenReloaded: boolean } {
+  if (!haltedAuth) return { resumed: false, tokenReloaded: false };
+  const tokenReloaded = reloadToken();
+  haltedAuth = false;
+  authHalt = null;
+  console.log(`[scheduler] 로그인 문제 해결 후 다시 시작 (열쇠 다시 읽음: ${tokenReloaded ? '예' : '아니오'})`);
+  scheduleNextTick(0);
+  return { resumed: true, tokenReloaded };
+}
 
 /**
  * M8 scheduler: drains the task queue one task at a time, and — the whole
@@ -77,6 +109,8 @@ export function stopSchedulerForTests(): void {
   if (timer) clearTimeout(timer);
   timer = undefined;
   started = false;
+  haltedAuth = false;
+  authHalt = null;
   activeWorkspaces.clear();
 }
 
@@ -270,6 +304,7 @@ async function runTaskSlot(task: Task): Promise<void> {
 function haltAuth(taskId: string | null, runId: string | null, message: string): void {
   if (haltedAuth) return;
   haltedAuth = true;
+  authHalt = { message, at: new Date().toISOString() };
   broadcast({
     type: 'auth-error',
     taskId,

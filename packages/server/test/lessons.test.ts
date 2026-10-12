@@ -208,7 +208,11 @@ test('한 보고서가 같은 교훈을 두 번 적어도 한 건으로 저장�
   ].join('\n');
 
   const r = addLessons(extractLessons(report, 'techlead'));
-  assert.deepEqual(r, { added: 1, reinforced: 1 });
+  // One report saying it twice is one lesson learned once (M46). This used to
+  // expect reinforced: 1 — which is exactly how every lesson in a duplicated
+  // report landed at "2번 반복된 교훈" the first time it was ever seen.
+  assert.deepEqual(r, { added: 1, reinforced: 0 });
+  assert.equal(getLessons()[0].hits, 1);
   assert.equal(getLessons().length, 1);
 });
 

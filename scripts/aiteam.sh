@@ -52,7 +52,11 @@ warn() { printf '\033[33m%s\033[0m\n' "$1"; }
 err()  { printf '\033[31m%s\033[0m\n' "$1"; }
 
 service_installed() { [ -f "$PLIST" ]; }
-service_loaded()    { launchctl list 2>/dev/null | grep -q "[[:space:]]$SERVICE_LABEL$"; }
+# `launchctl list | grep -q` 로 보면 안 된다: pipefail 아래서 grep -q가 첫 줄에서
+# 끝나는 순간 launchctl이 SIGPIPE를 맞고 파이프 전체가 "실패"가 된다. 그러면
+# 서비스가 떠 있는데도 꺼진 걸로 보여서, stop이 launchctl unload를 건너뛰고
+# 프로세스만 죽이고 — launchd가 즉시 **예전 코드로** 되살린다.
+service_loaded()    { launchctl list "$SERVICE_LABEL" >/dev/null 2>&1; }
 
 pids_on_port() { lsof -nP -tiTCP:"$1" -sTCP:LISTEN 2>/dev/null | sort -u; }
 running() { [ -n "$(pids_on_port "$API_PORT")" ]; }
@@ -70,8 +74,21 @@ dev_pids() {
   ' | sort -un
 }
 
+# 포트를 쥔 프로세스 중 **이 저장소 것만**. WEB_PORT 기본값 5173은 Vite의 기본
+# 포트라 이 컴퓨터의 다른 프로젝트도 똑같이 쓴다 — 포트만 보고 죽이면 `aiteam stop`이
+# 남의 개발 서버까지 꺼버린다(실제로 ~/frontproject의 Vite가 5173에 떠 있었다).
+owned_pids_on_port() {
+  local pid cmd
+  for pid in $(pids_on_port "$1"); do
+    cmd="$(ps -o command= -p "$pid" 2>/dev/null)"
+    case "$cmd" in
+      *"$ROOT"* | *"@aiteam/"*) echo "$pid" ;;
+    esac
+  done
+}
+
 all_targets() {
-  printf '%s\n%s\n%s\n' "$(dev_pids)" "$(pids_on_port "$API_PORT")" "$(pids_on_port "$WEB_PORT")" \
+  printf '%s\n%s\n%s\n' "$(dev_pids)" "$(owned_pids_on_port "$API_PORT")" "$(owned_pids_on_port "$WEB_PORT")" \
     | grep -E '^[0-9]+$' | sort -un
 }
 
@@ -181,8 +198,8 @@ restart() {
 
 status() {
   local api web
-  api="$(pids_on_port "$API_PORT")"
-  web="$(pids_on_port "$WEB_PORT")"
+  api="$(owned_pids_on_port "$API_PORT")"
+  web="$(owned_pids_on_port "$WEB_PORT")"
 
   if service_installed; then
     if service_loaded; then

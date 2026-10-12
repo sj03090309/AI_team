@@ -2,6 +2,8 @@ import type { QuotaState } from '@aiteam/shared';
 import { getDb } from './index.js';
 
 const SINGLETON_ID = 'singleton';
+/** Length of a Claude Pro/Max usage window, counted from its first use (rateLimitType "five_hour"). */
+export const WINDOW_MS = 5 * 60 * 60_000;
 
 interface QuotaRow {
   id: string;
@@ -141,8 +143,21 @@ export function updateQuotaState(patch: QuotaStatePatch): QuotaState {
  */
 export function rolloverWindowIfElapsed(): QuotaState {
   const current = getQuotaState();
-  if (!current.windowResetAt) return current;
-  if (new Date(current.windowResetAt).getTime() > Date.now()) return current;
+  const now = Date.now();
+  const resetPassed =
+    current.windowResetAt != null && new Date(current.windowResetAt).getTime() <= now;
+  // The reset time is only ever learned from a rate-limit response, so a
+  // window that never hit the limit never got one — and never rolled over.
+  // One real database showed "이번 시간에 쓴 양 9,009,500" two months after
+  // the window it described: every study and scout since had piled onto it,
+  // and the assistant's per-window allowance was checked against that pile.
+  // Claude's window runs five hours from its first use, so a window that
+  // started longer ago than that is over whether or not we were told.
+  const outlived =
+    current.windowResetAt == null &&
+    current.windowStartedAt != null &&
+    new Date(current.windowStartedAt).getTime() + WINDOW_MS <= now;
+  if (!resetPassed && !outlived) return current;
   return updateQuotaState({
     windowTokensUsed: 0,
     windowStartedAt: null,

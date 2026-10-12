@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
+import { reasonForDisplay } from '@aiteam/shared';
 import {
+  acceptTask,
   getBriefing,
   mergeRunPr,
   retryTask,
@@ -83,6 +85,11 @@ interface Row {
    * the cause releases it.
    */
   fix: 'retry' | 'merge' | null;
+  /**
+   * A second, quieter answer (M46): a 봐주세요 can also be accepted as it is.
+   * Retrying spends tokens on what may be a list of nits.
+   */
+  alt?: 'accept';
 }
 
 const TONE_COLOR: Record<Tone, string> = {
@@ -91,9 +98,10 @@ const TONE_COLOR: Record<Tone, string> = {
   ok: 'var(--ok)',
 };
 
-const FIX_LABEL: Record<'retry' | 'merge', string> = {
+const FIX_LABEL: Record<'retry' | 'merge' | 'accept', string> = {
   retry: '다시 시도',
   merge: '반영하기',
+  accept: '괜찮아요',
 };
 
 /** Rows the owner must act on, hardest-blocking first. */
@@ -112,6 +120,7 @@ function buildRows(needsYou: BriefingData['needsYou']): Row[] {
       label: '봐주세요',
       tone: 'warn' as const,
       fix: 'retry' as const,
+      alt: 'accept' as const,
     })),
     // Blocked work is a symptom of a failure already listed above, so it sits
     // below the cause rather than competing with it — and has no button of its
@@ -135,15 +144,18 @@ function buildRows(needsYou: BriefingData['needsYou']): Row[] {
 function ActionRow({
   row,
   onFix,
+  onAlt,
   busy,
   done,
 }: {
   row: Row;
   onFix: () => void;
+  onAlt: () => void;
   busy: boolean;
   done: boolean;
 }) {
-  const { item, label, tone, fix } = row;
+  const { item, label, tone, fix, alt } = row;
+  const reason = reasonForDisplay(item.reason);
 
   return (
     <div className="brief-row">
@@ -164,9 +176,20 @@ function ActionRow({
         {/* The row is no longer a doorway to a conversation — it carries the
             button that resolves it. A 대기 row gets none, because the thing to
             press belongs to the failure above it. */}
+        {!done && alt && (
+          <button
+            type="button"
+            onClick={onAlt}
+            disabled={busy}
+            className="btn-quiet shrink-0"
+            title="팀장의 지적을 확인했고, 이대로 끝난 걸로 할게요"
+          >
+            {FIX_LABEL[alt]}
+          </button>
+        )}
         {done ? (
           <span className="shrink-0 text-[12px]" style={{ color: 'var(--ok)' }}>
-            ✓ 맡겼어요
+            ✓ 처리했어요
           </span>
         ) : fix ? (
           <button
@@ -196,7 +219,7 @@ function ActionRow({
 
       {/* The reason is the difference between "something failed" and "here is
           what to do about it". */}
-      {item.reason && (
+      {reason && (
         <p
           className="mt-1 truncate text-[12px]"
           // Lands exactly under the title rather than under the tag: tag width
@@ -204,7 +227,7 @@ function ActionRow({
           // line reads as a separate item instead of as this one's reason.
           style={{ color: 'var(--text-3)', paddingLeft: 'calc(3.4rem + 0.625rem)' }}
         >
-          {item.reason}
+          {reason}
         </p>
       )}
     </div>
@@ -270,11 +293,15 @@ export function Briefing() {
    * button that silently does nothing is the exact bug this dashboard has
    * produced three times already.
    */
-  async function applyFix(row: Row): Promise<boolean> {
-    const { item, fix } = row;
+  async function applyFix(row: Row, which: Row['fix'] | 'accept' = row.fix): Promise<boolean> {
+    const { item } = row;
+    const fix = which;
     if (!fix) return false;
     try {
-      if (fix === 'retry') {
+      if (fix === 'accept') {
+        const r = await acceptTask(item.taskId);
+        if (r.publishError) setFixError(r.publishError);
+      } else if (fix === 'retry') {
         await retryTask(item.taskId);
       } else {
         if (!item.runId) return false;
@@ -288,10 +315,10 @@ export function Briefing() {
     }
   }
 
-  async function fixOne(row: Row) {
+  async function fixOne(row: Row, which: Row['fix'] | 'accept' = row.fix) {
     setBusyId(row.item.taskId);
     setFixError(null);
-    await applyFix(row);
+    await applyFix(row, which);
     setBusyId(null);
     await loadTasks();
     refresh();
@@ -372,6 +399,7 @@ export function Briefing() {
               busy={busyId === row.item.taskId}
               done={handled.has(row.item.taskId)}
               onFix={() => void fixOne(row)}
+              onAlt={() => void fixOne(row, row.alt)}
             />
           ))}
           {rows.length > shown.length && (

@@ -1,4 +1,5 @@
-import { config as loadDotenv } from 'dotenv';
+import { config as loadDotenv, parse as parseDotenv } from 'dotenv';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ModelIdMap } from '@aiteam/shared';
@@ -7,7 +8,9 @@ import type { ModelIdMap } from '@aiteam/shared';
 // root, so plain `dotenv/config` (which reads ./.env) never finds it. Resolve
 // the root explicitly from this file's location, then fall back to cwd.
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
-loadDotenv({ path: join(repoRoot, '.env') });
+const serverRoot = join(repoRoot, 'packages', 'server');
+const envFile = join(repoRoot, '.env');
+loadDotenv({ path: envFile });
 loadDotenv();
 
 function requireEnvNumber(name: string, fallback: number): number {
@@ -86,7 +89,11 @@ export const config = {
   hasClaudeCodeOAuthToken: true,
   port: requireEnvNumber('PORT', 8787),
   webPort: requireEnvNumber('WEB_PORT', 5173),
-  dbPath: process.env.DB_PATH ?? './data/aiteam.db',
+  // Anchored to the server package rather than the working directory, which is
+  // where every launcher (pnpm dev, the launchd service, aiteam start) already
+  // runs it — so nothing moves, but a launch from anywhere else can no longer
+  // quietly start over on a fresh, empty database.
+  dbPath: process.env.DB_PATH ?? join(serverRoot, 'data', 'aiteam.db'),
   defaultTokenBudget: requireEnvNumber('DEFAULT_TOKEN_BUDGET', 200_000),
   /**
    * Ceiling on what the assistant may spend per rate-limit window (M22).
@@ -166,4 +173,24 @@ export type Config = typeof config;
  */
 export function getGithubToken(): string | null {
   return githubToken;
+}
+
+/**
+ * Re-reads CLAUDE_CODE_OAUTH_TOKEN from .env after the owner replaced it, so
+ * fixing an expired login doesn't need a server restart.
+ *
+ * Parses the file instead of re-running dotenv on purpose: a full reload would
+ * put GITHUB_TOKEN back into process.env, where every agent session inherits
+ * it — the exact thing the deletion above exists to prevent. Only the one key
+ * the Agent SDK needs is touched. Returns true when a token was found.
+ */
+export function reloadOAuthToken(): boolean {
+  try {
+    const token = parseDotenv(readFileSync(envFile)).CLAUDE_CODE_OAUTH_TOKEN;
+    if (!token) return false;
+    process.env.CLAUDE_CODE_OAUTH_TOKEN = token;
+    return true;
+  } catch {
+    return false;
+  }
 }

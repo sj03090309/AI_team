@@ -167,8 +167,23 @@ export async function patchTask(id: string, input: PatchTaskInput): Promise<Task
 export async function removeTask(id: string): Promise<void> {
   const res = await fetch(`${API_BASE}/tasks/${id}`, { method: 'DELETE' });
   if (!res.ok && res.status !== 404) {
-    throw new Error(`Failed to delete task (HTTP ${res.status})`);
+    throw new Error(await parseErrorMessage(res, `목록에서 지우지 못했어요 (HTTP ${res.status})`));
   }
+}
+
+/**
+ * POST /api/tasks/:id/accept — "이대로 괜찮아요" on a 봐주세요 task (M46).
+ * When the folder has a GitHub origin the server also opens the PR; a push
+ * failure comes back as `publishError` without undoing the accept.
+ */
+export async function acceptTask(
+  id: string,
+): Promise<{ accepted: boolean; prUrl: string | null; publishError: string | null }> {
+  const res = await fetch(`${API_BASE}/tasks/${id}/accept`, { method: 'POST' });
+  if (!res.ok) {
+    throw new Error(await parseErrorMessage(res, `받아들이지 못했어요 (HTTP ${res.status})`));
+  }
+  return (await res.json()) as { accepted: boolean; prUrl: string | null; publishError: string | null };
 }
 
 // --- auto pipeline preview ---
@@ -214,11 +229,18 @@ export async function getWorkspaces(): Promise<WorkspaceOptions> {
 
 // --- M8/M9 quota ---
 
-/** GET /api/quota — current rate-limit window + sleep state snapshot. */
+/** GET /api/quota — current rate-limit window + sleep state snapshot (and any login halt). */
 export async function getQuota(): Promise<QuotaState> {
   const res = await fetch(`${API_BASE}/quota`);
   if (!res.ok) throw new Error(`Failed to fetch quota (HTTP ${res.status})`);
   return (await res.json()) as QuotaState;
+}
+
+/** POST /api/scheduler/resume — re-read the login token from .env and start the queue again (M46). */
+export async function resumeScheduler(): Promise<{ resumed: boolean; tokenReloaded: boolean }> {
+  const res = await fetch(`${API_BASE}/scheduler/resume`, { method: 'POST' });
+  if (!res.ok) throw new Error(await parseErrorMessage(res, `다시 시작하지 못했어요 (HTTP ${res.status})`));
+  return (await res.json()) as { resumed: boolean; tokenReloaded: boolean };
 }
 
 // --- team learning (자가 성장) ---
@@ -384,6 +406,17 @@ export async function dismissBacklogItem(id: string): Promise<void> {
   if (!res.ok) throw new Error(`Failed to dismiss item (HTTP ${res.status})`);
 }
 
+/** POST /api/backlog/dismiss-all — turn down every open suggestion (optionally one source's). */
+export async function dismissAllBacklog(source?: string): Promise<number> {
+  const res = await fetch(`${API_BASE}/backlog/dismiss-all`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(source ? { source } : {}),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res, `정리하지 못했어요 (HTTP ${res.status})`));
+  return ((await res.json()) as { dismissed: number }).dismissed;
+}
+
 /**
  * POST /api/tasks/:id/follow-up — queue a new feature on top of a finished
  * task's result. The server prepends the earlier request, the files it
@@ -483,7 +516,7 @@ export async function getRunPr(runId: string): Promise<RunPr | null> {
   };
 }
 
-/** POST /api/runs/:id/merge — PR을 squash 머지 (원클릭 "올리기"). */
+/** POST /api/runs/:id/merge — PR 머지 (원클릭 "반영하기"). 머지 커밋 우선, 저장소가 막으면 다른 방식. */
 export async function mergeRunPr(runId: string): Promise<void> {
   const res = await fetch(`${API_BASE}/runs/${runId}/merge`, { method: 'POST' });
   if (!res.ok) {

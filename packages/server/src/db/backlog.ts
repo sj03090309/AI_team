@@ -104,6 +104,21 @@ export function deleteBacklogByWorkspace(workspacePath: string): number {
   return getDb().prepare('DELETE FROM backlog WHERE workspace_path = ?').run(workspacePath).changes;
 }
 
+/**
+ * Turns down every open suggestion at once — optionally only one source's.
+ * Returns how many were dismissed. Dismissed, not deleted: the scout reads
+ * turned-down titles so it doesn't suggest them again.
+ */
+export function dismissOpenBacklog(source?: string): number {
+  const now = new Date().toISOString();
+  const db = getDb();
+  return source
+    ? db
+        .prepare("UPDATE backlog SET status = 'dismissed', updated_at = ? WHERE status = 'open' AND source = ?")
+        .run(now, source).changes
+    : db.prepare("UPDATE backlog SET status = 'dismissed', updated_at = ? WHERE status = 'open'").run(now).changes;
+}
+
 export function updateBacklogStatus(
   id: string,
   status: BacklogStatus,

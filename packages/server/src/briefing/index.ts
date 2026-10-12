@@ -161,7 +161,9 @@ export function buildBriefing(since: string | null): Briefing {
 
     grew: {
       newLessons: lessons.filter((l) => since == null || l.at > since).length,
-      repeatedLessons: lessons.filter((l) => l.hits > 1).length,
+      // Re-learned while the owner was away — news. The all-time total sat in
+      // amber on every visit and never changed, so it said nothing.
+      repeatedLessons: lessons.filter((l) => l.hits > 1 && (since == null || l.at > since)).length,
       studiedRoles: trends.filter((t) => since == null || t.studiedAt > since).map((t) => t.role),
     },
 

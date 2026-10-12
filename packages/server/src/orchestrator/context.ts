@@ -38,7 +38,12 @@ const SUMMARY_CAP_BY_TYPE: Partial<Record<ArtifactType, number>> = {
   review: 2000,
   'security-review': 2000,
   'test-result': 2000,
-  diff: 700,
+  // An engineer's closing report — what they built and how to check it. Worth
+  // more room now that it IS the report: this used to be the first 500 chars
+  // of their narration ("먼저 파일을 읽겠습니다…"), which told QA nothing.
+  diff: 1500,
+  'ui-diff': 1500,
+  rework: 1500,
 };
 
 export function summaryCapFor(type: ArtifactType): number {

@@ -55,11 +55,11 @@ test('다른 run이 이미 sleeping을 걸어두면, 이 run은 첫 스테이지
     });
 
     assert.equal(result.status, 'paused');
-    assert.match(result.reason ?? '', /rate limit/i);
+    assert.match(result.reason ?? '', /사용량 한도|rate limit/i);
 
     const stored = getRun(run.id)!;
     assert.equal(stored.status, 'paused');
-    assert.match(stored.lastPauseReason ?? '', /rate limit/i);
+    assert.match(stored.lastPauseReason ?? '', /사용량 한도|rate limit/i);
 
     // The first stage is 'pm' and would write pm.txt on any real invocation —
     // its absence proves runAgentStage was never called at all.

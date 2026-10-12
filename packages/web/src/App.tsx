@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { connectWs } from './api/ws';
 import { HeaderCore } from './components/AssistantCore';
+import { AuthBanner } from './components/AuthBanner';
 import { Backlog } from './components/Backlog';
 import { Briefing } from './components/Briefing';
 import { CharacterOffice } from './components/CharacterOffice';
@@ -68,6 +69,8 @@ export function App() {
               this page is opened to answer. */}
           {/* Leads the page when there is something to say: what happened and
               what needs the owner. Renders nothing on a quiet, idle visit. */}
+          {/* The one stop that never clears itself — above everything. */}
+          <AuthBanner />
           <Briefing />
           <Overview />
           <CharacterOffice />

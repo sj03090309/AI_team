@@ -41,6 +41,16 @@ export interface ScoutIdea {
 
 /** Enough to choose from, few enough that the panel stays readable. */
 const MAX_IDEAS_PER_ROUND = 4;
+/**
+ * Stop scouting while this many of its ideas are still unanswered.
+ *
+ * Every round used to add up to four more no matter what, so an owner who
+ * simply didn't get to the panel for a few weeks came back to 71 suggestions
+ * from the assistant burying the team's own (one real database). Unread
+ * ideas are a signal the owner isn't shopping right now; more of them is
+ * noise, and each round still costs tokens.
+ */
+export const MAX_OPEN_SCOUT_IDEAS = 8;
 /** Ideas are proposals for something that doesn't exist yet — see the note on workspacePath. */
 export const SCOUT_SOURCE = 'scout';
 
@@ -117,10 +127,13 @@ export function buildScoutContext(items: ScoutItem[]): string {
     for (const w of mine) lines.push(`- ${w.split('/').filter(Boolean).pop() ?? w}`);
   }
 
-  const open = listBacklog();
-  if (open.length > 0) {
-    lines.push('', '## 이미 제안해둔 것 (다시 제안하지 마라)');
-    for (const b of open.slice(0, 12)) lines.push(`- ${asData(b.title, 120)}`);
+  // Every suggestion ever made, not only the open ones: an idea the owner
+  // already turned down (or already built) is the least welcome suggestion
+  // there is, and it used to come back because only open rows were listed.
+  const seen = listBacklog(true);
+  if (seen.length > 0) {
+    lines.push('', '## 이미 제안했던 것 (거절된 것 포함 — 다시 제안하지 마라)');
+    for (const b of seen.slice(0, 30)) lines.push(`- ${asData(b.title, 120)}`);
   }
 
   const principles = getOwnerPrinciples();
@@ -152,6 +165,11 @@ export function parseIdeas(text: string): ScoutIdea[] {
   return ideas.slice(0, MAX_IDEAS_PER_ROUND);
 }
 
+/** How many of the scout's ideas are still waiting for an answer. */
+export function openScoutIdeaCount(): number {
+  return listBacklog().filter((b) => b.source === SCOUT_SOURCE).length;
+}
+
 /**
  * One scouting round. Returns how many new ideas were filed.
  *
@@ -161,6 +179,7 @@ export function parseIdeas(text: string): ScoutIdea[] {
  * until it has something to say.
  */
 export async function scoutForIdeas(): Promise<number> {
+  if (openScoutIdeaCount() >= MAX_OPEN_SCOUT_IDEAS) return 0;
   const quota = rolloverWindowIfElapsed();
   if (quota.sleeping) return 0;
   if (!assistantHasBudget(quota.windowTokensUsed)) return 0;
@@ -200,7 +219,8 @@ export async function scoutForIdeas(): Promise<number> {
   // is how a panel becomes noise.
   const before = new Set(listBacklog().map((b) => b.id));
   let filed = 0;
-  for (const idea of parseIdeas(result.text)) {
+  const room = MAX_OPEN_SCOUT_IDEAS - openScoutIdeaCount();
+  for (const idea of parseIdeas(result.text).slice(0, Math.max(0, room))) {
     // workspacePath is deliberately empty: this is a program that does not
     // exist yet, so there is no folder to point at, and inventing one would
     // mean quietly proposing to build a new project inside an existing repo.

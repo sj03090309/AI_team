@@ -4,11 +4,12 @@ import { homedir } from 'node:os';
 import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { taskStatusSchema, type TaskStatus, type WsEvent } from '@aiteam/shared';
-import { config, getGithubToken } from '../config.js';
+import { taskStatusSchema, type ArtifactType, type DiffPayload, type TaskStatus, type WsEvent } from '@aiteam/shared';
+import { config, getGithubToken, reloadOAuthToken } from '../config.js';
 import { clearReworkArtifact, listArtifactsByRun } from '../db/artifacts.js';
 import {
   deleteBacklogByWorkspace,
+  dismissOpenBacklog,
   getBacklogItem,
   listBacklog,
   updateBacklogStatus,
@@ -37,7 +38,7 @@ import {
 } from '../db/tasks.js';
 import { cancelRun } from '../engine/cancellation.js';
 import { buildFollowUpPrompt } from '../orchestrator/followup.js';
-import { createRun, runPipeline } from '../orchestrator/pipeline.js';
+import { createRun, publishRun, runPipeline } from '../orchestrator/pipeline.js';
 import { featureDevPreset } from '../presets/feature-dev.js';
 import { planTask } from '../presets/compose.js';
 import { listPresets, resolvePreset } from '../presets/index.js';
@@ -48,13 +49,18 @@ import { buildBriefing } from '../briefing/index.js';
 import { askAssistant } from '../assistant/index.js';
 import {
   deleteBranch,
+  githubEnabled,
   isPullRequestMerged,
   mergePullRequest,
   parseOrigin,
 } from '../git/github.js';
 import { discoverWorkspaces } from '../workspaces/discover.js';
 import { checkDeletable, folderNameOf, githubUrlOf, moveToTrash } from '../workspaces/remove.js';
+import { getAuthHalt, resumeAfterAuthFix } from '../scheduler/index.js';
 import { broadcast } from '../ws/hub.js';
+
+/** Artifact types whose payload is a git diff, newest last within a run. */
+const CODE_ARTIFACT_TYPES: ReadonlySet<ArtifactType> = new Set<ArtifactType>(['diff', 'ui-diff', 'rework']);
 
 const createRunBodySchema = z.object({
   task: z.string().min(1, 'task is required'),
@@ -591,6 +597,57 @@ export function registerHttpRoutes(app: FastifyInstance): void {
   });
 
   /**
+   * "이대로 괜찮아요" — the owner accepts a 봐주세요 task as it is (M46).
+   *
+   * A rejected review used to leave exactly two doors: spend more tokens on a
+   * retry, or delete the row. But a lot of 조건부 승인 verdicts are a list of
+   * [사소] nits on work that is otherwise done (one real case: 84 tests
+   * passing, every acceptance criterion met, one CSS class name) — the owner
+   * reading that should be able to say "fine" and move on.
+   *
+   * Since the pipeline only publishes approved work, this is also where a
+   * rejected run gets its PR, when the folder has a GitHub origin. Publishing
+   * is best-effort: the task is accepted either way, and a push failure comes
+   * back as a message rather than undoing the owner's decision.
+   */
+  app.post('/api/tasks/:id/accept', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const task = getTask(id);
+    if (!task) return reply.code(404).send({ error: `Task "${id}" not found` });
+    if (task.status !== 'needs-review') {
+      return reply.code(400).send({ error: '팀장이 수정을 요구한 일(봐주세요)만 이대로 받아들일 수 있어요' });
+    }
+
+    const updated = updateTask(id, { status: 'completed' });
+    broadcast({ type: 'task-updated', taskId: id, status: 'completed', updatedAt: updated!.updatedAt });
+
+    let prUrl: string | null = null;
+    let publishError: string | null = null;
+    const run = task.runId ? getRun(task.runId) : undefined;
+    if (run && !run.prNumber && githubEnabled()) {
+      const artifacts = listArtifactsByRun(run.id);
+      const code = [...artifacts].reverse().find((a) => CODE_ARTIFACT_TYPES.has(a.type));
+      const review = [...artifacts].reverse().find((a) => a.type === 'review');
+      const commit = (code?.payload as DiffPayload | undefined)?.commitSha;
+      if (code && commit) {
+        try {
+          prUrl = await publishRun({
+            runId: run.id,
+            task: run.task,
+            workspacePath: task.workspacePath,
+            reviewText: (review?.payload as { summary?: string } | undefined)?.summary ?? '',
+            commit,
+            acceptedByOwner: true,
+          });
+        } catch (err) {
+          publishError = `받아들였지만 GitHub에 올리지는 못했어요: ${err instanceof Error ? err.message : String(err)}`;
+        }
+      }
+    }
+    return { accepted: true, prUrl, publishError };
+  });
+
+  /**
    * What deleting this task's workspace would actually destroy. The UI shows
    * this BEFORE offering the button, because the dangerous case is invisible
    * otherwise: follow-up tasks share their parent's folder, so removing one
@@ -756,6 +813,17 @@ export function registerHttpRoutes(app: FastifyInstance): void {
     return reply.code(201).send(task);
   });
 
+  /**
+   * "전부 안 할래요" — turns down every open suggestion at once, or only one
+   * source's (the scout's, typically). A panel of 70 ideas cannot be cleared
+   * one 안 할래요 at a time.
+   */
+  app.post('/api/backlog/dismiss-all', async (request) => {
+    const body = (request.body ?? {}) as { source?: unknown };
+    const source = typeof body.source === 'string' && body.source ? body.source : undefined;
+    return { dismissed: dismissOpenBacklog(source) };
+  });
+
   app.post('/api/backlog/:id/dismiss', async (request, reply) => {
     const { id } = request.params as { id: string };
     const updated = updateBacklogStatus(id, 'dismissed');
@@ -832,7 +900,15 @@ export function registerHttpRoutes(app: FastifyInstance): void {
   // Rolls the window over first, so the dashboard never shows a spent window
   // whose reset time has already passed (see db/quota.ts).
   app.get('/api/quota', async () => {
-    return rolloverWindowIfElapsed();
+    return { ...rolloverWindowIfElapsed(), authHalt: getAuthHalt() };
+  });
+
+  /**
+   * "다시 확인" after fixing an expired login (M46): re-reads the token from
+   * .env and lets the queue move again, without a terminal restart.
+   */
+  app.post('/api/scheduler/resume', async () => {
+    return resumeAfterAuthFix(reloadOAuthToken);
   });
 
   app.patch('/api/tasks/:id', async (request, reply) => {
@@ -875,6 +951,12 @@ export function registerHttpRoutes(app: FastifyInstance): void {
     // Read the row before it's gone: the broadcast needs its last status, and
     // the event schema requires one.
     const existing = getTask(id);
+    // A running task still has a pipeline writing to it. Removing the row out
+    // from under it left the scheduler updating a task that no longer exists
+    // and the agents still working in the folder, with nothing on screen.
+    if (existing?.status === 'running') {
+      return reply.code(409).send({ error: '진행 중인 일은 먼저 취소한 뒤에 지울 수 있어요' });
+    }
     const deleted = deleteTask(id);
     if (!deleted) {
       return reply.code(404).send({ error: `Task "${id}" not found` });

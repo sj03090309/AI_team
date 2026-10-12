@@ -11,11 +11,30 @@ import { registerLoopbackGuard } from './http/loopback.js';
 import { registerOriginGuard } from './http/origin-guard.js';
 import { registerHttpRoutes } from './http/routes.js';
 import { registerSecurityHeaders } from './http/security-headers.js';
+import { repairDoubleCountedLessons } from './owner/lessons.js';
 import { startScheduler } from './scheduler/index.js';
 import { registerClient } from './ws/hub.js';
 
+/**
+ * Every line this process prints is read the morning after (`aiteam logs`),
+ * with no other context — so each one says when it happened. Without this
+ * "[scheduler] paused: …" could have been last night or last month.
+ */
+function stamp(): string {
+  const d = new Date();
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+for (const level of ['log', 'warn', 'error'] as const) {
+  const original = console[level].bind(console);
+  console[level] = (...args: unknown[]) => original(`[${stamp()}]`, ...args);
+}
+
 const app = Fastify({
-  logger: true,
+  // Warnings and errors only. At 'info' Fastify logs every request as a line
+  // of JSON — the dashboard polls, so that was 7,800 of a real log's 8,800
+  // lines, burying the dozen that said what the team actually did.
+  logger: { level: 'warn' },
   // Nothing this API accepts is large — the biggest body is a task prompt.
   // The 1MB default is generous enough to be worth tightening on a server
   // that is reachable from the owner's browser.
@@ -68,12 +87,17 @@ app
   // some browsers), and an IPv4-only bind made those connections just fail.
   .listen({ port: config.port, host: '::' })
   .then(() => {
-    if (serveWeb) {
-      console.log(`\n  ➜  나의 AI 개발팀:  http://aiteam.localhost:${config.port}/\n`);
-    }
+    console.log(
+      serveWeb
+        ? `켜졌어요 ➜ 나의 AI 개발팀: http://aiteam.localhost:${config.port}/`
+        : `API 서버가 켜졌어요 (포트 ${config.port}) — 화면은 Vite 개발 서버에서 열어주세요`,
+    );
     // Snapshot the database now that it is open and migrated, then daily.
     // Everything this tool remembers lives in that one file (see db/backup.ts).
     startBackupSchedule();
+    // After the boot backup, so the copy holds the data as it was before.
+    const repaired = repairDoubleCountedLessons();
+    if (repaired > 0) console.log(`[lessons] 두 번 세어졌던 교훈 ${repaired}건의 반복 횟수를 바로잡았어요`);
     // M8: quota-aware task-queue scheduler — drains the queue, sleeps through
     // Claude Pro rate-limit windows, and auto-resumes (see scheduler/index.ts).
     startScheduler();

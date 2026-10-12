@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import type { TaskStatus } from '@aiteam/shared';
+import { reasonForDisplay, type TaskStatus } from '@aiteam/shared';
 import {
+  acceptTask,
   cancelTask,
   createFollowUp,
   createTask,
@@ -18,6 +19,7 @@ import {
   type WorkspaceOptions,
 } from '../api/client';
 import { roleKo } from '../agents';
+import { dayLabel } from '../format';
 import { useRunStore } from '../store/runStore';
 
 /**
@@ -58,6 +60,13 @@ const STATUS_LABEL: Record<TaskStatus, string> = {
   failed: '실패',
   cancelled: '취소함',
 };
+
+/**
+ * Statuses whose recorded stop reason is still the current story. The reason
+ * is cached per run, so once a task moves on (accepted, retried and finished)
+ * the old "팀장이 수정을 요구했어요" must not hang under a 다 됐어요.
+ */
+const STOPPED: ReadonlySet<TaskStatus> = new Set(['paused', 'failed', 'cancelled', 'needs-review']);
 
 /** Statuses whose row can still be cancelled — a finished/failed/already-cancelled task has nothing left to stop. */
 const CANCELLABLE: ReadonlySet<TaskStatus> = new Set(['pending', 'running', 'paused']);
@@ -100,6 +109,8 @@ export function TaskQueue() {
 
   const taskDraft = useRunStore((s) => s.taskDraft);
   const setTaskDraft = useRunStore((s) => s.setTaskDraft);
+  const viewRun = useRunStore((s) => s.viewRun);
+  const shownRunId = useRunStore((s) => s.currentRun?.id ?? null);
 
   const [title, setTitle] = useState('');
   const [prompt, setPrompt] = useState('');
@@ -146,6 +157,10 @@ export function TaskQueue() {
   const [deleteFor, setDeleteFor] = useState<string | null>(null);
   /** Task id whose retry request is still in flight (M13). */
   const [retrying, setRetrying] = useState<string | null>(null);
+  /** Task id whose "이대로 괜찮아요" is in flight (M46). */
+  const [accepting, setAccepting] = useState<string | null>(null);
+  /** A one-off note after an action that succeeded with something to say (e.g. the PR it opened). */
+  const [notice, setNotice] = useState<string | null>(null);
 
   // PR 정보: 완료된 작업만, runId 기준으로 한 번씩 조회한다.
   const [prs, setPrs] = useState<Record<string, RunPr>>({});
@@ -289,6 +304,47 @@ export function TaskQueue() {
     }
   }
 
+  async function handleAccept(taskId: string) {
+    setError(null);
+    setNotice(null);
+    setAccepting(taskId);
+    try {
+      const r = await acceptTask(taskId);
+      if (r.publishError) setError(r.publishError);
+      else if (r.prUrl) setNotice('받아들였어요. GitHub에 확인용 변경(PR)도 올려뒀어요 — "이대로 반영하기"로 합칠 수 있어요.');
+      await loadTasks();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setAccepting(null);
+    }
+  }
+
+  /** Opens this task's team record in the chat column — and brings it into view on a narrow screen. */
+  async function handleView(runId: string) {
+    setError(null);
+    try {
+      await viewRun(runId);
+      const chat = document.getElementById('team-chat');
+      if (chat) {
+        const r = chat.getBoundingClientRect();
+        if (r.top > window.innerHeight || r.bottom < 0) chat.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleBump(taskId: string) {
+    setError(null);
+    try {
+      await patchTask(taskId, { priority: URGENT_PRIORITY });
+      await loadTasks();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
   async function handleMerge(runId: string) {
     setMerging(runId);
     setError(null);
@@ -428,11 +484,12 @@ export function TaskQueue() {
   }
 
   async function handleDelete(id: string) {
+    setError(null);
     try {
       await removeTask(id);
       await loadTasks();
-    } catch {
-      // Non-fatal: the row will just linger until the next successful refetch/event.
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
     }
   }
 
@@ -460,6 +517,13 @@ export function TaskQueue() {
             placeholder="예) 가계부 앱을 만들어줘. 날짜별로 쓴 돈을 적고, 이번 달 합계를 보여주면 좋겠어."
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
+            onKeyDown={(e) => {
+              // ⌘/Ctrl+Enter hands it over without reaching for the mouse.
+              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                void handleAdd();
+              }
+            }}
             disabled={submitting}
           />
           {/* Who picks this up shouldn't be a black box — say it in a sentence.
@@ -585,7 +649,13 @@ export function TaskQueue() {
             </span>
           </button>
 
-          <button type="button" className="btn-primary shrink-0" onClick={handleAdd} disabled={submitting}>
+          <button
+            type="button"
+            className="btn-primary shrink-0"
+            onClick={handleAdd}
+            disabled={submitting}
+            title="⌘/Ctrl + Enter 로도 맡길 수 있어요"
+          >
             {submitting ? '맡기는 중…' : '일 맡기기'}
           </button>
         </div>
@@ -656,6 +726,17 @@ export function TaskQueue() {
               기다리는 일보다 이걸 먼저 해주세요
             </label>
           </div>
+        )}
+
+        {notice && !error && (
+          <p
+            className="flex items-start gap-2 p-3 text-[13px]"
+            style={{ borderRadius: 'var(--r-md)', background: 'var(--ok-dim)', color: 'var(--ok)' }}
+            role="status"
+          >
+            <span aria-hidden="true">✓</span>
+            {notice}
+          </p>
         )}
 
         {error && (
@@ -742,7 +823,10 @@ export function TaskQueue() {
             style={i > 0 ? { borderTop: '1px solid var(--line)' } : undefined}
           >
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-              <div className="min-w-0 flex-1">
+              {/* The floor on the title's width is what makes a busy row wrap
+                  its buttons onto a second line instead of squeezing the
+                  title into a two-word column. */}
+              <div className="min-w-[min(100%,240px)] flex-1">
                 <div className="flex min-w-0 items-center gap-2">
                   {task.parentTaskId && (
                     <span
@@ -773,16 +857,20 @@ export function TaskQueue() {
                 <div
                   className="mt-1 truncate text-[12px]"
                   style={{ color: 'var(--text-3)' }}
-                  title={task.workspacePath}
+                  title={`${task.workspacePath} · ${new Date(task.updatedAt).toLocaleString('ko-KR')}`}
                 >
                   📁 {task.workspacePath.split('/').pop()}
+                  <span style={{ color: 'var(--text-4)' }}> · {dayLabel(task.updatedAt)}</span>
+                  {task.status === 'pending' && task.priority >= URGENT_PRIORITY && (
+                    <span style={{ color: 'var(--accent-hi)' }}> · 먼저</span>
+                  )}
                 </div>
                 {/* Why a stuck task is stuck, in the agent's own words — see
                     the `reasons` effect above. Only ever shown for a task
                     that's actually stopped, and only once there's something
                     to say (a task that's simply waiting in line has no
                     reason yet). */}
-                {task.runId && reasons[task.runId] && (
+                {task.runId && reasons[task.runId] && STOPPED.has(task.status) && (
                   <div
                     className="mt-1 flex items-start gap-1 text-[12px] leading-snug"
                     style={{ color: 'var(--warn)' }}
@@ -791,7 +879,7 @@ export function TaskQueue() {
                     <span aria-hidden="true" className="shrink-0">
                       ⚠
                     </span>
-                    <span className="line-clamp-2">{reasons[task.runId]}</span>
+                    <span className="line-clamp-2">{reasonForDisplay(reasons[task.runId])}</span>
                   </div>
                 )}
               </div>
@@ -858,6 +946,44 @@ export function TaskQueue() {
                   title="멈춘 지점부터 이어서 다시 해요 (이미 끝난 단계는 건너뛰어요)"
                 >
                   {retrying === task.id ? '다시 넣는 중…' : '다시 시도'}
+                </button>
+              )}
+
+              {/* M46: a 봐주세요 is often a list of [사소] nits on finished
+                  work. Retrying spends tokens on them; this says "fine". */}
+              {task.status === 'needs-review' && (
+                <button
+                  type="button"
+                  className="btn-ghost shrink-0"
+                  onClick={() => handleAccept(task.id)}
+                  disabled={accepting === task.id}
+                  title="팀장의 지적을 확인했고, 이대로 끝난 걸로 할게요"
+                >
+                  {accepting === task.id ? '처리하는 중…' : '이대로 괜찮아요'}
+                </button>
+              )}
+
+              {/* Waiting in line behind others — move it to the front. */}
+              {task.status === 'pending' && task.priority < URGENT_PRIORITY && (
+                <button
+                  type="button"
+                  className="btn-quiet shrink-0"
+                  onClick={() => handleBump(task.id)}
+                  title="기다리는 다른 일보다 먼저 하게 해요"
+                >
+                  먼저 하기
+                </button>
+              )}
+
+              {/* What the team said while doing this one — opens in the chat. */}
+              {task.runId && task.runId !== shownRunId && (
+                <button
+                  type="button"
+                  className="btn-quiet shrink-0"
+                  onClick={() => handleView(task.runId!)}
+                  title="이 일을 하면서 팀이 나눈 대화와 결과를 오른쪽에서 봐요"
+                >
+                  대화 보기
                 </button>
               )}
 
@@ -941,14 +1067,16 @@ export function TaskQueue() {
               {/* Kept quiet until hover, but ALSO revealed on keyboard focus —
                   opacity-0 alone made these two buttons invisible to anyone
                   tabbing through, including the destructive one. */}
-              <button
-                type="button"
-                className="btn-quiet shrink-0 opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100"
-                onClick={() => handleDelete(task.id)}
-                title="이 목록에서만 지워요. 만들어진 파일은 그대로 남아요"
-              >
-                목록에서 지우기
-              </button>
+              {task.status !== 'running' && (
+                <button
+                  type="button"
+                  className="btn-quiet shrink-0 opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100"
+                  onClick={() => handleDelete(task.id)}
+                  title="이 목록에서만 지워요. 만들어진 파일은 그대로 남아요"
+                >
+                  목록에서 지우기
+                </button>
+              )}
               <button
                 type="button"
                 className="btn-quiet shrink-0 opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100"

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { ArtifactType, DiffPayload, Run, RunStatus, WsEvent } from '@aiteam/shared';
+import { stageKo, verdictGist, type ArtifactType, type DiffPayload, type Run, type RunStatus, type WsEvent } from '@aiteam/shared';
 import { loadAgentDefinition } from '../agents/loader.js';
 import { config, getGithubToken } from '../config.js';
 import { insertArtifact, listArtifactsByRun } from '../db/artifacts.js';
@@ -99,6 +99,13 @@ export interface RunPipelineResult {
   verdict?: 'approved' | 'rejected';
 }
 
+/**
+ * How much of an engineer's closing report a code artifact keeps. The chat
+ * shows it in full; the next stage gets the shorter per-type cap from
+ * context.summaryCapFor.
+ */
+const CODE_REPORT_MAX_CHARS = 4000;
+
 /** Diffs at or below this many changed lines skip the review session entirely (see the quota-saver block in runPipeline). */
 const SMALL_DIFF_AUTO_APPROVE_LINES = 25;
 
@@ -120,6 +127,8 @@ const SMALL_DIFF_AUTO_APPROVE_LINES = 25;
  * surfacing clearly, rather than quietly burning through the whole window.
  */
 const RUNAWAY_BUDGET_MULTIPLIER = 5;
+/** How much a cache-read token counts toward the runaway check — see runawayTokens. */
+const RUNAWAY_CACHE_READ_WEIGHT = 0.1;
 
 /** Types whose payload is a git diff — 'ui-diff' is the frontend's own code artifact. */
 const CODE_ARTIFACTS: ReadonlySet<ArtifactType> = new Set<ArtifactType>(['diff', 'ui-diff', 'rework']);
@@ -205,7 +214,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     return failRun(
       runId,
       emit,
-      `Workspace "${workspacePath}" is not usable as a git repository: ${errorMessage(err)}`,
+      `작업 폴더를 git 저장소로 쓸 수 없어요 (${workspacePath}) · ${errorMessage(err)}`,
     );
   }
 
@@ -218,7 +227,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     const baseline = gitCheckpoint(workspacePath, '[aiteam] baseline — 실행 전 기존 변경 보존');
     if (baseline.committed) headSha = gitHeadSha(workspacePath);
   } catch (err) {
-    return failRun(runId, emit, `Could not preserve pre-existing changes: ${errorMessage(err)}`);
+    return failRun(runId, emit, `작업 전에 폴더에 있던 변경을 따로 저장하지 못했어요 · ${errorMessage(err)}`);
   }
 
   const difficultyPreset = buildDifficultyPreset(preset);
@@ -309,7 +318,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     const stageDef = stages[stageIndex];
     const agent = loadAgentDefinition(stageDef.stage);
     if (!agent) {
-      return failRun(runId, emit, `No agent definition found for stage "${stageDef.stage}"`);
+      return failRun(runId, emit, `${stageKo(stageDef.stage)} 설정 파일(.claude/agents)을 찾지 못했어요`);
     }
 
     // Already completed in a prior (pre-pause) invocation — skip without
@@ -342,7 +351,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     // an in-flight agentic session — the next stage just doesn't start.
     const quotaNow = getQuotaState();
     if (quotaNow.sleeping && quotaNow.activeRunId !== runId) {
-      const reason = 'Paused: another workspace hit the account-wide Claude rate limit mid-run';
+      const reason = '다른 작업이 사용량 한도에 걸려서 같이 쉬는 중이에요 — 한도가 풀리면 이어서 해요';
       updateRunStatus(runId, 'paused');
       updateRunLastPauseReason(runId, reason);
       emit({ type: 'run-halted', runId, reason, haltedAt: new Date().toISOString() });
@@ -530,12 +539,22 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
       result.usage.outputTokens +
       result.usage.cacheReadTokens +
       result.usage.cacheWriteTokens;
+    // Cache reads are discounted for this check only. Every turn of a session
+    // re-reads its whole context from cache, so a long, honest implementation
+    // stage piles them up by the million — a real opus backend stage hit
+    // ~2.4M that way while doing exactly its job. A stage stuck in a loop shows
+    // up in *fresh* tokens: new file contents read, new output written.
+    const runawayTokens =
+      result.usage.inputTokens +
+      result.usage.outputTokens +
+      result.usage.cacheWriteTokens +
+      Math.round(result.usage.cacheReadTokens * RUNAWAY_CACHE_READ_WEIGHT);
 
     if (
       !result.cancelled &&
       afterUsageRun &&
       afterUsageRun.tokenBudget > 0 &&
-      stageTokens > afterUsageRun.tokenBudget * RUNAWAY_BUDGET_MULTIPLIER
+      runawayTokens > afterUsageRun.tokenBudget * RUNAWAY_BUDGET_MULTIPLIER
     ) {
       gitCheckpoint(workspacePath, `[wip] ${stageDef.stage} (stopped: over budget)`);
       emit({
@@ -549,7 +568,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
       return failRun(
         runId,
         emit,
-        `"${stageDef.stage}" 단계가 혼자 ${stageTokens.toLocaleString()} 토큰을 썼어요 — ` +
+        `${stageKo(stageDef.stage)}(${stageDef.stage}) 차례가 혼자 ${stageTokens.toLocaleString()} 토큰을 썼어요 — ` +
           `예산 ${afterUsageRun.tokenBudget.toLocaleString()}의 ${RUNAWAY_BUDGET_MULTIPLIER}배가 넘습니다. ` +
           `같은 파일을 반복해서 읽는 등 갇힌 것으로 보고 멈췄어요 ` +
           `(이 작업 전체 누적 ${afterUsageRun.tokensUsed.toLocaleString()}).`,
@@ -571,7 +590,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
         status: 'failed',
         completedAt: new Date().toISOString(),
       });
-      const reason = `Cancelled by owner during stage "${stageDef.stage}"`;
+      const reason = `${stageKo(stageDef.stage)} 차례에서 취소했어요`;
       updateRunStatus(runId, 'cancelled');
       updateRunLastPauseReason(runId, reason);
       emit({ type: 'run-completed', runId, status: 'cancelled', completedAt: new Date().toISOString() });
@@ -590,7 +609,9 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
         status: 'failed',
         completedAt: new Date().toISOString(),
       });
-      const reason = `Stage "${stageDef.stage}" hit an authentication error (${result.errorDetail ?? 'no detail'}) — check CLAUDE_CODE_OAUTH_TOKEN`;
+      const reason =
+        `로그인이 풀려서 멈췄어요 (${stageKo(stageDef.stage)} 차례) — ` +
+        `터미널에서 claude setup-token으로 새 열쇠를 받아 .env에 넣어주세요 · ${result.errorDetail ?? '상세 없음'}`;
       failRun(runId, emit, reason);
       return { runId, status: 'failed', authError: true, reason };
     }
@@ -611,13 +632,13 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
       emit({
         type: 'run-halted',
         runId,
-        reason: `Rate limited during stage "${stageDef.stage}" (${result.rateLimit.status})`,
+        reason: `사용량 한도에 걸렸어요 (${stageKo(stageDef.stage)} 차례)`,
         haltedAt: new Date().toISOString(),
         resetsAt,
       });
       // 'paused' is a real persisted RunStatus as of M7 (previously mapped to
       // 'halted' as a workaround before it existed) — see shared/src/run.ts.
-      const reason = `Rate limited during stage "${stageDef.stage}"`;
+      const reason = `사용량 한도에 걸려 쉬는 중이에요 (${stageKo(stageDef.stage)} 차례) — 한도가 풀리면 이어서 해요`;
       updateRunStatus(runId, 'paused');
       updateRunLastPauseReason(runId, reason);
       return { runId, status: 'paused', resetsAt, reason };
@@ -638,7 +659,9 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
         status: 'failed',
         completedAt: new Date().toISOString(),
       });
-      const reason = `Connection lost during stage "${stageDef.stage}" (${result.errorDetail ?? 'no detail'})`;
+      const reason =
+        `연결이 끊겨서 멈췄어요 (${stageKo(stageDef.stage)} 차례) — 잠시 뒤 저절로 다시 시도해요 · ` +
+        `${result.errorDetail ?? '상세 없음'}`;
       emit({ type: 'run-halted', runId, reason, haltedAt: new Date().toISOString() });
       updateRunStatus(runId, 'paused');
       updateRunLastPauseReason(runId, reason);
@@ -666,7 +689,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
       return failRun(
         runId,
         emit,
-        `Stage "${stageDef.stage}" failed (${result.errorDetail ?? 'unknown error'})`,
+        `${stageKo(stageDef.stage)} 차례에서 오류가 나서 멈췄어요 · ${result.errorDetail ?? '원인 불명'}`,
       );
     }
 
@@ -677,10 +700,16 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     headSha = afterSha;
 
     const softNote = softStop ? '\n\n(턴 제한에 도달해 여기까지 진행했어요)' : '';
+    // The closing report, not the narration in front of it: "먼저 파일을
+    // 읽겠습니다…" used to fill the whole summary, so the next stage was told
+    // what the engineer *started* doing and never what they did.
+    const report = result.report || result.text;
     const payload: unknown =
       CODE_ARTIFACTS.has(stageDef.produces)
         ? ({
-            summary: (result.text ? truncate(result.text) : `${filesChanged.length} file(s) changed`) + softNote,
+            summary:
+              (report ? truncate(report, CODE_REPORT_MAX_CHARS) : `파일 ${filesChanged.length}개를 고쳤어요`) +
+              softNote,
             baseSha,
             commitSha: afterSha,
             filesChanged,
@@ -691,7 +720,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
             // their TEXT is the whole deliverable — store it at the per-type
             // cap, not the terse default (see context.summaryCapFor).
             summary:
-              truncate(result.text, summaryCapFor(stageDef.produces)) +
+              truncate(report, summaryCapFor(stageDef.produces)) +
               (filesChanged.length > 0 ? `\n\n(Workspace files touched: ${filesChanged.join(', ')})` : '') +
               softNote,
           };
@@ -787,7 +816,9 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
   const verdict: RunPipelineResult['verdict'] =
     finalReview && verdictNeedsRework(finalReview) ? 'rejected' : 'approved';
   if (verdict === 'rejected') {
-    updateRunLastPauseReason(runId, `팀장이 수정을 요구했어요 — ${truncate(finalReview, 300)}`);
+    // The complaint, not the review: the whole thing used to be pasted in and
+    // the actual problem sat past the cut-off (see shared/text.verdictGist).
+    updateRunLastPauseReason(runId, `팀장이 수정을 요구했어요 — ${verdictGist(finalReview) || truncate(finalReview, 180)}`);
   }
 
   return { runId, status: 'completed', verdict };
@@ -824,14 +855,38 @@ async function publishIfApproved(params: {
     return;
   }
 
+  await publishRun({ runId, task, workspacePath, reviewText });
+}
+
+/**
+ * Pushes a run's result to an `aiteam/...` branch and opens the PR. Returns
+ * the PR url, or null when there is nowhere to publish (no token, no GitHub
+ * origin). Throws on a push/API failure.
+ *
+ * Split out of publishIfApproved (M46) so a 봐주세요 task the owner accepts
+ * as-is can be published too — the owner's "괜찮아요" is the approval there.
+ *
+ * `commit` pins what gets published: by the time the owner accepts, a later
+ * task in the same folder may have committed on top, and pushing HEAD would
+ * smuggle that work into this run's PR.
+ */
+export async function publishRun(params: {
+  runId: string;
+  task: string;
+  workspacePath: string;
+  reviewText: string;
+  commit?: string;
+  acceptedByOwner?: boolean;
+}): Promise<string | null> {
+  const { runId, task, workspacePath, reviewText, commit, acceptedByOwner } = params;
   const ref = parseOrigin(workspacePath);
-  if (!ref) return; // no GitHub remote — nothing to push to
+  if (!ref) return null; // no GitHub remote — nothing to push to
   const token = getGithubToken();
-  if (!token) return;
+  if (!token) return null;
 
   const title = task.split('\n')[0].slice(0, 60);
   const branch = branchNameFor(title, runId);
-  pushBranch(workspacePath, ref, branch, token);
+  pushBranch(workspacePath, ref, branch, token, commit);
 
   const base = await getDefaultBranch(ref, token);
   const body = [
@@ -839,6 +894,9 @@ async function publishIfApproved(params: {
     '',
     `**작업**: ${task.split('\n')[0]}`,
     '',
+    ...(acceptedByOwner
+      ? ['> 팀장은 수정을 요구했지만, 오너가 확인하고 이대로 받아들였어요.', '']
+      : []),
     '### 테크리드 리뷰',
     truncate(reviewText, 1500),
     '',
@@ -849,6 +907,7 @@ async function publishIfApproved(params: {
   const pr = await createPullRequest(ref, token, { head: branch, base, title: `[AI팀] ${title}`, body });
   updateRunPr(runId, { number: pr.number, url: pr.url, branch });
   console.log(`[pipeline] PR 생성 완료: ${pr.url}`);
+  return pr.url;
 }
 
 function errorMessage(err: unknown): string {

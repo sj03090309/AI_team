@@ -19,4 +19,11 @@ export interface QuotaState {
   /** Consecutive times a rate limit was hit without a usable resetsAt — drives the exponential backoff fallback. Resets to 0 on a clean stage completion. */
   consecutiveFailures: number;
   updatedAt: string;
+  /**
+   * Set when the scheduler stopped because the login token stopped working
+   * (M46). Only GET /api/quota fills this in — it is process state, not a
+   * column — so a dashboard opened after the fact can still say why nothing
+   * is moving.
+   */
+  authHalt?: { message: string; at: string } | null;
 }
