@@ -537,7 +537,7 @@ bash scripts/install-service.sh uninstall  # 완전 제거
 어느 쪽이든 끝난 단계는 건너뛰고 다음부터 재개합니다.
 
 ```bash
-pnpm test        # 216개
+pnpm test        # 218개
 pnpm typecheck
 ```
 

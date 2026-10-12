@@ -648,7 +648,11 @@ export function registerHttpRoutes(app: FastifyInstance): void {
     const run = task.runId ? getRun(task.runId) : undefined;
     if (run && !run.prNumber && githubEnabled()) {
       const artifacts = listArtifactsByRun(run.id);
-      const code = [...artifacts].reverse().find((a) => CODE_ARTIFACT_TYPES.has(a.type));
+      // The newest code stage that actually changed something — an empty one
+      // would publish the folder's existing tip as a duplicate PR.
+      const code = [...artifacts]
+        .reverse()
+        .find((a) => CODE_ARTIFACT_TYPES.has(a.type) && ((a.payload as DiffPayload).filesChanged?.length ?? 0) > 0);
       const review = [...artifacts].reverse().find((a) => a.type === 'review');
       const commit = (code?.payload as DiffPayload | undefined)?.commitSha;
       if (code && commit) {

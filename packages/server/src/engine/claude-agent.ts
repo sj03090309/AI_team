@@ -484,7 +484,11 @@ function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
     process.env.AITEAM_TEST_BIG_DIFF === '1'
       ? Array.from({ length: 40 }, (_, i) => `line ${i} of fake ${params.stage}`).join('\n')
       : `[fake ${params.stage}] ${params.promptText.slice(0, 40)}`;
-  writeFileSync(join(params.cwd, `${params.stage}.txt`), `${body}\n`);
+  // M48: AITEAM_TEST_NOOP_STAGE makes the named stage change nothing — the
+  // "already done" case, where an engineer finds the work in place.
+  if (process.env.AITEAM_TEST_NOOP_STAGE !== params.stage) {
+    writeFileSync(join(params.cwd, `${params.stage}.txt`), `${body}\n`);
+  }
 
   // M12: AITEAM_TEST_HUGE_USAGE_STAGE reports a large token count on the
   // named stage only, so the runaway-budget check in pipeline.ts can be

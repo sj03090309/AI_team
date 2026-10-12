@@ -422,7 +422,16 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
         .join('\n')
         .split('\n')
         .filter((l) => /^\+(?!\+\+)|^-(?!--)/.test(l)).length;
-      if (codeParents.length > 0 && changedLines > 0 && changedLines <= SMALL_DIFF_AUTO_APPROVE_LINES) {
+      const smallDiff = codeParents.length > 0 && changedLines > 0 && changedLines <= SMALL_DIFF_AUTO_APPROVE_LINES;
+      // No code changed at all — the engineer found the work already done, or
+      // decided nothing was needed. A security review of an empty diff has
+      // nothing to attack: one real run spent ~163k tokens on exactly that.
+      // QA and the tech lead still run, because "it was already done" is a
+      // claim someone should check — and in that run the lead did, by reading
+      // the git history.
+      const emptyDiffSecurity =
+        stageDef.produces === 'security-review' && codeParents.length > 0 && changedLines === 0;
+      if (smallDiff || emptyDiffSecurity) {
         const artifactId = randomUUID();
         const skipped =
           stageDef.produces === 'review'
@@ -431,7 +440,9 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
               ? '보안 점검'
               : 'QA';
         const payload = {
-          summary: `자동 승인: 변경이 ${changedLines}줄로 작아 ${skipped} 세션을 생략했어요 (토큰 절약). git 커밋에서 직접 확인 가능.`,
+          summary: emptyDiffSecurity
+            ? `자동 통과: 바뀐 코드가 없어 ${skipped} 세션을 생략했어요 (토큰 절약).`
+            : `자동 승인: 변경이 ${changedLines}줄로 작아 ${skipped} 세션을 생략했어요 (토큰 절약). git 커밋에서 직접 확인 가능.`,
         };
         const artifact = insertArtifact({
           id: artifactId,
@@ -846,8 +857,10 @@ async function publishIfApproved(params: {
   const { runId, task, workspacePath, artifactsByType } = params;
   if (!githubEnabled()) return;
 
-  const hasCode = [...CODE_ARTIFACTS].some((t) => artifactsByType.has(t));
-  if (!hasCode) return;
+  if (!runChangedFiles(artifactsByType)) {
+    console.log('[pipeline] 바뀐 파일이 없어 PR을 만들지 않았어요');
+    return;
+  }
 
   const reviewText = (artifactsByType.get('review')?.payload as { summary?: string } | undefined)?.summary ?? '';
   const approved = /승인/.test(reviewText) && !verdictNeedsRework(reviewText);
@@ -857,6 +870,20 @@ async function publishIfApproved(params: {
   }
 
   await publishRun({ runId, task, workspacePath, reviewText });
+}
+
+/**
+ * Whether any code stage of this run actually changed a file.
+ *
+ * Having a code artifact is not enough: an engineer who finds the work already
+ * done still produces one, with no files in it. Publishing that pushed the
+ * folder's existing tip as a "new" PR — a duplicate of whatever earlier PR was
+ * still open (one real case opened PR #4 identical to the unmerged #3).
+ */
+export function runChangedFiles(artifactsByType: Map<ArtifactType, { payload: unknown }>): boolean {
+  return [...CODE_ARTIFACTS].some(
+    (t) => ((artifactsByType.get(t)?.payload as DiffPayload | undefined)?.filesChanged?.length ?? 0) > 0,
+  );
 }
 
 /**
