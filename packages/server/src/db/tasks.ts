@@ -153,6 +153,12 @@ export function getTaskByRunId(runId: string): Task | undefined {
  * that other queued work shares the folder (follow-up tasks always do), and to
  * clear those rows once the folder is gone.
  */
+/** When the queue last changed at all — newest task updatedAt, or null when there are no tasks. */
+export function lastTaskActivityAt(): string | null {
+  const row = getDb().prepare('SELECT MAX(updated_at) AS at FROM tasks').get() as { at: string | null };
+  return row.at;
+}
+
 export function listTasksByWorkspace(workspacePath: string): Task[] {
   const rows = getDb()
     .prepare('SELECT * FROM tasks WHERE workspace_path = ? ORDER BY position ASC')

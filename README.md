@@ -342,6 +342,9 @@ DB를 읽어 씁니다.
 
 일이 있으면 공부는 무조건 뒤로 밀립니다. 큐에 하나라도 남아 있으면 시작하지
 않고, 기본 6시간에 한 번씩만 짧게 돕니다 (`STUDY_INTERVAL_HOURS`, `AITEAM_STUDY=0`으로 끔).
+**마지막으로 일을 맡긴 지 7일이 지나면 공부도 쉽니다**(`STUDY_DORMANT_DAYS`) —
+공부는 다음 작업을 위한 건데, 사용량 창은 내가 직접 쓰는 Claude Code와 같이
+쓰거든요. 두 달 동안 새 작업 없이 하루 네 번씩 공부만 하던 걸 막은 거예요.
 
 > 공부 재료는 **모델이 이미 아는 지식**입니다. 무인 세션은 웹 접근이 막혀 있어요
 > (`WebFetch`/`WebSearch` 금지, `curl`도 차단) — 열어주면 에이전트가 읽은 웹페이지가
@@ -534,7 +537,7 @@ bash scripts/install-service.sh uninstall  # 완전 제거
 어느 쪽이든 끝난 단계는 건너뛰고 다음부터 재개합니다.
 
 ```bash
-pnpm test        # 212개
+pnpm test        # 216개
 pnpm typecheck
 ```
 

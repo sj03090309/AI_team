@@ -2,7 +2,7 @@ import type { Task, TaskStatus, WsEvent } from '@aiteam/shared';
 import { config } from '../config.js';
 import { getQuotaState, rolloverWindowIfElapsed, updateQuotaState } from '../db/quota.js';
 import { listRuns, updateRunStatus } from '../db/runs.js';
-import { findNextTask, listTasks, updateTask } from '../db/tasks.js';
+import { findNextTask, lastTaskActivityAt, listTasks, updateTask } from '../db/tasks.js';
 import { notifyDesktop } from '../notify/desktop.js';
 import { pickRoleToStudy, studyRole } from '../study/index.js';
 import { scoutForIdeas } from '../scout/index.js';
@@ -212,6 +212,7 @@ function maybeStudy(): void {
   // Anything at all waiting in the queue means the team is not idle.
   if (findNextTask()) return;
   if (Date.now() - lastStudyAt < config.studyIntervalMs) return;
+  if (ownerDormant()) return;
 
   const role = pickRoleToStudy();
   if (!role) return;
@@ -219,6 +220,15 @@ function maybeStudy(): void {
   studying = true;
   lastStudyAt = Date.now();
   void runStudy(role);
+}
+
+/**
+ * Nobody has used the queue lately — see config.studyDormantMs. An install
+ * with no tasks at all counts too: there is no next task to study for yet.
+ */
+function ownerDormant(now = Date.now()): boolean {
+  const last = lastTaskActivityAt();
+  return last == null || now - new Date(last).getTime() > config.studyDormantMs;
 }
 
 /**

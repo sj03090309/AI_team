@@ -139,6 +139,16 @@ export const config = {
    */
   studyIntervalMs: requireEnvNumber('STUDY_INTERVAL_HOURS', 6) * 60 * 60_000,
   /**
+   * Stop studying once nobody has touched the queue for this long (M47).
+   *
+   * Studying exists to make the *next* task better, and it spends the same
+   * usage window as the owner's own Claude Code sessions. One real install
+   * went two months without a single new task and studied four times a day
+   * the whole time — 160 sessions that nothing ever read. The first task the
+   * owner queues brings it back.
+   */
+  studyDormantMs: requireEnvNumber('STUDY_DORMANT_DAYS', 7) * 24 * 60 * 60_000,
+  /**
    * Idea scouting (M26, see scout/index.ts). On by default: a team with an
    * empty queue is worth nothing, and running out of ideas is the thing that
    * empties it. Off with AITEAM_SCOUT=0 — this is the only feature in the

@@ -205,6 +205,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     tokenBudget: run.tokenBudget,
     costBudgetUsd: run.costBudgetUsd,
     createdAt: run.createdAt,
+    stages: preset.stages.map((s) => s.stage),
   });
 
   let headSha: string;

@@ -103,6 +103,14 @@ export async function createTask(input: CreateTaskInput): Promise<Task> {
   return (await res.json()) as Task;
 }
 
+/** What the queue shows about a task's run — its PR and why it stopped (M47). */
+export interface RunBrief {
+  prNumber: number | null;
+  prUrl: string | null;
+  prMergedAt: string | null;
+  lastPauseReason: string | null;
+}
+
 export interface TaskListResult {
   tasks: Task[];
   /**
@@ -110,14 +118,20 @@ export interface TaskListResult {
    * folder failed (M17) — derived server-side, see db/tasks.listBlockedTaskIds.
    */
   blockedTaskIds: string[];
+  /** Keyed by runId. Comes with the list so the queue needn't fetch each run. */
+  runs: Record<string, RunBrief>;
 }
 
 /** GET /api/tasks — ordered by priority desc, then insertion order (same as the scheduler). */
 export async function getTasks(): Promise<TaskListResult> {
   const res = await fetch(`${API_BASE}/tasks`);
   if (!res.ok) throw new Error(`Failed to fetch tasks (HTTP ${res.status})`);
-  const body = (await res.json()) as { tasks: Task[]; blockedTaskIds?: string[] };
-  return { tasks: body.tasks, blockedTaskIds: body.blockedTaskIds ?? [] };
+  const body = (await res.json()) as {
+    tasks: Task[];
+    blockedTaskIds?: string[];
+    runs?: Record<string, RunBrief>;
+  };
+  return { tasks: body.tasks, blockedTaskIds: body.blockedTaskIds ?? [], runs: body.runs ?? {} };
 }
 
 /**
@@ -495,26 +509,6 @@ export async function deleteWorkspace(taskId: string, confirm: string): Promise<
 }
 
 // --- GitHub PR: 자동 생성된 PR을 한 번에 머지 ---
-
-export interface RunPr {
-  prNumber: number | null;
-  prUrl: string | null;
-  prBranch: string | null;
-  /** Set once the owner landed it — the queue shows "반영됨" instead of the button. */
-  prMergedAt: string | null;
-}
-
-/** GET /api/runs/:id — PR 정보만 뽑아 쓰기 위한 얇은 래퍼. */
-export async function getRunPr(runId: string): Promise<RunPr | null> {
-  const run = await getRun(runId);
-  if (!run) return null;
-  return {
-    prNumber: run.prNumber,
-    prUrl: run.prUrl,
-    prBranch: run.prBranch,
-    prMergedAt: run.prMergedAt,
-  };
-}
 
 /** POST /api/runs/:id/merge — PR 머지 (원클릭 "반영하기"). 머지 커밋 우선, 저장소가 막으면 다른 방식. */
 export async function mergeRunPr(runId: string): Promise<void> {

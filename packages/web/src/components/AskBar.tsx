@@ -12,6 +12,7 @@ import { useRunStore, type AskEntry } from '../store/runStore';
 // per message, and each hook call is another store subscription re-running the
 // same selector over the task list on every change (M31).
 import { AssistantCore, type CoreState } from './AssistantCore';
+import { Markdown } from './Markdown';
 
 /**
  * Talking to the assistant.
@@ -182,12 +183,14 @@ export function AskMessage({ entry, coreState }: { entry: AskEntry; coreState: C
             here would make the assistant look like a tenth teammate, which is
             the one thing it is not. */}
         <div className={`jarvis-say mt-1.5 ${entry.pending ? 'jarvis-thinking' : ''}`}>
-          <p
-            className="whitespace-pre-wrap break-words text-[13.5px] leading-relaxed"
+          {/* Rendered like the team's reports (M47) — answers come back with
+              **bold** and lists, which printed as literal asterisks. */}
+          <div
+            className="break-words text-[13.5px] leading-relaxed"
             style={{ color: entry.pending ? 'var(--text-3)' : 'var(--text-2)' }}
           >
-            {entry.text}
-          </p>
+            {entry.pending ? entry.text : <Markdown text={entry.text} />}
+          </div>
 
           {/* Proposals. Each shows what it will do *before* it is clicked —
               see ProposalCard. Once it has happened it stops being a button. */}

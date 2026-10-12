@@ -143,3 +143,21 @@ test('반려 사유는 리뷰 전문이 아니라 지적 사항만 남긴다', (
     'gh repo sync는 pull 방향이라 push가 되지 않는다.',
   );
 });
+
+test('작업 목록에 각 실행의 PR·멈춘 이유가 함께 온다 (작업마다 따로 묻지 않게)', async () => {
+  const { createRun } = await import('../src/orchestrator/pipeline.js');
+  const { resolvePreset } = await import('../src/presets/index.js');
+  const { updateRunLastPauseReason, updateRunPr } = await import('../src/db/runs.js');
+
+  const task = insertTask({ id: randomUUID(), prompt: '요약 동봉', preset: 'auto', workspacePath: initWorkspace() });
+  const run = createRun({ task: '요약 동봉', preset: resolvePreset('build-fix')!, tokenBudget: 1000 });
+  updateTask(task.id, { runId: run.id, status: 'failed' });
+  updateRunLastPauseReason(run.id, '테스트 담당 차례에서 오류가 나서 멈췄어요');
+  updateRunPr(run.id, { number: 7, url: 'https://example.invalid/pr/7', branch: 'aiteam/x' });
+
+  const res = await app.inject({ method: 'GET', url: '/api/tasks' });
+  const brief = res.json().runs[run.id];
+  assert.equal(brief.prNumber, 7);
+  assert.equal(brief.lastPauseReason, '테스트 담당 차례에서 오류가 나서 멈췄어요');
+  assert.equal(brief.prMergedAt, null);
+});

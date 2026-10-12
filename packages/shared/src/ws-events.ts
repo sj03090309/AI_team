@@ -12,6 +12,13 @@ export const runStartedEventSchema = z.object({
   tokenBudget: z.number(),
   costBudgetUsd: z.number(),
   createdAt: z.string(),
+  /**
+   * The stages this run will go through, in order (M47). 'auto' runs compose
+   * their pipeline per task, so the dashboard can't look the list up by
+   * preset name — without this the progress bar only ever counted the stages
+   * it had already seen, and read "3/3" on a run with four still to go.
+   */
+  stages: z.array(z.string()).optional(),
 });
 export type RunStartedEvent = z.infer<typeof runStartedEventSchema>;
 

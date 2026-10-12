@@ -7,9 +7,12 @@ import {
   getQuota,
   getRun,
   getTasks,
+  previewPlan,
   type AskTurn,
   type AssistantAction,
   type PresetSummary,
+  type RunBrief,
+  type TaskListResult,
 } from '../api/client';
 import { roleKo, withParticle } from '../agents';
 import { notify } from '../notifications';
@@ -75,6 +78,8 @@ interface RunStoreState {
    * folder failed (M17). Derived server-side and refetched with the list.
    */
   blockedTaskIds: Set<string>;
+  /** Each task's run as the queue needs it — PR and stop reason — keyed by runId (M47). */
+  runBriefs: Record<string, RunBrief>;
   /**
    * The owner's own conversation with the assistant (M19). Kept in the store
    * so it merges into the team chat chronologically — one surface where the
@@ -211,7 +216,13 @@ function quotaPatch(quota: QuotaState): Pick<RunStoreState, 'quota' | 'authError
  * already produced is a finished stage, and run.currentStage is the one in
  * progress.
  */
-function stagesForRun(run: Run, artifacts: Artifact[], presets: PresetSummary[]): StageState[] {
+function stagesForRun(
+  run: Run,
+  artifacts: Artifact[],
+  presets: PresetSummary[],
+  /** The stage list an 'auto' run was composed with, when it could be worked out. */
+  planned: string[] | null = null,
+): StageState[] {
   const preset = presets.find((p) => p.name === run.preset);
   if (preset) {
     return preset.stages.map((s) => {
@@ -221,9 +232,26 @@ function stagesForRun(run: Run, artifacts: Artifact[], presets: PresetSummary[])
     });
   }
   const byStage = new Map<string, StageUiStatus>();
+  // Planned stages first, so the not-yet-started ones count toward the total —
+  // otherwise a refresh mid-run showed "3/3" on a run with four stages to go.
+  for (const stage of planned ?? []) byStage.set(stage, 'pending');
   for (const a of artifacts) byStage.set(a.producedBy, 'done');
   if (run.currentStage && run.status === 'running') byStage.set(run.currentStage, 'running');
   return [...byStage].map(([stage, status]) => ({ stage, agent: stage, status }));
+}
+
+/**
+ * The stage list an 'auto' run was built from. The scheduler composes it from
+ * the task text with a deterministic planner, so asking the same planner gives
+ * the same list. Null for named presets (already known) or when it can't say.
+ */
+async function plannedStagesFor(run: Run, presets: PresetSummary[]): Promise<string[] | null> {
+  if (presets.some((p) => p.name === run.preset) || !run.preset.startsWith('auto')) return null;
+  try {
+    return (await previewPlan(run.task)).stages;
+  } catch {
+    return null;
+  }
 }
 
 function toCurrentRun(run: Run): CurrentRun {
@@ -291,14 +319,21 @@ function sameTaskList(a: Task[], b: Task[]): boolean {
 /** Replaces `tasks` only when something the UI shows actually differs. */
 function setTasksIfChanged(
   set: (fn: (state: RunStoreState) => Partial<RunStoreState>) => void,
-  result: { tasks: Task[]; blockedTaskIds: string[] },
+  result: TaskListResult,
 ): void {
   set((st) => {
     const blockedChanged =
       st.blockedTaskIds.size !== result.blockedTaskIds.length ||
       result.blockedTaskIds.some((id) => !st.blockedTaskIds.has(id));
-    if (sameTaskList(st.tasks, result.tasks) && !blockedChanged) return {};
-    return { tasks: result.tasks, blockedTaskIds: new Set(result.blockedTaskIds) };
+    // A merge changes the run, not the task row, so it has to be compared too.
+    // The map is a handful of short fields per finished task — cheap to compare.
+    const runsChanged = JSON.stringify(st.runBriefs) !== JSON.stringify(result.runs);
+    if (sameTaskList(st.tasks, result.tasks) && !blockedChanged && !runsChanged) return {};
+    return {
+      tasks: result.tasks,
+      blockedTaskIds: new Set(result.blockedTaskIds),
+      ...(runsChanged ? { runBriefs: result.runs } : {}),
+    };
   });
 }
 
@@ -420,6 +455,7 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
   studyTick: 0,
   backlogTick: 0,
   blockedTaskIds: new Set(),
+  runBriefs: {},
   askLog: loadAskLog(),
   askDraft: null,
 
@@ -504,9 +540,10 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
   viewRun: async (runId: string) => {
     const [run, artifacts] = await Promise.all([getRun(runId), getArtifacts(runId)]);
     if (!run) return;
+    const planned = await plannedStagesFor(run, get().presets);
     set({
       currentRun: toCurrentRun(run),
-      stages: stagesForRun(run, artifacts, get().presets),
+      stages: stagesForRun(run, artifacts, get().presets, planned),
       artifacts,
       viewedRunId: runId,
       haltReason: null,
@@ -537,6 +574,7 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
         presets,
         tasks,
         blockedTaskIds: new Set(taskList.blockedTaskIds),
+        runBriefs: taskList.runs,
         ...quotaPatch(quota),
         hydrated: true,
       });
@@ -559,8 +597,8 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
 
     const run = await getRun(runId);
     if (!run) return;
-    const artifacts = await getArtifacts(runId);
-    const stages = stagesForRun(run, artifacts, presets);
+    const [artifacts, planned] = await Promise.all([getArtifacts(runId), plannedStagesFor(run, presets)]);
+    const stages = stagesForRun(run, artifacts, presets, planned);
 
     // The activity feed is live-only (WS has no replay), so a refresh would
     // show it empty. Seed a short summary of the current state so the "진행
@@ -664,11 +702,26 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
           },
           // Live work takes the view back from whatever old record was open.
           viewedRunId: null,
-          stages: stagesForPreset(get().presets, event.preset),
+          stages:
+            event.stages?.map((stage) => ({ stage, agent: stage, status: 'pending' as const })) ??
+            stagesForPreset(get().presets, event.preset),
           artifacts: [],
           selectedArtifactId: null,
           haltReason: null,
         });
+        // A run resuming after a rate limit starts with run-started too, but
+        // its earlier hand-offs are already on record — they used to vanish
+        // from the chat until the next stage finished. Fetch them back.
+        getArtifacts(event.runId)
+          .then((artifacts) => {
+            if (get().currentRun?.id !== event.runId || artifacts.length === 0) return;
+            const done = new Set(artifacts.map((a) => a.producedBy));
+            set((st) => ({
+              artifacts,
+              stages: st.stages.map((s) => (s.status === 'pending' && done.has(s.stage) ? { ...s, status: 'done' } : s)),
+            }));
+          })
+          .catch(() => {});
         break;
       }
 

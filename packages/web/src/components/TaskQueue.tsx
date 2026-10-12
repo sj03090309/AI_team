@@ -6,12 +6,9 @@ import {
   createFollowUp,
   createTask,
   createTasksBatch,
-  getRun,
-  getRunPr,
   mergeRunPr,
   patchTask,
   retryTask,
-  type RunPr,
   getWorkspaces,
   previewPlan,
   removeTask,
@@ -161,67 +158,19 @@ export function TaskQueue() {
   const [accepting, setAccepting] = useState<string | null>(null);
   /** A one-off note after an action that succeeded with something to say (e.g. the PR it opened). */
   const [notice, setNotice] = useState<string | null>(null);
+  // Said once, then out of the way — it sits above the form, not on the row.
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(null), 8000);
+    return () => clearTimeout(t);
+  }, [notice]);
 
-  // PR 정보: 완료된 작업만, runId 기준으로 한 번씩 조회한다.
-  const [prs, setPrs] = useState<Record<string, RunPr>>({});
+  // PR and stop reason for every task's run arrive with the task list itself
+  // (M47) — this used to be one GET /api/runs/:id per finished task, plus one
+  // per stopped task, re-asked whenever a stopped task changed.
+  const runBriefs = useRunStore((s) => s.runBriefs);
+  /** runId whose "이대로 반영하기" is in flight. */
   const [merging, setMerging] = useState<string | null>(null);
-  /**
-   * Which runs have already been asked about. A ref, not `prs`, for two
-   * reasons: `prs` in the dep array re-ran this whole loop on every single
-   * resolution (N fetches settling meant N sweeps), and a run whose GET fails
-   * never lands in `prs` at all — so it was re-requested on every task-list
-   * refetch, which is every WebSocket event, forever.
-   */
-  const prAsked = useRef<Set<string>>(new Set());
-  useEffect(() => {
-    for (const t of tasks) {
-      if (t.status !== 'completed' || !t.runId) continue;
-      const rid = t.runId;
-      if (prAsked.current.has(rid)) continue;
-      prAsked.current.add(rid);
-      getRunPr(rid)
-        .then((pr) => pr && setPrs((prev) => ({ ...prev, [rid]: pr })))
-        .catch(() => {
-          // Let a transient failure be retried on the next list change.
-          prAsked.current.delete(rid);
-        });
-    }
-  }, [tasks]);
-
-  /**
-   * Why a stuck task is stuck (M12) — a stopped/failed/cancelled task's
-   * `runs.lastPauseReason`, fetched per task. Diagnosing a multi-day stall
-   * used to mean reading raw server logs directly; this is that same
-   * information surfaced on the row.
-   *
-   * Cache key includes `updatedAt`, not just runId: unlike a finished task's
-   * PR (which never changes once set), the SAME run can pause again for a
-   * DIFFERENT reason after a resume — the task's updatedAt timestamp moving
-   * is exactly the signal that the cached reason might now be stale.
-   */
-  const [reasons, setReasons] = useState<Record<string, string | null>>({});
-  const reasonAsked = useRef<Set<string>>(new Set());
-  useEffect(() => {
-    for (const t of tasks) {
-      if (!t.runId) continue;
-      if (
-        t.status !== 'paused' &&
-        t.status !== 'failed' &&
-        t.status !== 'cancelled' &&
-        t.status !== 'needs-review'
-      )
-        continue;
-      const key = `${t.runId}:${t.updatedAt}`;
-      if (reasonAsked.current.has(key)) continue;
-      reasonAsked.current.add(key);
-      const rid = t.runId;
-      getRun(rid)
-        .then((run) => run && setReasons((prev) => ({ ...prev, [rid]: run.lastPauseReason })))
-        .catch(() => {
-          reasonAsked.current.delete(key);
-        });
-    }
-  }, [tasks]);
 
   async function handleCancel(taskId: string) {
     setError(null);
@@ -350,13 +299,8 @@ export function TaskQueue() {
     setError(null);
     try {
       await mergeRunPr(runId);
-      // Re-read the real state instead of faking it locally. This used to set
-      // prNumber to null, which looked right until the next refetch replaced
-      // it with the server's copy — where nothing had changed, because the
-      // route wrote nothing down. Now the server records the merge and this
-      // just asks it what happened (M34).
-      const fresh = await getRunPr(runId);
-      if (fresh) setPrs((prev) => ({ ...prev, [runId]: fresh }));
+      // Re-read the real state instead of faking it locally (M34): the server
+      // records the merge, and the refreshed list carries it back.
       await loadTasks();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -866,20 +810,20 @@ export function TaskQueue() {
                   )}
                 </div>
                 {/* Why a stuck task is stuck, in the agent's own words — see
-                    the `reasons` effect above. Only ever shown for a task
+                    runBriefs above. Only ever shown for a task
                     that's actually stopped, and only once there's something
                     to say (a task that's simply waiting in line has no
                     reason yet). */}
-                {task.runId && reasons[task.runId] && STOPPED.has(task.status) && (
+                {task.runId && runBriefs[task.runId]?.lastPauseReason && STOPPED.has(task.status) && (
                   <div
                     className="mt-1 flex items-start gap-1 text-[12px] leading-snug"
                     style={{ color: 'var(--warn)' }}
-                    title={reasons[task.runId] ?? undefined}
+                    title={runBriefs[task.runId]?.lastPauseReason ?? undefined}
                   >
                     <span aria-hidden="true" className="shrink-0">
                       ⚠
                     </span>
-                    <span className="line-clamp-2">{reasonForDisplay(reasons[task.runId])}</span>
+                    <span className="line-clamp-2">{reasonForDisplay(runBriefs[task.runId]?.lastPauseReason)}</span>
                   </div>
                 )}
               </div>
@@ -990,11 +934,11 @@ export function TaskQueue() {
               {/* The pipeline only ever opens a PR — landing it on the default
                   branch is this one deliberate click. "PR"/"머지"/"브랜치" are
                   the words we hide here: 확인하고, 반영한다. */}
-              {task.runId && prs[task.runId]?.prNumber && (
+              {task.runId && runBriefs[task.runId]?.prNumber && (
                 <>
                   <a
                     className="btn-ghost shrink-0"
-                    href={prs[task.runId]!.prUrl ?? '#'}
+                    href={runBriefs[task.runId]!.prUrl ?? '#'}
                     target="_blank"
                     rel="noreferrer"
                     title="새 창에서 바뀐 부분을 하나하나 볼 수 있어요"
@@ -1005,11 +949,11 @@ export function TaskQueue() {
                       It used to reappear on every refresh, because the merge
                       was recorded on GitHub and nowhere else — so the queue
                       kept asking the owner to do something already done. */}
-                  {prs[task.runId]!.prMergedAt ? (
+                  {runBriefs[task.runId]!.prMergedAt ? (
                     <span
                       className="shrink-0 self-center text-[12.5px]"
                       style={{ color: 'var(--ok)' }}
-                      title={`${new Date(prs[task.runId]!.prMergedAt!).toLocaleString('ko-KR')}에 반영했어요`}
+                      title={`${new Date(runBriefs[task.runId]!.prMergedAt!).toLocaleString('ko-KR')}에 반영했어요`}
                     >
                       ✓ 반영됨
                     </span>

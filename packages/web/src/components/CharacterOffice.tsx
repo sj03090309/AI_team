@@ -1,5 +1,9 @@
 import { memo, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { markdownToLines } from '@aiteam/shared';
 import { ROSTER, withParticle, type Persona } from '../agents';
+
+/** A hand-off older than this is history, not something to act out on load. */
+const HANDOFF_FRESH_MS = 2 * 60_000;
 import { usePageVisible } from '../usePageVisible';
 import { selectTeamState, useRunStore, type StageUiStatus, type TeamActivity } from '../store/runStore';
 import { TEAM_CHIP } from './StatusBar';
@@ -1246,13 +1250,21 @@ export function CharacterOffice() {
   const [bubble, setBubble] = useState<{ agent: string; text: string } | null>(null);
   useEffect(() => {
     if (!lastArtifact) return;
+    // Only a hand-off that just happened is acted out. On load the office is
+    // handed the most recent record — often weeks old — and used to replay its
+    // last hand-off every visit, so an idle team showed "팀장 · 대표에게
+    // 전달하러 가는 중" with a bubble from a finished job.
+    if (Date.now() - new Date(lastArtifact.createdAt).getTime() > HANDOFF_FRESH_MS) return;
     const from = lastArtifact.producedBy;
     const i = stages.findIndex((s) => s.stage === from);
     const to = i >= 0 && i + 1 < stages.length ? stages[i + 1].stage : null;
     const toPersona = ROSTER.find((p) => p.name === to);
 
     const summary = (lastArtifact.payload as { summary?: string } | null)?.summary ?? '';
-    setBubble({ agent: from, text: summary.slice(0, 40) || '결과물을 넘겨요' });
+    // First real line, markdown stripped — the raw text opened with "---" or
+    // "**승인**" and the bubble showed exactly that.
+    const first = markdownToLines(summary)[0] ?? '';
+    setBubble({ agent: from, text: first.slice(0, 40) || '결과물을 넘겨요' });
 
     if (toPersona) {
       setMovers((prev) => {

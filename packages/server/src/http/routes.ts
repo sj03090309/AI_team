@@ -19,6 +19,7 @@ import { rolloverWindowIfElapsed } from '../db/quota.js';
 import {
   findActiveRun,
   getRun,
+  getRunsByIds,
   markRunPrMerged,
   updateRunLastPauseReason,
   updateRunStatus,
@@ -58,6 +59,14 @@ import { discoverWorkspaces } from '../workspaces/discover.js';
 import { checkDeletable, folderNameOf, githubUrlOf, moveToTrash } from '../workspaces/remove.js';
 import { getAuthHalt, resumeAfterAuthFix } from '../scheduler/index.js';
 import { broadcast } from '../ws/hub.js';
+
+/** The slice of a run the queue renders — see GET /api/tasks. */
+interface RunBrief {
+  prNumber: number | null;
+  prUrl: string | null;
+  prMergedAt: string | null;
+  lastPauseReason: string | null;
+}
 
 /** Artifact types whose payload is a git diff, newest last within a run. */
 const CODE_ARTIFACT_TYPES: ReadonlySet<ArtifactType> = new Set<ArtifactType>(['diff', 'ui-diff', 'rework']);
@@ -393,7 +402,20 @@ export function registerHttpRoutes(app: FastifyInstance): void {
     // removed. Storing it would mean keeping a second copy of the truth in
     // sync with the first. See db/tasks.listBlockedTaskIds.
     const blocked = listBlockedTaskIds();
-    return { tasks: listTasks(), blockedTaskIds: [...blocked] };
+    const tasks = listTasks();
+    // What the queue shows about each task's run — its PR and why it stopped —
+    // in the same response (M47). The dashboard used to ask for every run
+    // separately, one request per finished task on every load.
+    const runs: Record<string, RunBrief> = {};
+    for (const [id, run] of getRunsByIds(tasks.map((t) => t.runId).filter((id): id is string => id != null))) {
+      runs[id] = {
+        prNumber: run.prNumber,
+        prUrl: run.prUrl,
+        prMergedAt: run.prMergedAt,
+        lastPauseReason: run.lastPauseReason,
+      };
+    }
+    return { tasks, blockedTaskIds: [...blocked], runs };
   });
 
   /**
