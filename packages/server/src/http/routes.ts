@@ -772,6 +772,11 @@ export function registerHttpRoutes(app: FastifyInstance): void {
     // way, attempting it again only produces an error the owner can't act on.
     if ((await isPullRequestMerged(ref, token, run.prNumber)) === true) {
       markRunPrMerged(id);
+      // Tidy its branch here too (M49). A PR whose commits landed through
+      // another PR is marked merged by GitHub itself, and this path used to
+      // return before the cleanup below — so those aiteam/... branches stayed
+      // on the remote forever.
+      if (run.prBranch) await deleteBranch(ref, token, run.prBranch);
       return { merged: true, alreadyMerged: true, prUrl: run.prUrl };
     }
 
