@@ -224,6 +224,75 @@ status() {
   return 0
 }
 
+# ── 밤새 맡기기 전에 점검 ───────────────────────────────────────────────────
+# 무인으로 도는 프로그램이라, 문제는 대개 아침에야 드러난다. 그 전에 한 번에
+# 확인할 수 있는 것들을 모았다. 비밀값은 "있다/없다"만 보고 값은 절대 출력하지 않는다.
+doctor() {
+  local bad=0
+  pass() { printf '  \033[32m✓\033[0m %s\n' "$1"; }
+  note() { printf '  \033[33m!\033[0m %s\n' "$1"; }
+  fail() { printf '  \033[31m✗\033[0m %s\n' "$1"; bad=1; }
+
+  bold "기본 도구"
+  local nodev
+  nodev="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"
+  if [ "$nodev" -ge 20 ] 2>/dev/null; then pass "Node $(node -v)"; else fail "Node 20 이상이 필요해요 (지금: $(node -v 2>/dev/null || echo 없음))"; fi
+  if command -v pnpm >/dev/null; then pass "pnpm $(pnpm -v)"; else fail "pnpm이 없어요 — npm i -g pnpm"; fi
+  if command -v git >/dev/null; then pass "git"; else fail "git이 없어요"; fi
+
+  bold "로그인"
+  if [ -f "$ROOT/.env" ] && grep -q '^CLAUDE_CODE_OAUTH_TOKEN=.\+' "$ROOT/.env"; then
+    pass "Claude 구독 열쇠(CLAUDE_CODE_OAUTH_TOKEN)가 .env에 있어요"
+  else
+    fail ".env에 CLAUDE_CODE_OAUTH_TOKEN이 없어요 — claude setup-token으로 받아 넣어주세요"
+  fi
+  if [ -n "${ANTHROPIC_API_KEY:-}" ]; then
+    note "셸에 ANTHROPIC_API_KEY가 있어요 — 서버는 무시하지만, 헷갈리지 않게 지우는 걸 권해요"
+  fi
+  if [ -f "$ROOT/.env" ] && grep -qE '^(GITHUB_TOKEN|GH_TOKEN)=.+' "$ROOT/.env"; then
+    pass "GitHub 열쇠가 있어요 — 승인된 작업은 PR까지 만들어요"
+  else
+    note "GitHub 열쇠가 없어요 — 결과는 폴더에 커밋으로만 남아요 (PR이 필요하면 .env에 GITHUB_TOKEN)"
+  fi
+
+  bold "서버"
+  if service_installed; then
+    if service_loaded; then pass "서비스로 등록돼 켜져 있어요 (재부팅해도 자동으로 켜져요)"; else note "서비스는 등록돼 있지만 꺼져 있어요 — aiteam start"; fi
+  else
+    note "서비스로 등록돼 있지 않아요 — 터미널을 닫으면 꺼져요 (bash scripts/install-service.sh 권장)"
+  fi
+  local quota
+  quota="$(curl -s --max-time 3 "http://localhost:${API_PORT}/api/quota" 2>/dev/null)"
+  if [ -z "$quota" ]; then
+    fail "서버가 응답하지 않아요 — aiteam start"
+  elif printf '%s' "$quota" | grep -q '"authHalt":{'; then
+    fail "로그인이 풀려서 큐가 멈춰 있어요 — 새 열쇠를 넣고 화면의 '다시 시작'을 누르세요"
+  else
+    pass "서버가 응답해요 (http://aiteam.localhost:${API_PORT}/)"
+  fi
+  if [ -f "$ROOT/packages/web/dist/index.html" ]; then pass "화면이 빌드돼 있어요"; else note "화면 빌드가 없어요 — aiteam restart"; fi
+
+  bold "밤새 돌리기"
+  if command -v caffeinate >/dev/null; then
+    pass "할 일이 남아 있는 동안 맥이 잠들지 않게 자동으로 붙잡아요"
+  else
+    note "caffeinate가 없어 잠자기 방지를 할 수 없어요"
+  fi
+  if pmset -g batt 2>/dev/null | grep -q "AC Power"; then
+    pass "충전기가 연결돼 있어요"
+  else
+    note "배터리로 돌고 있어요 — 밤새 맡길 땐 충전기를 꽂아 두세요 (배터리에선 잠자기 방지가 약해요)"
+  fi
+  note "덮개를 닫으면 맥은 잠들어요 — 밤새 맡길 땐 열어 두세요 (화면은 저절로 꺼져요)"
+  local free_gb
+  free_gb="$(df -g "$HOME" 2>/dev/null | awk 'NR==2 {print $4}')"
+  if [ -n "$free_gb" ] && [ "$free_gb" -ge 5 ] 2>/dev/null; then pass "디스크 여유 ${free_gb}GB"; else note "디스크 여유가 적어요 (${free_gb:-?}GB)"; fi
+
+  echo
+  if [ "$bad" -eq 0 ]; then ok "밤새 맡겨도 돼요."; else err "위의 ✗부터 해결해 주세요."; fi
+  return "$bad"
+}
+
 # ── 어디서든 `aiteam` 으로 부를 수 있게 ─────────────────────────────────────
 # 손으로 심볼릭 링크를 한 번 걸어두면 그 설정은 그걸 건 사람의 기억에만 남는다.
 # 명령으로 넣어두면 새 컴퓨터에서도, 저장소를 옮긴 뒤에도 같은 한 줄로 끝난다.
@@ -251,6 +320,7 @@ usage() {
   echo "  restart    새 코드로 다시 켜기 — 코드를 고쳤으면 이걸 쓰세요"
   echo "  status     지금 어떤 상태인지"
   echo "  logs       기록 보기 (Ctrl+C로 나감)"
+  echo "  doctor     밤새 맡기기 전에 설정 점검"
   echo "  install    어디서든 'aiteam' 으로 부를 수 있게 등록"
   echo "  uninstall  그 등록을 해제 (프로그램 자체는 그대로)"
 }
@@ -260,6 +330,7 @@ case "${1:-start}" in
   stop)    if stop_all; then ok "껐어요."; else echo "안 켜져 있었어요."; fi ;;
   restart) restart ;;
   status)  status ;;
+  doctor)  doctor ;;
   logs)    tail -n 100 -f "$([ -f "$LOG_FILE" ] && echo "$LOG_FILE" || echo "$DEV_LOG")" ;;
   install) install_cmd ;;
   uninstall)

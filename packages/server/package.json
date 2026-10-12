@@ -8,7 +8,7 @@
     "dev": "tsx watch src/index.ts",
     "build": "tsc -b tsconfig.json && mkdir -p dist/db && cp src/db/schema.sql dist/db/schema.sql",
     "typecheck": "tsc -b tsconfig.json",
-    "test": "tsx --test test/*.test.ts"
+    "test": "rm -rf .test-tmp && mkdir -p .test-tmp && TMPDIR=\"$PWD/.test-tmp\" AITEAM_MIN_FREE_MB=0 AITEAM_KEEP_AWAKE=0 tsx --test test/*.test.ts; s=$?; rm -rf .test-tmp; exit $s"
   },
   "dependencies": {
     "@aiteam/shared": "workspace:*",

@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { connectWs } from './api/ws';
 import { HeaderCore } from './components/AssistantCore';
-import { AuthBanner } from './components/AuthBanner';
+import { AuthBanner, DiskBanner } from './components/AuthBanner';
 import { Backlog } from './components/Backlog';
 import { Briefing } from './components/Briefing';
 import { CharacterOffice } from './components/CharacterOffice';
@@ -71,6 +71,7 @@ export function App() {
               what needs the owner. Renders nothing on a quiet, idle visit. */}
           {/* The one stop that never clears itself — above everything. */}
           <AuthBanner />
+          <DiskBanner />
           <Briefing />
           <Overview />
           <CharacterOffice />

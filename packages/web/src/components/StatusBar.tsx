@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { jobKo, roleKo } from '../agents';
 import { dayLabel } from '../format';
-import { usePageVisible } from '../usePageVisible';
+import { useNow } from '../useNow';
 import {
   selectTeamState,
   useRunStore,
@@ -37,18 +37,6 @@ const STAGE_DOT: Record<StageUiStatus, string> = {
   failed: 'var(--danger)',
 };
 
-function useNow(ms = 1000): number {
-  const [now, setNow] = useState(() => Date.now());
-  const visible = usePageVisible();
-  useEffect(() => {
-    // No point ticking a countdown nobody can see; re-sync on return.
-    if (!visible) return;
-    setNow(Date.now());
-    const id = setInterval(() => setNow(Date.now()), ms);
-    return () => clearInterval(id);
-  }, [ms, visible]);
-  return now;
-}
 
 function countdown(iso: string | null | undefined, now: number): string | null {
   if (!iso) return null;

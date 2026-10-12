@@ -109,6 +109,8 @@ export interface RunBrief {
   prUrl: string | null;
   prMergedAt: string | null;
   lastPauseReason: string | null;
+  /** Stage in progress, for a running task (M50). */
+  currentStage: string | null;
 }
 
 export interface TaskListResult {

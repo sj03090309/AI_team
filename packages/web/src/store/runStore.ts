@@ -735,6 +735,10 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
       // by this) remains the accurate source for what every workspace is
       // actually doing.
       case 'stage-started': {
+        // The queue shows who is on every running task, not only the one the
+        // office is following — keep that line current without a refetch.
+        const brief = get().runBriefs[event.runId];
+        if (brief) set({ runBriefs: { ...get().runBriefs, [event.runId]: { ...brief, currentStage: event.stage } } });
         if (get().currentRun?.id !== event.runId) break;
         set({ stages: upsertStage(get().stages, event.stage, event.agent, 'running') });
         break;

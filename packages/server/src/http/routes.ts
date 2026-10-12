@@ -58,6 +58,7 @@ import {
 import { discoverWorkspaces } from '../workspaces/discover.js';
 import { checkDeletable, folderNameOf, githubUrlOf, moveToTrash } from '../workspaces/remove.js';
 import { getAuthHalt, resumeAfterAuthFix } from '../scheduler/index.js';
+import { diskState } from '../power/disk.js';
 import { broadcast } from '../ws/hub.js';
 
 /** The slice of a run the queue renders — see GET /api/tasks. */
@@ -66,6 +67,8 @@ interface RunBrief {
   prUrl: string | null;
   prMergedAt: string | null;
   lastPauseReason: string | null;
+  /** Who is working on it right now (M50) — several folders can run at once. */
+  currentStage: string | null;
 }
 
 /** Artifact types whose payload is a git diff, newest last within a run. */
@@ -413,6 +416,7 @@ export function registerHttpRoutes(app: FastifyInstance): void {
         prUrl: run.prUrl,
         prMergedAt: run.prMergedAt,
         lastPauseReason: run.lastPauseReason,
+        currentStage: run.currentStage,
       };
     }
     return { tasks, blockedTaskIds: [...blocked], runs };
@@ -931,7 +935,7 @@ export function registerHttpRoutes(app: FastifyInstance): void {
   // Rolls the window over first, so the dashboard never shows a spent window
   // whose reset time has already passed (see db/quota.ts).
   app.get('/api/quota', async () => {
-    return { ...rolloverWindowIfElapsed(), authHalt: getAuthHalt() };
+    return { ...rolloverWindowIfElapsed(), authHalt: getAuthHalt(), disk: diskState() };
   });
 
   /**

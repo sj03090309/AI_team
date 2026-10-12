@@ -17,6 +17,7 @@ import {
 } from '../api/client';
 import { roleKo } from '../agents';
 import { dayLabel } from '../format';
+import { useNow } from '../useNow';
 import { useRunStore } from '../store/runStore';
 
 /**
@@ -169,6 +170,8 @@ export function TaskQueue() {
   // (M47) — this used to be one GET /api/runs/:id per finished task, plus one
   // per stopped task, re-asked whenever a stopped task changed.
   const runBriefs = useRunStore((s) => s.runBriefs);
+  // Minute resolution is all "N분째" needs.
+  const now = useNow(60_000);
   /** runId whose "이대로 반영하기" is in flight. */
   const [merging, setMerging] = useState<string | null>(null);
 
@@ -814,6 +817,20 @@ export function TaskQueue() {
                     that's actually stopped, and only once there's something
                     to say (a task that's simply waiting in line has no
                     reason yet). */}
+                {/* Who is on it and for how long (M50). Several folders can run
+                    at once and the office follows only one, so a second
+                    project was a bare "하는 중" with no way to tell progress
+                    from a hang. updatedAt is when it last turned 'running'. */}
+                {task.status === 'running' && (
+                  <div className="mt-1 text-[12px]" style={{ color: 'var(--accent-hi)' }}>
+                    ▶ {task.runId && runBriefs[task.runId]?.currentStage
+                      ? `${roleKo(runBriefs[task.runId]!.currentStage!)} 차례`
+                      : '시작하는 중'}
+                    <span style={{ color: 'var(--text-4)' }}>
+                      {' '}· {Math.max(0, Math.floor((now - new Date(task.updatedAt).getTime()) / 60_000))}분째
+                    </span>
+                  </div>
+                )}
                 {task.runId && runBriefs[task.runId]?.lastPauseReason && STOPPED.has(task.status) && (
                   <div
                     className="mt-1 flex items-start gap-1 text-[12px] leading-snug"

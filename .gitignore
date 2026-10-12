@@ -18,3 +18,5 @@ scratchpad/
 # 개인 사진 (캐릭터 제작용으로만 사용, 커밋 금지)
 *.HEIC
 *.heic
+.test-tmp/
+.claude/settings.local.json

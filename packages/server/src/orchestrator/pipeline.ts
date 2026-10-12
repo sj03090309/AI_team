@@ -701,7 +701,9 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
       return failRun(
         runId,
         emit,
-        `${stageKo(stageDef.stage)} 차례에서 오류가 나서 멈췄어요 · ${result.errorDetail ?? '원인 불명'}`,
+        result.timedOut
+          ? `${stageKo(stageDef.stage)} 차례가 ${result.errorDetail} 다시 시도하면 그 차례부터 이어서 해요.`
+          : `${stageKo(stageDef.stage)} 차례에서 오류가 나서 멈췄어요 · ${result.errorDetail ?? '원인 불명'}`,
       );
     }
 

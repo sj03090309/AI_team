@@ -26,4 +26,6 @@ export interface QuotaState {
    * is moving.
    */
   authHalt?: { message: string; at: string } | null;
+  /** Free space on the projects' disk; `low` = new tasks are held back (M50). */
+  disk?: { freeMb: number | null; low: boolean };
 }

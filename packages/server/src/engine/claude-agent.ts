@@ -99,6 +99,12 @@ export interface RunAgentStageResult {
   transientError: boolean;
   /** Best-effort extra context when authError/isError is true; null when the stage succeeded cleanly. */
   errorDetail: string | null;
+  /**
+   * The stage ran past its wall-clock limit and was interrupted (M50) — see
+   * stageTimeoutMs(). A hard stop, not a pause: retrying the same stuck
+   * session on a timer would just burn the window again.
+   */
+  timedOut?: boolean;
 }
 
 /**
@@ -391,6 +397,25 @@ function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
     };
   }
 
+  // M50: AITEAM_TEST_TIMEOUT_STAGE makes the named stage report a timeout, so
+  // the pipeline's handling can be checked without waiting ninety minutes.
+  if (process.env.AITEAM_TEST_TIMEOUT_STAGE === params.stage) {
+    return {
+      text: '',
+      report: '',
+      usage: zeroUsage,
+      totalCostUsd: 0,
+      rateLimit: { status: 'allowed', resetsAt: null },
+      authError: false,
+      isError: true,
+      cancelled: false,
+      transientError: false,
+      maxTurnsReached: false,
+      timedOut: true,
+      errorDetail: '90분 넘게 끝나지 않아 멈췄어요 — 같은 곳을 맴돌았거나 응답이 끊겼을 수 있어요',
+    };
+  }
+
   // Same one-shot trick for a dropped connection, so the pause-and-retry path
   // can be exercised without actually pulling the network out.
   const netStage = process.env.AITEAM_TEST_NET_STAGE;
@@ -590,6 +615,18 @@ export function isTransientMessage(msg: string): boolean {
   return TRANSIENT_RE.test(msg);
 }
 
+/**
+ * How long one stage may run before it is stopped (M50). Without a limit, a
+ * session whose stream stalled — a dropped connection that never surfaced as
+ * an error — held its folder's queue all night. Generous on purpose: a heavy
+ * implementation stage legitimately takes a long time, and it is the hang this
+ * catches, not slowness. AITEAM_STAGE_TIMEOUT_MIN overrides (default 90).
+ */
+export function stageTimeoutMs(): number {
+  const min = Number(process.env.AITEAM_STAGE_TIMEOUT_MIN ?? '90');
+  return (Number.isFinite(min) && min > 0 ? min : 90) * 60_000;
+}
+
 /** Below this, a closing message is a sign-off ("완료했습니다"), not a report. */
 const REPORT_MIN_CHARS = 400;
 
@@ -716,6 +753,28 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
     await q.interrupt();
   });
 
+  const timeoutMs = stageTimeoutMs();
+  let timedOut = false;
+  const timeoutTimer = setTimeout(() => {
+    timedOut = true;
+    console.warn(`[engine] "${stage}" 단계가 ${Math.round(timeoutMs / 60_000)}분 넘게 끝나지 않아 멈춥니다`);
+    void q.interrupt().catch(() => {});
+  }, timeoutMs);
+  timeoutTimer.unref?.();
+  /** Every exit below goes through here, so the timer never outlives the stage. */
+  const finish = (r: RunAgentStageResult): RunAgentStageResult => {
+    clearTimeout(timeoutTimer);
+    if (!timedOut || r.cancelled) return r;
+    return {
+      ...r,
+      isError: true,
+      transientError: false,
+      maxTurnsReached: false,
+      timedOut: true,
+      errorDetail: `${Math.round(timeoutMs / 60_000)}분 넘게 끝나지 않아 멈췄어요 — 같은 곳을 맴돌았거나 응답이 끊겼을 수 있어요`,
+    };
+  };
+
   try {
     for await (const message of q) {
       if (message.type === 'assistant') {
@@ -791,7 +850,7 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
     const cancelled = isCancelled(runId);
     unregisterSession(runId);
 
-    return {
+    return finish({
       ...assembleStageText(textParts, null),
       usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 },
       totalCostUsd: 0,
@@ -802,7 +861,7 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
       maxTurnsReached: isMaxTurns,
       transientError: isTransient,
       errorDetail: cancelled ? 'cancelled by owner' : msg,
-    };
+    });
   }
 
   if (!resultMessage) {
@@ -810,7 +869,7 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
     unregisterSession(runId);
     // Stream ended without ever emitting a result — treat as an error rather
     // than silently reporting success with zeroed usage.
-    return {
+    return finish({
       ...assembleStageText(textParts, null),
       usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 },
       totalCostUsd: 0,
@@ -821,7 +880,7 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
       transientError: false,
       maxTurnsReached: false,
       errorDetail: errorDetail ?? 'stream ended without a result message',
-    };
+    });
   }
 
   let finalResult: string | null = null;
@@ -850,7 +909,7 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
   const cancelled = isCancelled(runId);
   unregisterSession(runId);
 
-  return {
+  return finish({
     ...assembleStageText(textParts, finalResult),
     usage: {
       inputTokens: resultMessage.usage.input_tokens,
@@ -870,5 +929,5 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
       !cancelled && resultMessage.is_error && !authError && isTransientMessage(errorDetail ?? ''),
     maxTurnsReached: resultMessage.subtype === 'error_max_turns',
     errorDetail: cancelled ? 'cancelled by owner' : errorDetail,
-  };
+  });
 }

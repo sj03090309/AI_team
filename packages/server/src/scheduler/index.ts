@@ -4,6 +4,8 @@ import { getQuotaState, rolloverWindowIfElapsed, updateQuotaState } from '../db/
 import { listRuns, updateRunStatus } from '../db/runs.js';
 import { findNextTask, lastTaskActivityAt, listTasks, updateTask } from '../db/tasks.js';
 import { notifyDesktop } from '../notify/desktop.js';
+import { diskState } from '../power/disk.js';
+import { setKeepAwake } from '../power/keep-awake.js';
 import { pickRoleToStudy, studyRole } from '../study/index.js';
 import { scoutForIdeas } from '../scout/index.js';
 import { createRun, runPipeline, type RunPipelineResult } from '../orchestrator/pipeline.js';
@@ -50,6 +52,8 @@ let lastScoutAt = Date.now();
  * put a fresh token in .env (the dashboard's "다시 시작" button).
  */
 let haltedAuth = false;
+/** Whether the last tick held new tasks back for lack of disk space — logged once per episode. */
+let diskHeld = false;
 /** What the auth failure said and when — kept so a page opened later can still show it. */
 let authHalt: { message: string; at: string } | null = null;
 
@@ -112,6 +116,7 @@ export function stopSchedulerForTests(): void {
   haltedAuth = false;
   authHalt = null;
   activeWorkspaces.clear();
+  setKeepAwake(false);
 }
 
 /**
@@ -165,6 +170,26 @@ async function tick(): Promise<void> {
   // counter over first: waking up from a rate limit is exactly the moment a
   // new window begins, and the broadcasts below should carry the fresh number.
   const quota = rolloverWindowIfElapsed();
+  // Hold the Mac awake for as long as there is real work — including a
+  // rate-limit wait, which is exactly when an idle Mac falls asleep and the
+  // wake-up timer stops meaning anything (see power/keep-awake.ts). Optional
+  // idle study and scouting never count.
+  // No new task on a nearly full disk (see power/disk.ts). Work already in
+  // flight carries on; the queue resumes by itself once space is freed.
+  const disk = diskState();
+  if (disk.low !== diskHeld) {
+    diskHeld = disk.low;
+    console.warn(
+      disk.low
+        ? `[scheduler] 디스크 여유가 ${disk.freeMb}MB뿐이라 새 작업을 시작하지 않고 기다려요`
+        : '[scheduler] 디스크 공간이 생겨서 다시 작업을 시작해요',
+    );
+    // The dashboard's notice comes from the quota snapshot — tell it to look.
+    emitQuotaUpdated();
+  }
+  setKeepAwake(
+    quota.sleeping || activeWorkspaces.size > 0 || (!disk.low && findNextTask() != null),
+  );
   if (quota.sleeping) {
     const untilMs = quota.sleepUntil ? new Date(quota.sleepUntil).getTime() : 0;
     const remaining = untilMs - Date.now();
@@ -183,7 +208,7 @@ async function tick(): Promise<void> {
     emitQuotaUpdated();
   }
 
-  while (activeWorkspaces.size < config.maxConcurrentRuns) {
+  while (!disk.low && activeWorkspaces.size < config.maxConcurrentRuns) {
     const task = findNextTask([...activeWorkspaces]);
     if (!task) break;
     activeWorkspaces.add(task.workspacePath);
@@ -315,6 +340,9 @@ function haltAuth(taskId: string | null, runId: string | null, message: string):
   if (haltedAuth) return;
   haltedAuth = true;
   authHalt = { message, at: new Date().toISOString() };
+  // Nothing can run until a person fixes the token — no reason to keep the
+  // machine up all night for a queue that is frozen.
+  setKeepAwake(false);
   broadcast({
     type: 'auth-error',
     taskId,

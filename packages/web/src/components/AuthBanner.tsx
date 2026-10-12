@@ -81,3 +81,35 @@ export function AuthBanner() {
     </section>
   );
 }
+
+/**
+ * "디스크가 거의 찼어요" (M50) — the scheduler holds new tasks back below
+ * AITEAM_MIN_FREE_MB, and a queue that silently stops starting work looks
+ * exactly like a broken one. Clears itself: the queue resumes on its own once
+ * there is room again, and the next quota refresh drops this.
+ */
+export function DiskBanner() {
+  const disk = useRunStore((s) => s.quota?.disk);
+  if (!disk?.low) return null;
+  const free = disk.freeMb == null ? '?' : disk.freeMb >= 1024 ? `${(disk.freeMb / 1024).toFixed(1)}GB` : `${disk.freeMb}MB`;
+  return (
+    <section
+      className="p-4 text-[13px] leading-relaxed"
+      role="alert"
+      style={{
+        borderRadius: 'var(--r-lg)',
+        border: '1px solid rgba(240,180,90,0.4)',
+        background: 'var(--warn-dim)',
+        color: 'var(--text-1)',
+      }}
+    >
+      <p className="text-[14px] font-semibold" style={{ color: 'var(--warn)' }}>
+        💾 디스크가 거의 찼어요 (남은 공간 {free})
+      </p>
+      <p className="mt-1" style={{ color: 'var(--text-2)' }}>
+        작업 중에 공간이 바닥나면 설치·커밋이 중간에 실패해서, 새 작업은 시작하지 않고 기다리고 있어요.
+        공간을 비우면 저절로 이어서 해요.
+      </p>
+    </section>
+  );
+}
