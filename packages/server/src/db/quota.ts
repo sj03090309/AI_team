@@ -1,7 +1,12 @@
-import type { QuotaState } from '@aiteam/shared';
+import type { QuotaState, TaskEngine } from '@aiteam/shared';
 import { getDb } from './index.js';
 
-const SINGLETON_ID = 'singleton';
+/**
+ * One row per coding agent (M51). Claude keeps the original 'singleton' row so
+ * an existing database carries on untouched; Codex gets its own, because its
+ * limit is a different account's and running one out must not pause the other.
+ */
+const ROW_ID: Record<TaskEngine, string> = { claude: 'singleton', codex: 'codex' };
 /** Length of a Claude Pro/Max usage window, counted from its first use (rateLimitType "five_hour"). */
 export const WINDOW_MS = 5 * 60 * 60_000;
 
@@ -34,11 +39,11 @@ function rowToQuotaState(row: QuotaRow): QuotaState {
   };
 }
 
-let rowEnsured = false;
+const rowEnsured = new Set<string>();
 
-/** Ensures the single `quota_state` row exists. Runs its INSERT once per process. */
-function ensureRow(): void {
-  if (rowEnsured) return;
+/** Ensures the engine's `quota_state` row exists. Runs its INSERT once per process. */
+function ensureRow(id: string): void {
+  if (rowEnsured.has(id)) return;
   const now = new Date().toISOString();
   getDb()
     .prepare(
@@ -46,16 +51,15 @@ function ensureRow(): void {
        VALUES (@id, 0, NULL, NULL, 0, NULL, NULL, NULL, NULL, 0, @updatedAt)
        ON CONFLICT (id) DO NOTHING`,
     )
-    .run({ id: SINGLETON_ID, updatedAt: now });
-  rowEnsured = true;
+    .run({ id, updatedAt: now });
+  rowEnsured.add(id);
 }
 
-/** Reads the singleton quota_state row (creating the default row on first access). */
-export function getQuotaState(): QuotaState {
-  ensureRow();
-  const row = getDb()
-    .prepare('SELECT * FROM quota_state WHERE id = ?')
-    .get(SINGLETON_ID) as QuotaRow;
+/** Reads an engine's quota_state row (creating the default row on first access). Claude by default. */
+export function getQuotaState(engine: TaskEngine = 'claude'): QuotaState {
+  const id = ROW_ID[engine];
+  ensureRow(id);
+  const row = getDb().prepare('SELECT * FROM quota_state WHERE id = ?').get(id) as QuotaRow;
   return rowToQuotaState(row);
 }
 
@@ -71,9 +75,9 @@ export interface QuotaStatePatch {
   consecutiveFailures?: number;
 }
 
-/** Partial update of the singleton quota_state row — only fields present in `patch` change. */
-export function updateQuotaState(patch: QuotaStatePatch): QuotaState {
-  const current = getQuotaState();
+/** Partial update of an engine's quota_state row — only fields present in `patch` change. */
+export function updateQuotaState(patch: QuotaStatePatch, engine: TaskEngine = 'claude'): QuotaState {
+  const current = getQuotaState(engine);
   const next: QuotaState = {
     windowTokensUsed: patch.windowTokensUsed ?? current.windowTokensUsed,
     windowStartedAt: patch.windowStartedAt !== undefined ? patch.windowStartedAt : current.windowStartedAt,
@@ -103,7 +107,7 @@ export function updateQuotaState(patch: QuotaStatePatch): QuotaState {
        WHERE id = @id`,
     )
     .run({
-      id: SINGLETON_ID,
+      id: ROW_ID[engine],
       windowTokensUsed: next.windowTokensUsed,
       windowStartedAt: next.windowStartedAt,
       windowResetAt: next.windowResetAt,
@@ -141,8 +145,8 @@ export function updateQuotaState(patch: QuotaStatePatch): QuotaState {
  * NOTE: must not be called from getQuotaState(). updateQuotaState() reads
  * current state first, so a rollover-on-read would recurse forever.
  */
-export function rolloverWindowIfElapsed(): QuotaState {
-  const current = getQuotaState();
+export function rolloverWindowIfElapsed(engine: TaskEngine = 'claude'): QuotaState {
+  const current = getQuotaState(engine);
   const now = Date.now();
   const resetPassed =
     current.windowResetAt != null && new Date(current.windowResetAt).getTime() <= now;
@@ -158,19 +162,25 @@ export function rolloverWindowIfElapsed(): QuotaState {
     current.windowStartedAt != null &&
     new Date(current.windowStartedAt).getTime() + WINDOW_MS <= now;
   if (!resetPassed && !outlived) return current;
-  return updateQuotaState({
-    windowTokensUsed: 0,
-    windowStartedAt: null,
-    windowResetAt: null,
-  });
+  return updateQuotaState(
+    {
+      windowTokensUsed: 0,
+      windowStartedAt: null,
+      windowResetAt: null,
+    },
+    engine,
+  );
 }
 
 /** Increments window_tokens_used, setting window_started_at on first use. Called from wallet/index.ts on every recorded stage usage. */
-export function incrementWindowTokens(delta: number): QuotaState {
+export function incrementWindowTokens(delta: number, engine: TaskEngine = 'claude'): QuotaState {
   // Roll first, so spend after a reset lands in the new window, not the old one.
-  const current = rolloverWindowIfElapsed();
-  return updateQuotaState({
-    windowTokensUsed: current.windowTokensUsed + delta,
-    windowStartedAt: current.windowStartedAt ?? new Date().toISOString(),
-  });
+  const current = rolloverWindowIfElapsed(engine);
+  return updateQuotaState(
+    {
+      windowTokensUsed: current.windowTokensUsed + delta,
+      windowStartedAt: current.windowStartedAt ?? new Date().toISOString(),
+    },
+    engine,
+  );
 }

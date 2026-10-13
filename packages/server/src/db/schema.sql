@@ -91,7 +91,9 @@ CREATE TABLE IF NOT EXISTS tasks (
   -- Set when this task continues a finished one ("이어서 작업"); see M10.
   parent_task_id TEXT,
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  -- Which coding agent runs it: 'claude' | 'codex' (M51).
+  engine TEXT NOT NULL DEFAULT 'claude'
 );
 
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);

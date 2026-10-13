@@ -1,4 +1,4 @@
-import type { Task, TaskStatus, WsEvent } from '@aiteam/shared';
+import { TASK_ENGINES, type Task, type TaskEngine, type TaskStatus, type WsEvent } from '@aiteam/shared';
 import { config } from '../config.js';
 import { getQuotaState, rolloverWindowIfElapsed, updateQuotaState } from '../db/quota.js';
 import { listRuns, updateRunStatus } from '../db/runs.js';
@@ -14,8 +14,6 @@ import { resolvePreset } from '../presets/index.js';
 import { broadcast } from '../ws/hub.js';
 
 const POLL_INTERVAL_MS = 5_000;
-/** A single setTimeout is capped to this so a multi-hour sleep re-checks periodically (clock changes, boot recovery). */
-const MAX_TIMER_MS = 10 * 60_000;
 /** Never sleep longer than this in one go, guarding against a bogus `resetsAt` from the rate-limit signal. */
 const SLEEP_CAP_MS = 24 * 60 * 60_000;
 /** Exponential-backoff fallback when a rate limit gives us no usable resetsAt (see handlePause). */
@@ -51,11 +49,14 @@ let lastScoutAt = Date.now();
  * by restarting the process, or by resumeAfterAuthFix() once the owner has
  * put a fresh token in .env (the dashboard's "다시 시작" button).
  */
-let haltedAuth = false;
+/**
+ * Engines stopped on a login failure, with what it said and when (M51: per
+ * engine — a dead Claude token must not freeze the Codex tasks, or the other
+ * way round). Kept so a page opened later can still show it.
+ */
+const haltedEngines = new Map<TaskEngine, { message: string; at: string }>();
 /** Whether the last tick held new tasks back for lack of disk space — logged once per episode. */
 let diskHeld = false;
-/** What the auth failure said and when — kept so a page opened later can still show it. */
-let authHalt: { message: string; at: string } | null = null;
 
 /**
  * Why the scheduler is stopped, if it is (null = running normally).
@@ -64,8 +65,12 @@ let authHalt: { message: string; at: string } | null = null;
  * next morning — the only time anyone looks — never received it, so the
  * queue sat frozen behind a perfectly normal-looking page.
  */
-export function getAuthHalt(): { message: string; at: string } | null {
-  return authHalt;
+export function getAuthHalt(): { message: string; at: string; engine: TaskEngine } | null {
+  for (const engine of TASK_ENGINES) {
+    const h = haltedEngines.get(engine);
+    if (h) return { ...h, engine };
+  }
+  return null;
 }
 
 /**
@@ -77,10 +82,11 @@ export function getAuthHalt(): { message: string; at: string } | null {
  * and the halt comes straight back — nothing is lost by trying.
  */
 export function resumeAfterAuthFix(reloadToken: () => boolean): { resumed: boolean; tokenReloaded: boolean } {
-  if (!haltedAuth) return { resumed: false, tokenReloaded: false };
-  const tokenReloaded = reloadToken();
-  haltedAuth = false;
-  authHalt = null;
+  if (haltedEngines.size === 0) return { resumed: false, tokenReloaded: false };
+  // Codex keeps its login in its own files and re-reads them every run;
+  // only Claude's token lives in this process's environment.
+  const tokenReloaded = haltedEngines.has('claude') ? reloadToken() : true;
+  haltedEngines.clear();
   console.log(`[scheduler] 로그인 문제 해결 후 다시 시작 (열쇠 다시 읽음: ${tokenReloaded ? '예' : '아니오'})`);
   scheduleNextTick(0);
   return { resumed: true, tokenReloaded };
@@ -113,8 +119,7 @@ export function stopSchedulerForTests(): void {
   if (timer) clearTimeout(timer);
   timer = undefined;
   started = false;
-  haltedAuth = false;
-  authHalt = null;
+  haltedEngines.clear();
   activeWorkspaces.clear();
   setKeepAwake(false);
 }
@@ -135,13 +140,14 @@ function recoverOnBoot(): void {
     if (r.status === 'running' || r.status === 'queued') updateRunStatus(r.id, 'paused');
   }
 
-  const q = getQuotaState();
-  if (q.sleeping && q.sleepUntil) {
+  for (const engine of TASK_ENGINES) {
+    const q = getQuotaState(engine);
+    if (!q.sleeping || !q.sleepUntil) continue;
     if (new Date(q.sleepUntil).getTime() <= Date.now()) {
-      updateQuotaState({ sleeping: false, sleepUntil: null });
-      console.log('[scheduler] boot: sleep window already elapsed — resuming now');
+      updateQuotaState({ sleeping: false, sleepUntil: null }, engine);
+      console.log(`[scheduler] boot: ${engine} sleep window already elapsed — resuming now`);
     } else {
-      console.log(`[scheduler] boot: still rate-limited, sleeping until ${q.sleepUntil}`);
+      console.log(`[scheduler] boot: ${engine} still rate-limited, sleeping until ${q.sleepUntil}`);
     }
   }
 }
@@ -164,12 +170,29 @@ function scheduleNextTick(delayMs: number): void {
  * is enforced separately via `activeWorkspaces`.
  */
 async function tick(): Promise<void> {
-  if (haltedAuth) return; // hard stop until the token is fixed + process restarted
+  // Engines that can't take new work right now: rate-limited (until their
+  // window resets) or stopped on a login failure (until a person fixes it).
+  // Each engine is its own account — one waiting never holds up the other.
+  const unavailable = new Set<TaskEngine>(haltedEngines.keys());
+  let sleepingAny = false;
+  for (const engine of TASK_ENGINES) {
+    // Roll the spend counter over first: waking up from a rate limit is
+    // exactly the moment a new window begins.
+    const q = rolloverWindowIfElapsed(engine);
+    if (!q.sleeping) continue;
+    const untilMs = q.sleepUntil ? new Date(q.sleepUntil).getTime() : 0;
+    if (untilMs > Date.now()) {
+      unavailable.add(engine);
+      sleepingAny = true;
+      continue;
+    }
+    // Wake up.
+    updateQuotaState({ sleeping: false, sleepUntil: null }, engine);
+    broadcast({ type: 'waking', taskId: q.activeTaskId, runId: q.activeRunId, wokeAt: new Date().toISOString() });
+    emitQuotaUpdated();
+  }
+  const blockedEngines = [...unavailable];
 
-  // Honor an active sleep window before touching the queue. Roll the spend
-  // counter over first: waking up from a rate limit is exactly the moment a
-  // new window begins, and the broadcasts below should carry the fresh number.
-  const quota = rolloverWindowIfElapsed();
   // Hold the Mac awake for as long as there is real work — including a
   // rate-limit wait, which is exactly when an idle Mac falls asleep and the
   // wake-up timer stops meaning anything (see power/keep-awake.ts). Optional
@@ -188,35 +211,22 @@ async function tick(): Promise<void> {
     emitQuotaUpdated();
   }
   setKeepAwake(
-    quota.sleeping || activeWorkspaces.size > 0 || (!disk.low && findNextTask() != null),
+    sleepingAny || activeWorkspaces.size > 0 || (!disk.low && findNextTask([], blockedEngines) != null),
   );
-  if (quota.sleeping) {
-    const untilMs = quota.sleepUntil ? new Date(quota.sleepUntil).getTime() : 0;
-    const remaining = untilMs - Date.now();
-    if (remaining > 0) {
-      scheduleNextTick(Math.min(remaining, MAX_TIMER_MS));
-      return;
-    }
-    // Wake up.
-    updateQuotaState({ sleeping: false, sleepUntil: null });
-    broadcast({
-      type: 'waking',
-      taskId: quota.activeTaskId,
-      runId: quota.activeRunId,
-      wokeAt: new Date().toISOString(),
-    });
-    emitQuotaUpdated();
-  }
 
   while (!disk.low && activeWorkspaces.size < config.maxConcurrentRuns) {
-    const task = findNextTask([...activeWorkspaces]);
+    const task = findNextTask([...activeWorkspaces], blockedEngines);
     if (!task) break;
     activeWorkspaces.add(task.workspacePath);
     void runTaskSlot(task);
   }
 
-  maybeStudy();
-  maybeScout();
+  // Study and scouting run on Claude: never while its window is spent or its
+  // login is broken.
+  if (!unavailable.has('claude')) {
+    maybeStudy();
+    maybeScout();
+  }
 
   scheduleNextTick(POLL_INTERVAL_MS);
 }
@@ -322,11 +332,11 @@ async function runTaskSlot(task: Task): Promise<void> {
     // through every remaining task with the same broken credential.
     const msg = err instanceof Error ? err.message : String(err);
     if (/\b401\b|\b403\b|authenticat|unauthor|oauth|token is invalid/i.test(msg)) {
-      haltAuth(task.id, null, msg);
+      haltAuth(task.engine, task.id, null, msg);
     }
   } finally {
     activeWorkspaces.delete(task.workspacePath);
-    if (!haltedAuth) scheduleNextTick(0);
+    scheduleNextTick(0);
   }
 }
 
@@ -336,13 +346,12 @@ async function runTaskSlot(task: Task): Promise<void> {
  * token, so continuing would just mark every remaining task failed — the exact
  * overnight wipe-out this guard exists to prevent.
  */
-function haltAuth(taskId: string | null, runId: string | null, message: string): void {
-  if (haltedAuth) return;
-  haltedAuth = true;
-  authHalt = { message, at: new Date().toISOString() };
-  // Nothing can run until a person fixes the token — no reason to keep the
-  // machine up all night for a queue that is frozen.
-  setKeepAwake(false);
+function haltAuth(engine: TaskEngine, taskId: string | null, runId: string | null, message: string): void {
+  if (haltedEngines.has(engine)) return;
+  haltedEngines.set(engine, { message, at: new Date().toISOString() });
+  // If that was the last engine able to work, nothing can run until a person
+  // fixes a login — no reason to keep the machine up all night for it.
+  if (haltedEngines.size === TASK_ENGINES.length) setKeepAwake(false);
   broadcast({
     type: 'auth-error',
     taskId,
@@ -350,14 +359,18 @@ function haltAuth(taskId: string | null, runId: string | null, message: string):
     message,
     occurredAt: new Date().toISOString(),
   });
-  console.error(
-    `[scheduler] AUTH ERROR — scheduler halted so it doesn't fail every queued task overnight.\n` +
-      `  ${message}\n` +
-      '  Fix: run `claude setup-token`, update CLAUDE_CODE_OAUTH_TOKEN in .env, then restart the server.',
+  const fix =
+    engine === 'codex'
+      ? '터미널에서 codex login으로 ChatGPT 계정에 다시 로그인한 뒤 화면의 "다시 시작"을 누르세요.'
+      : 'claude setup-token으로 새 열쇠를 받아 .env의 CLAUDE_CODE_OAUTH_TOKEN에 넣고 화면의 "다시 시작"을 누르세요.';
+  console.error(`[scheduler] ${engine} 로그인 문제로 ${engine} 작업을 멈췄어요 — ${message}\n  ${fix}`);
+  // The worst overnight outcome there is: this engine's queue is stalled and
+  // only a human can start it again.
+  notifyDesktop(
+    engine === 'codex' ? 'Codex 로그인이 풀렸어요' : '로그인이 풀렸어요',
+    engine === 'codex' ? 'codex login으로 다시 로그인해야 이어서 할 수 있어요 🔑' : '열쇠를 다시 발급해야 이어서 할 수 있어요 🔑',
+    true,
   );
-  // The worst overnight outcome there is: the whole queue is now stalled and
-  // only a human with a terminal can start it again.
-  notifyDesktop('로그인이 풀렸어요', '열쇠를 다시 발급해야 이어서 할 수 있어요 🔑', true);
 }
 
 async function runTask(task: Task): Promise<void> {
@@ -396,6 +409,7 @@ async function runTask(task: Task): Promise<void> {
     preset,
     workspacePath: task.workspacePath,
     onEvent: broadcast,
+    engine: task.engine,
   });
 
   if (result.status === 'paused') {
@@ -405,7 +419,7 @@ async function runTask(task: Task): Promise<void> {
 
   if (result.status === 'failed' && result.authError) {
     updateTask(task.id, { status: 'failed' });
-    haltAuth(task.id, runId, result.reason ?? 'authentication failed');
+    haltAuth(task.engine, task.id, runId, result.reason ?? 'authentication failed');
     return;
   }
 
@@ -437,7 +451,7 @@ async function runTask(task: Task): Promise<void> {
   if (result.status === 'completed') {
     // The run reached the end without a rate limit, so the quota is flowing
     // again — reset the backoff counter regardless of the verdict.
-    updateQuotaState({ consecutiveFailures: 0 });
+    updateQuotaState({ consecutiveFailures: 0 }, task.engine);
   }
   updateTask(task.id, { status: finalStatus });
   broadcast({
@@ -486,16 +500,19 @@ function handlePause(task: Task, runId: string, result: RunPipelineResult): void
   if (result.resetsAt) {
     sleepUntilMs = result.resetsAt * 1000;
     usedFallback = false;
-    updateQuotaState({
-      consecutiveFailures: 0,
-      windowResetAt: new Date(result.resetsAt * 1000).toISOString(),
-    });
+    updateQuotaState(
+      {
+        consecutiveFailures: 0,
+        windowResetAt: new Date(result.resetsAt * 1000).toISOString(),
+      },
+      task.engine,
+    );
   } else {
-    const q = getQuotaState();
+    const q = getQuotaState(task.engine);
     const n = q.consecutiveFailures + 1;
     sleepUntilMs = now + BACKOFF_STEPS_MS[Math.min(n - 1, BACKOFF_STEPS_MS.length - 1)];
     usedFallback = true;
-    updateQuotaState({ consecutiveFailures: n });
+    updateQuotaState({ consecutiveFailures: n }, task.engine);
   }
 
   // Clamp: never before now (a resetsAt already in the past → wake next tick),
@@ -504,13 +521,17 @@ function handlePause(task: Task, runId: string, result: RunPipelineResult): void
   const sleepUntil = new Date(sleepUntilMs).toISOString();
 
   updateTask(task.id, { status: 'paused' });
-  updateQuotaState({
-    sleeping: true,
-    sleepUntil,
-    lastRateLimitAt: new Date().toISOString(),
-    activeTaskId: task.id,
-    activeRunId: runId,
-  });
+  // Only this task's engine sleeps (M51) — the other keeps working.
+  updateQuotaState(
+    {
+      sleeping: true,
+      sleepUntil,
+      lastRateLimitAt: new Date().toISOString(),
+      activeTaskId: task.id,
+      activeRunId: runId,
+    },
+    task.engine,
+  );
 
   broadcast({
     type: 'quota-exhausted',

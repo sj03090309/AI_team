@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { reasonForDisplay, type TaskStatus } from '@aiteam/shared';
+import { reasonForDisplay, type TaskEngine, type TaskStatus } from '@aiteam/shared';
 import {
   acceptTask,
   cancelTask,
@@ -9,13 +9,15 @@ import {
   mergeRunPr,
   patchTask,
   retryTask,
+  getEngines,
   getWorkspaces,
   previewPlan,
+  type EngineStatus,
   removeTask,
   type PlanPreview,
   type WorkspaceOptions,
 } from '../api/client';
-import { roleKo } from '../agents';
+import { roleKo, withParticle } from '../agents';
 import { dayLabel } from '../format';
 import { useNow } from '../useNow';
 import { useRunStore } from '../store/runStore';
@@ -35,6 +37,19 @@ const DeleteWorkspaceDialog = lazy(() =>
 const MANUAL = '__manual__';
 /** Remembers the last picked folder so the next task defaults to it. */
 const LAST_WORKSPACE_KEY = 'aiteam.lastWorkspace';
+/** Remembers which coding agent the owner last chose (M51). */
+const LAST_ENGINE_KEY = 'aiteam.engine';
+
+/** On-screen names for the two coding agents. */
+export const ENGINE_LABEL: Record<TaskEngine, string> = { claude: 'Claude Code', codex: 'Codex' };
+
+function rememberedEngine(): TaskEngine {
+  try {
+    return localStorage.getItem(LAST_ENGINE_KEY) === 'codex' ? 'codex' : 'claude';
+  } catch {
+    return 'claude';
+  }
+}
 
 /** Status colours from the shared token set (see index.css). */
 const STATUS_TOKEN: Record<TaskStatus, { fg: string; bg: string }> = {
@@ -128,6 +143,27 @@ export function TaskQueue() {
   }, [taskDraft, setTaskDraft]);
   const [preset, setPreset] = useState('');
   const [workspacePath, setWorkspacePath] = useState('');
+  /** Which coding agent does this task (M51). */
+  const [engine, setEngine] = useState<TaskEngine>(rememberedEngine);
+  const [engines, setEngines] = useState<Record<TaskEngine, EngineStatus> | null>(null);
+  useEffect(() => {
+    getEngines()
+      .then((e) => {
+        setEngines(e);
+        // Remembered Codex but it can't work right now — fall back rather
+        // than leave the form pointed at something that will refuse.
+        if (!e.codex.ready) setEngine('claude');
+      })
+      .catch(() => setEngines(null));
+  }, []);
+  function pickEngine(next: TaskEngine) {
+    setEngine(next);
+    try {
+      localStorage.setItem(LAST_ENGINE_KEY, next);
+    } catch {
+      /* a convenience only */
+    }
+  }
   const [urgent, setUrgent] = useState(false);
   /** "한 줄에 하나씩" — split the textarea into one task per line (M15). */
   const [splitLines, setSplitLines] = useState(false);
@@ -383,6 +419,7 @@ export function TaskQueue() {
           prompts,
           workspacePath: workspacePath.trim(),
           preset: effectivePreset || undefined,
+          engine,
         });
         localStorage.setItem(LAST_WORKSPACE_KEY, workspacePath.trim());
         setTitle('');
@@ -398,6 +435,7 @@ export function TaskQueue() {
         preset: effectivePreset || undefined,
         workspacePath: workspacePath.trim(),
         priority: urgent ? URGENT_PRIORITY : undefined,
+        engine,
       });
       // Keep the folder selected — queueing several tasks against one project
       // is the normal case, and re-picking it every time is the annoyance
@@ -490,7 +528,11 @@ export function TaskQueue() {
                   : effectivePreset !== 'auto'
                     ? `${PRESET_KO[effectivePreset]?.flow ?? ''} 순서로 일해요.`
                     : plan
-                      ? `${plan.stages.map((s) => roleKo(s)).join(' → ')} 순서로 일할 것 같아요.`
+                      ? `${
+                          plan.stages.length === 1
+                            ? `${withParticle(roleKo(plan.stages[0]), '이', '가')} 맡을 것 같아요`
+                            : `${plan.stages.map((s) => roleKo(s)).join(' → ')} 순서로 일할 것 같아요`
+                        }${engine === 'codex' ? ' (Codex로)' : ''}.`
                       : '적어주시면 누가 맡을지 여기서 알려드려요.'}
               </span>
             </p>
@@ -580,6 +622,39 @@ export function TaskQueue() {
             >
               목록에서 고르기
             </button>
+          )}
+        </div>
+
+        {/* Which coding agent does the work (M51). Each runs on its own
+            subscription with its own usage limit, so one running out never
+            stops the other's tasks. */}
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span className="w-full h-label sm:w-auto">누가 작업할까요?</span>
+          <div className="tabs shrink-0" role="radiogroup" aria-label="작업할 AI">
+            {(['claude', 'codex'] as const).map((e) => {
+              const status = engines?.[e];
+              const disabled = submitting || (e === 'codex' && !status?.ready);
+              return (
+                <button
+                  key={e}
+                  type="button"
+                  role="radio"
+                  className="tab whitespace-nowrap px-4"
+                  aria-checked={engine === e}
+                  aria-selected={engine === e}
+                  onClick={() => pickEngine(e)}
+                  disabled={disabled}
+                  title={status?.reason ?? (e === 'codex' ? 'ChatGPT 구독으로 일해요' : 'Claude 구독으로 일해요')}
+                >
+                  {ENGINE_LABEL[e]}
+                </button>
+              );
+            })}
+          </div>
+          {engines && !engines.codex.ready && (
+            <span className="text-[12px]" style={{ color: 'var(--text-4)' }}>
+              Codex: {engines.codex.reason}
+            </span>
           )}
         </div>
 
@@ -874,6 +949,13 @@ export function TaskQueue() {
                 <span className={`chip-dot ${task.status === 'running' ? 'animate-pulse' : ''}`} />
                 {STATUS_LABEL[task.status]}
               </span>
+
+              {/* Claude is the default and stays unlabelled; a Codex task says so. */}
+              {task.engine === 'codex' && (
+                <span className="chip shrink-0" title="Codex(ChatGPT 구독)가 작업해요">
+                  Codex
+                </span>
+              )}
 
               {/* M12: stop a task that's still going. Immediate for a queued/
                   napping one; for a running one it asks the in-flight session

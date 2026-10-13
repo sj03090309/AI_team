@@ -44,6 +44,15 @@ export interface Task {
    * prompt as a follow-up rather than a from-scratch build.
    */
   parentTaskId: string | null;
+  /** Which coding agent does the work (M51). Each has its own usage limit. */
+  engine: TaskEngine;
   createdAt: string;
   updatedAt: string;
 }
+
+/**
+ * The coding agent a task runs on (M51): Claude Code (Pro/Max login) or Codex
+ * (ChatGPT login). Both are subscription logins — never API-key billing.
+ */
+export const TASK_ENGINES = ['claude', 'codex'] as const;
+export type TaskEngine = (typeof TASK_ENGINES)[number];

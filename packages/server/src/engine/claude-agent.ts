@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { query, type Options, type SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { isCancelled, registerSession, unregisterSession } from './cancellation.js';
+import type { TaskEngine } from '@aiteam/shared';
 import { looksLikeSecretPath } from '../security/secret-paths.js';
 
 export type PermissionMode = Options['permissionMode'];
@@ -30,6 +31,10 @@ export interface RunAgentStageParams {
    * M6 report as a resolved inconsistency between the two instructions.
    */
   permissionMode?: PermissionMode;
+  /** Which coding agent runs the stage (M51). Claude unless the task chose Codex. */
+  engine?: TaskEngine;
+  /** The workload tier the router picked — Codex maps it to reasoning effort. */
+  tier?: 'opus' | 'sonnet';
 }
 
 export interface StageUsage {
@@ -680,6 +685,12 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
   if (process.env.AITEAM_TEST_FAKE_ENGINE === '1') {
     await fakeDelay();
     return fakeRunAgentStage(params);
+  }
+
+  if (params.engine === 'codex') {
+    // Loaded on demand so the Claude path never pays for it (see codex-agent.ts).
+    const { runCodexStage } = await import('./codex-agent.js');
+    return runCodexStage(params);
   }
 
   const { stage, systemPrompt, promptText, modelId, cwd, maxTurns, permissionMode, runId } = params;

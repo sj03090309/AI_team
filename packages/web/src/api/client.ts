@@ -1,4 +1,4 @@
-import type { Artifact, ArtifactType, QuotaState, Run, Task, TaskStatus } from '@aiteam/shared';
+import type { Artifact, ArtifactType, QuotaState, Run, Task, TaskEngine, TaskStatus } from '@aiteam/shared';
 
 const API_BASE = '/api';
 
@@ -83,6 +83,8 @@ export interface CreateTaskInput {
   preset?: string;
   workspacePath: string;
   priority?: number;
+  /** Claude Code or Codex (M51). */
+  engine?: TaskEngine;
 }
 
 async function parseErrorMessage(res: Response, fallback: string): Promise<string> {
@@ -145,6 +147,7 @@ export async function createTasksBatch(input: {
   prompts: string[];
   workspacePath: string;
   preset?: string;
+  engine?: TaskEngine;
 }): Promise<Task[]> {
   const res = await fetch(`${API_BASE}/tasks/batch`, {
     method: 'POST',
@@ -250,6 +253,19 @@ export async function getQuota(): Promise<QuotaState> {
   const res = await fetch(`${API_BASE}/quota`);
   if (!res.ok) throw new Error(`Failed to fetch quota (HTTP ${res.status})`);
   return (await res.json()) as QuotaState;
+}
+
+export interface EngineStatus {
+  ready: boolean;
+  /** Why it can't take work, in plain Korean; null when ready. */
+  reason: string | null;
+}
+
+/** GET /api/engines — which coding agents can take work right now (M51). */
+export async function getEngines(): Promise<Record<TaskEngine, EngineStatus>> {
+  const res = await fetch(`${API_BASE}/engines`);
+  if (!res.ok) throw new Error(`Failed to fetch engines (HTTP ${res.status})`);
+  return (await res.json()) as Record<TaskEngine, EngineStatus>;
 }
 
 /** POST /api/scheduler/resume — re-read the login token from .env and start the queue again (M46). */

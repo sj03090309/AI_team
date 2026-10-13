@@ -18,6 +18,8 @@ import { useRunStore } from '../store/runStore';
  */
 export function AuthBanner() {
   const message = useRunStore((s) => s.authErrorMessage);
+  // Which login broke (M51). Each engine stops on its own; the other carries on.
+  const codex = useRunStore((s) => s.quota?.authHalt?.engine) === 'codex';
   const loadQuota = useRunStore((s) => s.loadQuota);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
@@ -53,8 +55,17 @@ export function AuthBanner() {
     >
       <div className="min-w-0 flex-1 text-[13px] leading-relaxed">
         <p className="text-[14px] font-semibold" style={{ color: 'var(--danger)' }}>
-          🔑 로그인이 풀려서 모든 작업이 멈춰 있어요
+          {codex ? '🔑 Codex 로그인이 풀려서 Codex 작업이 멈춰 있어요' : '🔑 로그인이 풀려서 Claude 작업이 멈춰 있어요'}
         </p>
+        {codex ? (
+          <p className="mt-1">
+            터미널에서{' '}
+            <code className="rounded px-1.5 py-0.5 font-mono text-[12.5px]" style={{ background: 'rgba(0,0,0,0.35)' }}>
+              codex login
+            </code>{' '}
+            으로 ChatGPT 계정에 다시 로그인한 뒤, 오른쪽 버튼을 눌러주세요. Claude 작업은 그대로 돌고 있어요.
+          </p>
+        ) : (
         <p className="mt-1">
           터미널에서{' '}
           <code className="rounded px-1.5 py-0.5 font-mono text-[12.5px]" style={{ background: 'rgba(0,0,0,0.35)' }}>
@@ -66,6 +77,7 @@ export function AuthBanner() {
           </code>
           의 CLAUDE_CODE_OAUTH_TOKEN에 붙여넣고 저장한 뒤, 오른쪽 버튼을 눌러주세요.
         </p>
+        )}
         <p className="mt-1 truncate text-[11.5px]" style={{ color: 'rgba(255,217,222,0.6)' }} title={message}>
           {message}
         </p>

@@ -1,5 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import { stageKo, verdictGist, type ArtifactType, type DiffPayload, type Run, type RunStatus, type WsEvent } from '@aiteam/shared';
+import {
+  stageKo,
+  verdictGist,
+  type ArtifactType,
+  type DiffPayload,
+  type Run,
+  type RunStatus,
+  type TaskEngine,
+  type WsEvent,
+} from '@aiteam/shared';
 import { loadAgentDefinition } from '../agents/loader.js';
 import { config, getGithubToken } from '../config.js';
 import { insertArtifact, listArtifactsByRun } from '../db/artifacts.js';
@@ -72,6 +81,8 @@ export interface RunPipelineParams {
   workspacePath: string;
   /** Called for every pipeline event; wired to the WS broadcast in M4. No-op if omitted. */
   onEvent?: (event: WsEvent) => void;
+  /** Coding agent for every stage of this run (M51). Claude by default. */
+  engine?: TaskEngine;
 }
 
 export interface RunPipelineResult {
@@ -188,6 +199,7 @@ function collectBacklogItems(
  */
 export async function runPipeline(params: RunPipelineParams): Promise<RunPipelineResult> {
   const { runId, task, preset, workspacePath } = params;
+  const engine: TaskEngine = params.engine ?? 'claude';
   const emit: (event: WsEvent) => void = params.onEvent ?? (() => {});
 
   const run = getRun(runId);
@@ -350,9 +362,11 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     // window is exhausted must stop every OTHER run too, not just its own.
     // Checked at each stage boundary (never mid-stage) so this never cuts off
     // an in-flight agentic session — the next stage just doesn't start.
-    const quotaNow = getQuotaState();
+    // Per engine (M51): Claude's limit and Codex's are different accounts, so
+    // only a sibling on the SAME engine running out stops this run.
+    const quotaNow = getQuotaState(engine);
     if (quotaNow.sleeping && quotaNow.activeRunId !== runId) {
-      const reason = '다른 작업이 사용량 한도에 걸려서 같이 쉬는 중이에요 — 한도가 풀리면 이어서 해요';
+      const reason = `다른 작업이 ${engine === 'codex' ? 'Codex' : 'Claude'} 사용량 한도에 걸려서 같이 쉬는 중이에요 — 한도가 풀리면 이어서 해요`;
       updateRunStatus(runId, 'paused');
       updateRunLastPauseReason(runId, reason);
       emit({ type: 'run-halted', runId, reason, haltedAt: new Date().toISOString() });
@@ -508,10 +522,13 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
       maxTurns: stageDef.maxTurns,
       permissionMode: stageDef.permissionMode,
       runId,
+      engine,
+      tier: tier === 'opus' ? 'opus' : 'sonnet',
     });
 
     recordUsage({
       runId,
+      engine,
       agent: agent.name,
       modelTier: tier,
       modelId,
@@ -622,8 +639,10 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
         completedAt: new Date().toISOString(),
       });
       const reason =
-        `로그인이 풀려서 멈췄어요 (${stageKo(stageDef.stage)} 차례) — ` +
-        `터미널에서 claude setup-token으로 새 열쇠를 받아 .env에 넣어주세요 · ${result.errorDetail ?? '상세 없음'}`;
+        engine === 'codex'
+          ? `Codex 로그인 문제로 멈췄어요 (${stageKo(stageDef.stage)} 차례) — ${result.errorDetail ?? '상세 없음'}`
+          : `로그인이 풀려서 멈췄어요 (${stageKo(stageDef.stage)} 차례) — ` +
+            `터미널에서 claude setup-token으로 새 열쇠를 받아 .env에 넣어주세요 · ${result.errorDetail ?? '상세 없음'}`;
       failRun(runId, emit, reason);
       return { runId, status: 'failed', authError: true, reason };
     }
@@ -650,7 +669,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
       });
       // 'paused' is a real persisted RunStatus as of M7 (previously mapped to
       // 'halted' as a workaround before it existed) — see shared/src/run.ts.
-      const reason = `사용량 한도에 걸려 쉬는 중이에요 (${stageKo(stageDef.stage)} 차례) — 한도가 풀리면 이어서 해요`;
+      const reason = `${engine === 'codex' ? 'Codex' : 'Claude'} 사용량 한도에 걸려 쉬는 중이에요 (${stageKo(stageDef.stage)} 차례) — 한도가 풀리면 이어서 해요`;
       updateRunStatus(runId, 'paused');
       updateRunLastPauseReason(runId, reason);
       return { runId, status: 'paused', resetsAt, reason };

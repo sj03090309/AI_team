@@ -4,7 +4,15 @@ import { homedir } from 'node:os';
 import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { taskStatusSchema, type ArtifactType, type DiffPayload, type TaskStatus, type WsEvent } from '@aiteam/shared';
+import {
+  TASK_ENGINES,
+  taskStatusSchema,
+  type ArtifactType,
+  type DiffPayload,
+  type TaskEngine,
+  type TaskStatus,
+  type WsEvent,
+} from '@aiteam/shared';
 import { config, getGithubToken, reloadOAuthToken } from '../config.js';
 import { clearReworkArtifact, listArtifactsByRun } from '../db/artifacts.js';
 import {
@@ -58,6 +66,8 @@ import {
 import { discoverWorkspaces } from '../workspaces/discover.js';
 import { checkDeletable, folderNameOf, githubUrlOf, moveToTrash } from '../workspaces/remove.js';
 import { getAuthHalt, resumeAfterAuthFix } from '../scheduler/index.js';
+import { codexStatus } from '../engine/codex-agent.js';
+import { getQuotaState } from '../db/quota.js';
 import { diskState } from '../power/disk.js';
 import { broadcast } from '../ws/hub.js';
 
@@ -107,7 +117,19 @@ const createTaskBodySchema = z.object({
   preset: z.string().optional(),
   workspacePath: z.string().min(1, 'workspacePath is required'),
   priority: z.number().optional(),
+  /** Claude Code or Codex (M51); Claude when omitted. */
+  engine: z.enum(TASK_ENGINES).optional(),
 });
+
+/**
+ * Refuses Codex work while Codex can't take it (not installed, not signed in,
+ * or signed in with a billed API key) — said at submit time, while the owner
+ * is still at the keyboard, not as a failure at 3am.
+ */
+function engineError(engine: TaskEngine | undefined): string | null {
+  if (engine !== 'codex') return null;
+  return codexStatus().reason;
+}
 
 /** "~/projects/app" form for display — full absolute paths are noisy in a list. */
 function toDisplayPath(p: string): string {
@@ -200,6 +222,7 @@ const batchTaskBodySchema = z.object({
   prompts: z.array(z.string().min(1)).min(1, '적어도 한 줄은 필요해요').max(50),
   workspacePath: z.string().min(1, 'workspacePath is required'),
   preset: z.string().optional(),
+  engine: z.enum(TASK_ENGINES).optional(),
 });
 
 /**
@@ -325,6 +348,8 @@ export function registerHttpRoutes(app: FastifyInstance): void {
     if (workspaceError) {
       return reply.code(400).send({ error: workspaceError });
     }
+    const unready = engineError(parsed.data.engine);
+    if (unready) return reply.code(400).send({ error: unready });
 
     const task = insertTask({
       id: randomUUID(),
@@ -333,6 +358,7 @@ export function registerHttpRoutes(app: FastifyInstance): void {
       preset: presetName,
       workspacePath: parsed.data.workspacePath,
       priority: parsed.data.priority,
+      engine: parsed.data.engine,
     });
 
     const event: WsEvent = {
@@ -371,6 +397,8 @@ export function registerHttpRoutes(app: FastifyInstance): void {
 
     const workspaceError = validateWorkspacePath(parsed.data.workspacePath);
     if (workspaceError) return reply.code(400).send({ error: workspaceError });
+    const unready = engineError(parsed.data.engine);
+    if (unready) return reply.code(400).send({ error: unready });
 
     const prompts = parsed.data.prompts.map((p) => p.trim()).filter(Boolean);
     if (prompts.length === 0) {
@@ -383,6 +411,7 @@ export function registerHttpRoutes(app: FastifyInstance): void {
         prompt,
         preset: presetName,
         workspacePath: parsed.data.workspacePath,
+        engine: parsed.data.engine,
       }),
     );
 
@@ -484,6 +513,8 @@ export function registerHttpRoutes(app: FastifyInstance): void {
       preset: 'auto',
       workspacePath: parent.workspacePath,
       parentTaskId: parent.id,
+      // Continue on the same engine the earlier work was done with.
+      engine: parent.engine,
     });
 
     broadcast({
@@ -935,7 +966,22 @@ export function registerHttpRoutes(app: FastifyInstance): void {
   // Rolls the window over first, so the dashboard never shows a spent window
   // whose reset time has already passed (see db/quota.ts).
   app.get('/api/quota', async () => {
-    return { ...rolloverWindowIfElapsed(), authHalt: getAuthHalt(), disk: diskState() };
+    const codex = getQuotaState('codex');
+    return {
+      ...rolloverWindowIfElapsed(),
+      authHalt: getAuthHalt(),
+      disk: diskState(),
+      codex: { sleeping: codex.sleeping, sleepUntil: codex.sleepUntil, windowTokensUsed: codex.windowTokensUsed },
+    };
+  });
+
+  /** Which coding agents can take work (M51) — the task form offers only these. */
+  app.get('/api/engines', async () => {
+    const codex = codexStatus();
+    return {
+      claude: { ready: true, reason: null },
+      codex: { ready: codex.ready, reason: codex.reason, login: codex.login },
+    };
   });
 
   /**

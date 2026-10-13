@@ -707,6 +707,8 @@
     background var(--dur) var(--ease);
 }
 .tab:hover:not(:disabled) { color: var(--text-2); }
+/* An option that can't be chosen right now (e.g. Codex not signed in). */
+.tab:disabled { opacity: 0.45; cursor: not-allowed; }
 .tab[aria-selected='true'] {
   color: var(--text-1);
   background: var(--surface-2);

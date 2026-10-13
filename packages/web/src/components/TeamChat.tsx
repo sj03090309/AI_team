@@ -148,6 +148,11 @@ export function TeamChat() {
           <span className="min-w-0 flex-1 truncate" style={{ color: 'var(--text-2)' }} title={runTitle}>
             {runTitle || '이름 없는 작업'}
           </span>
+          {runTask?.engine === 'codex' && (
+            <span className="chip shrink-0" title="Codex(ChatGPT 구독)가 작업한 기록이에요">
+              Codex
+            </span>
+          )}
           <span className="shrink-0" style={{ color: 'var(--text-4)' }}>
             {live ? '지금 기록' : `${dayLabel(currentRun.updatedAt)} 기록`}
           </span>

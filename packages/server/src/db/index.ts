@@ -86,6 +86,9 @@ function runMigrationsWithBackup(database: Database.Database): void {
   if (needsTasksCancelledMigration(database)) pending.push(migrateTasksStatusAddCancelled);
   if (needsTasksNeedsReviewMigration(database)) pending.push(migrateTasksStatusAddNeedsReview);
   if (needsPrMergedAtMigration(database)) pending.push(migrateRunsAddPrMergedAt);
+  // Last on purpose: the tasks table rebuilds above copy an explicit
+  // twelve-column list, so a column added before them would be dropped.
+  if (needsTasksEngineMigration(database)) pending.push(migrateTasksAddEngine);
   if (pending.length === 0) return;
 
   // Only snapshot when a migration will actually run — not on every boot.
@@ -105,6 +108,18 @@ function needsPausedMigration(database: Database.Database): boolean {
     .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'runs'")
     .get() as { sql: string } | undefined;
   return row != null && !row.sql.includes("'paused'");
+}
+
+/** M51: `tasks.engine` — which coding agent (claude | codex) runs the task. */
+function migrateTasksAddEngine(database: Database.Database): void {
+  const columns = database.prepare('PRAGMA table_info(tasks)').all() as Array<{ name: string }>;
+  if (columns.some((c) => c.name === 'engine')) return;
+  database.exec("ALTER TABLE tasks ADD COLUMN engine TEXT NOT NULL DEFAULT 'claude'");
+}
+
+function needsTasksEngineMigration(database: Database.Database): boolean {
+  const columns = database.prepare('PRAGMA table_info(tasks)').all() as Array<{ name: string }>;
+  return columns.length > 0 && !columns.some((c) => c.name === 'engine');
 }
 
 /** M10: `tasks.parent_task_id` links a follow-up task to the task it continues. */

@@ -25,7 +25,12 @@ export interface QuotaState {
    * column — so a dashboard opened after the fact can still say why nothing
    * is moving.
    */
-  authHalt?: { message: string; at: string } | null;
+  authHalt?: { message: string; at: string; engine?: 'claude' | 'codex' } | null;
   /** Free space on the projects' disk; `low` = new tasks are held back (M50). */
   disk?: { freeMb: number | null; low: boolean };
+  /**
+   * Codex's own usage window (M51) — a separate limit from Claude's, so one
+   * running out never pauses the other's tasks. Only on GET /api/quota.
+   */
+  codex?: { sleeping: boolean; sleepUntil: string | null; windowTokensUsed: number };
 }

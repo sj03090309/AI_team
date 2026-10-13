@@ -1,4 +1,4 @@
-import type { Task, TaskStatus } from '@aiteam/shared';
+import type { Task, TaskEngine, TaskStatus } from '@aiteam/shared';
 import { getDb } from './index.js';
 
 interface TaskRow {
@@ -12,6 +12,7 @@ interface TaskRow {
   status: TaskStatus;
   run_id: string | null;
   parent_task_id: string | null;
+  engine: TaskEngine | null;
   created_at: string;
   updated_at: string;
 }
@@ -28,6 +29,7 @@ function rowToTask(row: TaskRow): Task {
     status: row.status,
     runId: row.run_id,
     parentTaskId: row.parent_task_id,
+    engine: row.engine === 'codex' ? 'codex' : 'claude',
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -42,6 +44,8 @@ export interface CreateTaskInput {
   priority?: number;
   /** Set for a follow-up task that continues a finished one. */
   parentTaskId?: string | null;
+  /** Coding agent to run it on (M51); defaults to Claude Code. */
+  engine?: TaskEngine;
 }
 
 function nextPosition(): number {
@@ -57,8 +61,8 @@ export function insertTask(input: CreateTaskInput): Task {
   const position = nextPosition();
   getDb()
     .prepare(
-      `INSERT INTO tasks (id, title, prompt, preset, workspace_path, priority, position, status, run_id, parent_task_id, created_at, updated_at)
-       VALUES (@id, @title, @prompt, @preset, @workspacePath, @priority, @position, 'pending', NULL, @parentTaskId, @createdAt, @updatedAt)`,
+      `INSERT INTO tasks (id, title, prompt, preset, workspace_path, priority, position, status, run_id, parent_task_id, engine, created_at, updated_at)
+       VALUES (@id, @title, @prompt, @preset, @workspacePath, @priority, @position, 'pending', NULL, @parentTaskId, @engine, @createdAt, @updatedAt)`,
     )
     .run({
       id: input.id,
@@ -68,6 +72,7 @@ export function insertTask(input: CreateTaskInput): Task {
       workspacePath: input.workspacePath,
       priority: input.priority ?? 0,
       parentTaskId: input.parentTaskId ?? null,
+      engine: input.engine ?? 'claude',
       position,
       createdAt: now,
       updatedAt: now,
@@ -187,11 +192,16 @@ export function deleteTask(id: string): boolean {
  * checkout would corrupt it, so at most one task per workspace path may be
  * in flight at a time no matter how many concurrency slots are free.
  */
-export function findNextTask(excludeWorkspaces: string[] = []): Task | undefined {
+export function findNextTask(
+  excludeWorkspaces: string[] = [],
+  /** Engines whose usage window is exhausted right now (M51) — their tasks wait, the others don't. */
+  excludeEngines: TaskEngine[] = [],
+): Task | undefined {
   const exclusion =
-    excludeWorkspaces.length > 0
+    (excludeWorkspaces.length > 0
       ? `AND t.workspace_path NOT IN (${excludeWorkspaces.map(() => '?').join(', ')})`
-      : '';
+      : '') +
+    (excludeEngines.length > 0 ? ` AND t.engine NOT IN (${excludeEngines.map(() => '?').join(', ')})` : '');
 
   const row = getDb()
     .prepare(
@@ -202,7 +212,7 @@ export function findNextTask(excludeWorkspaces: string[] = []): Task | undefined
         ORDER BY t.priority DESC, t.position ASC
         LIMIT 1`,
     )
-    .get(...excludeWorkspaces) as TaskRow | undefined;
+    .get(...excludeWorkspaces, ...excludeEngines) as TaskRow | undefined;
   return row ? rowToTask(row) : undefined;
 }
 
