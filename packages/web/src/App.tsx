@@ -1,19 +1,19 @@
 import { useEffect } from 'react';
 import { connectWs } from './api/ws';
 import { AuthBanner, DiskBanner } from './components/AuthBanner';
-import { JourneyView } from './components/journey/JourneyView';
-import { TaskQueue } from './components/TaskQueue';
+import { MainPane } from './components/shell/MainPane';
+import { SideNav } from './components/shell/SideNav';
+import { SidePanel } from './components/shell/SidePanel';
+import { TaskList } from './components/shell/TaskList';
 import { CommandPalette } from './components/term/CommandPalette';
-import { FolderTabs } from './components/term/FolderTabs';
-import { KeyHints } from './components/term/KeyHints';
-import { MoreFooter } from './components/term/MoreFooter';
-import { StatusLine } from './components/term/StatusLine';
 import { ensureNotificationPermission } from './notifications';
 import { useRunStore } from './store/runStore';
+import { useShell } from './store/shellStore';
 
 export function App() {
   const hydrate = useRunStore((s) => s.hydrate);
   const applyEvent = useRunStore((s) => s.applyEvent);
+  const sideOpen = useShell((s) => s.sideOpen);
 
   useEffect(() => {
     hydrate().catch(() => {});
@@ -31,25 +31,28 @@ export function App() {
     ensureNotificationPermission();
   }, []);
 
-  // One-line list layout (M55): a single centred column — status line, folder
-  // tabs, the list with its add-task line, then the 더 보기 line whose panels
-  // open below it. The journey of one task opens over all of it.
+  // Inbox layout (M58, D 시안): menu | tasks | the chosen task or page |
+  // who is doing what, and the assistant. Each column scrolls on its own.
   return (
-    <div className="min-h-screen pb-4 md:pb-16">
-      <StatusLine />
-
-      <main className="mx-auto flex max-w-[1080px] flex-col gap-4 px-5 py-4">
+    <div className={`shell${sideOpen ? ' shell-side-open' : ''}`}>
+      <div className="shell-nav">
+        <SideNav />
+      </div>
+      <div className="shell-list">
+        <TaskList />
+      </div>
+      <main className="shell-main" id="main">
         {/* The one stop that never clears itself — above everything. */}
-        <AuthBanner />
-        <DiskBanner />
-        <FolderTabs />
-        <TaskQueue />
-        <MoreFooter />
+        <div className="flex flex-col gap-2 empty:hidden">
+          <AuthBanner />
+          <DiskBanner />
+        </div>
+        <MainPane />
       </main>
-
-      <KeyHints />
+      <div className="shell-side">
+        <SidePanel />
+      </div>
       <CommandPalette />
-      <JourneyView />
     </div>
   );
 }

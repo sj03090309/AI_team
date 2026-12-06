@@ -17,6 +17,7 @@ import {
 import { roleKo, withParticle } from '../agents';
 import { notify } from '../notifications';
 import { useJourneyStore } from './journeyStore';
+import { useStaffFeed } from './staffFeedStore';
 
 export type StageUiStatus = 'pending' | 'running' | 'done' | 'failed';
 
@@ -902,6 +903,7 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
       // stage. Both belong to the journey view; nothing here is run state.
       case 'activity': {
         useJourneyStore.getState().pushActivity(event.entry);
+        useStaffFeed.getState().push(event.entry);
         break;
       }
 

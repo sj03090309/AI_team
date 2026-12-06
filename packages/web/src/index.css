@@ -12,69 +12,66 @@
   :root {
     color-scheme: dark;
 
-    /* Surfaces — a near-neutral ink base with the faintest violet cast.
-       Layers get lighter as they come forward; that difference, not a border,
-       is what separates them. */
-    /* Terminal theme (M54): flat, near-black slate. Opaque layers so panel
-       edges read like a TUI's box-drawing, not frosted glass. */
-    --bg: #0b0e0f;
-    --surface-1: #101517;
-    --surface-2: #151c1f;
-    --surface-3: #1b2427;
+    /* Surfaces (M58, D 시안): calm graphite, not terminal black. The nav and
+       list sit on --bg; the main pane is one step up (--surface-1); cards
+       and inputs another (--surface-2); hover / raised a third. */
+    --bg: #111214;
+    --surface-1: #17181b;
+    --surface-2: #1e1f23;
+    --surface-3: #26272c;
 
-    /* Hairlines. Deliberately very low contrast: borders are a last resort
-       here, used to close a shape rather than to divide content. */
-    --line: #233034;
-    --line-strong: #31424a;
+    /* Hairlines — close a shape; spacing does the dividing. */
+    --line: #2a2c31;
+    --line-strong: #3a3c42;
 
-    /* Text — a 4-step ramp. Hierarchy comes from these plus weight, not from
-       five different font sizes. */
-    --text-1: #e8f0f2; /* headings, primary values */
-    --text-2: #c8d3d6; /* body */
-    --text-3: #8fa0a4; /* secondary / labels — 6.6:1 on --surface-1 */
-    /* Faint. Placeholders, disabled labels, separators, status dots — never
-       text the user has to read. The old #635d78 sat at 2.93:1 on a panel,
-       which failed even the 3:1 bar non-text UI has to clear. */
-    --text-4: #6b7c80;
+    /* Text — a 4-step ramp. Hierarchy comes from these plus weight. */
+    --text-1: #ececea; /* headings, primary values */
+    --text-2: #c9c9c4; /* body */
+    --text-3: #a3a39e; /* secondary / labels — 6.5:1 on --surface-2 */
+    /* Faint. Placeholders, separators, status dots — never text the user has
+       to read. */
+    --text-4: #6e6f73;
 
-    /* The assistant's own colour (M28, muted in M31).
-       Distinct from --accent on purpose. Violet belongs to the team and to
-       "the next thing to click"; the assistant is neither — it is the program
-       itself answering. Giving it a second hue is what lets the header core,
-       the reply avatar and the assistant's own surfaces read as one presence
-       without competing with every primary button on the page.
+    /* The assistant's own colour: a soft teal, so its voice is told apart
+       from the accent that marks "the next thing to press". */
+    --jarvis: #86d4c9;
+    --jarvis-dim: rgba(134, 212, 201, 0.12);
+    --jarvis-ring: rgba(134, 212, 201, 0.32);
 
-       It started at #59d3e8 and that was too loud: a fully saturated cyan
-       reads as a neon sign, and used across fills and glows it made the
-       assistant look like a costume rather than an instrument. Pulled back
-       toward steel — still unmistakably its own colour at a hairline's width,
-       no longer shouting when several appear at once. */
-    --jarvis: #79c0ff;
-    --jarvis-dim: rgba(121, 192, 255, 0.12);
-    --jarvis-ring: rgba(121, 192, 255, 0.32);
-
-    /* Accent: reserved for the one action to take next. */
-    /* Terminal green — "live" and "the next thing to press". */
-    --accent: #7ee787;
-    --accent-hi: #a6f0ac;
-    --accent-dim: rgba(126, 231, 135, 0.12);
-    --accent-ring: rgba(126, 231, 135, 0.4);
-    /* Text on an --accent fill. */
-    --on-accent: #07140a;
+    /* Accent. Two roles: --accent is the light tint for text, marks and live
+       dots (readable on every surface); --accent-fill is the solid fill of
+       the one primary button per region, with white text on it (4.9:1). */
+    --accent: #8fa3f7;
+    --accent-hi: #b4c2ff;
+    --accent-fill: #4c66e0;
+    --accent-fill-hi: #5a73ea;
+    --accent-dim: rgba(123, 147, 245, 0.14);
+    --accent-ring: rgba(123, 147, 245, 0.45);
+    /* Text on an --accent-fill. */
+    --on-accent: #ffffff;
 
     /* Status. Always paired with a word or icon in the markup — never colour
-       alone (see the frontend agent's accessibility rules). */
-    --ok: #56d4bc;
-    --ok-dim: rgba(86, 212, 188, 0.12);
-    --warn: #f2cc60;
-    --warn-dim: rgba(242, 204, 96, 0.12);
-    --danger: #ff7b72;
-    --danger-dim: rgba(255, 123, 114, 0.12);
+       alone. --warn is also "내 차례": the owner's turn. */
+    --ok: #7ed39a;
+    --ok-dim: rgba(126, 211, 154, 0.12);
+    --warn: #f2b37a;
+    --warn-dim: rgba(242, 179, 122, 0.12);
+    --warn-surface: #2a2017;
+    --warn-line: #5c4022;
+    --warn-text: #f6d2ac;
+    --danger: #f28b82;
+    --danger-dim: rgba(242, 139, 130, 0.12);
 
     /* Radii — three steps only. */
-    --r-sm: 3px;
-    --r-md: 4px;
-    --r-lg: 6px;
+    --r-sm: 6px;
+    --r-md: 8px;
+    --r-lg: 12px;
+
+    /* Fonts: a real sans for reading; mono only for code, paths and keys. */
+    --font-sans:
+      -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Pretendard', 'Noto Sans KR', 'Malgun Gothic',
+      system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', 'D2Coding', ui-monospace, 'SF Mono', SFMono-Regular, Menlo, monospace;
 
     /* Elevation. Three steps, each a *pair*: a tight contact shadow that
        anchors the edge plus a wide soft one for the cast. A single large
@@ -119,16 +116,9 @@
     @apply antialiased;
     color: var(--text-2);
     background-color: var(--bg);
-    /* Two faint pools of light, fixed so they don't slide while scrolling.
-       Subtle enough that panels read as flat surfaces catching light rather
-       than as gradients of their own. */
-    /* Terminal theme (M54): monospace first, then a real Korean face — mono
-       fonts carry no Hangul, so without one the browser picks something with
-       uneven metrics. All local fonts: the dashboard makes no font requests. */
-    font-family:
-      'JetBrains Mono', 'D2Coding', ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas,
-      'Apple SD Gothic Neo', 'Pretendard', 'Malgun Gothic', monospace;
-    font-size: 13.5px;
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.5;
     font-feature-settings: 'tnum' 0;
   }
 
@@ -142,6 +132,14 @@
   /* Never remove a focus indicator without replacing it. */
   :focus:not(:focus-visible) {
     outline: none;
+  }
+
+  code,
+  pre,
+  kbd,
+  samp,
+  .mono {
+    font-family: var(--font-mono);
   }
 
   ::selection {
@@ -169,8 +167,8 @@
      does, not as a coloured box. */
   .panel {
     position: relative;
-    border-radius: var(--r-md);
-    background: var(--surface-1);
+    border-radius: var(--r-lg);
+    background: var(--surface-2);
     border: 1px solid var(--line);
   }
 
@@ -190,11 +188,11 @@
   .panel-head {
     @apply flex items-center justify-between gap-3 px-4 py-2.5;
     border-bottom: 1px solid var(--line);
-    background: var(--surface-2);
+    background: transparent;
   }
 
   .h-title {
-    @apply text-[13px] font-bold;
+    @apply text-[14px] font-bold;
     color: var(--text-1);
   }
   .h-sub {
@@ -210,7 +208,7 @@
 
   .field {
     @apply w-full rounded-[--r-md] px-3.5 py-2.5 text-[14px] leading-normal outline-none;
-    background: rgba(255, 255, 255, 0.04);
+    background: var(--bg);
     border: 1px solid var(--line-strong);
     color: var(--text-1);
     transition:
@@ -226,7 +224,7 @@
   }
   .field:focus {
     border-color: var(--accent);
-    background: rgba(255, 255, 255, 0.06);
+    background: var(--bg);
     box-shadow: none;
     /* The ring above already marks focus; the global outline would double it. */
     outline: none;
@@ -238,7 +236,7 @@
   /* Native selects need the arrow drawn in, or they render light-on-light. */
   select.field {
     appearance: none;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5 6 6.5l5-5' stroke='%238fa0a4' stroke-width='1.6' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5 6 6.5l5-5' stroke='%23a3a39e' stroke-width='1.6' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
     background-repeat: no-repeat;
     background-position: right 12px center;
     padding-right: 34px;
@@ -247,7 +245,7 @@
   /* The compact field of the one-line composer (M55): same look as .field,
      sized like the terminal buttons beside it. */
   .field-sm {
-    min-height: 36px;
+    min-height: 40px;
     padding-top: 8px;
     padding-bottom: 8px;
     padding-left: 12px;
@@ -265,16 +263,17 @@
     @apply inline-flex items-center justify-center gap-2 rounded-[--r-md] px-4 py-2.5 text-[14px] font-medium;
     min-height: 40px; /* comfortable touch target */
     color: var(--on-accent);
-    font-weight: 700;
-    background: var(--accent);
-    border: 1px solid var(--accent);
+    font-weight: 600;
+    background: var(--accent-fill);
+    border: 1px solid var(--accent-fill);
     transition:
       filter var(--dur) var(--ease),
       transform var(--dur) var(--ease),
       box-shadow var(--dur) var(--ease);
   }
   .btn-primary:hover:not(:disabled) {
-    filter: brightness(1.08);
+    background: var(--accent-fill-hi);
+    border-color: var(--accent-fill-hi);
   }
   .btn-primary:active:not(:disabled) {
     /* A tiny press, not a bounce. */
@@ -300,7 +299,7 @@
       color var(--dur) var(--ease);
   }
   .btn-ghost:hover:not(:disabled) {
-    background: var(--surface-2);
+    background: var(--surface-3);
     border-color: rgba(255, 255, 255, 0.2);
     color: var(--text-1);
   }
@@ -314,16 +313,16 @@
   .btn-danger {
     @apply inline-flex items-center justify-center rounded-[--r-md] px-4 py-2.5 text-[14px] font-medium;
     min-height: 40px;
-    color: #ffdde1;
-    background: rgba(242, 112, 127, 0.16);
-    border: 1px solid rgba(242, 112, 127, 0.4);
+    color: #ffdcd8;
+    background: rgba(242, 139, 130, 0.14);
+    border: 1px solid rgba(242, 139, 130, 0.4);
     transition:
       background-color var(--dur) var(--ease),
       border-color var(--dur) var(--ease);
   }
   .btn-danger:hover:not(:disabled) {
-    background: rgba(242, 112, 127, 0.26);
-    border-color: rgba(242, 112, 127, 0.6);
+    background: rgba(242, 139, 130, 0.24);
+    border-color: rgba(242, 139, 130, 0.6);
   }
   .btn-danger:disabled {
     cursor: not-allowed;
@@ -348,8 +347,8 @@
   .chip {
     @apply inline-flex shrink-0 items-center gap-1.5 rounded-[--r-sm] px-2 py-0.5 text-[12px] font-medium;
     color: var(--chip-fg, var(--text-2));
-    background: var(--chip-bg, var(--surface-2));
-    border: 1px solid var(--line);
+    background: var(--chip-bg, var(--surface-3));
+    border: 1px solid transparent;
   }
 
   /* The one card that is currently live. A ring in the accent plus a faint
@@ -369,7 +368,7 @@
     transition: background-color var(--dur) var(--ease);
   }
   .row:hover {
-    background: rgba(255, 255, 255, 0.022);
+    background: rgba(255, 255, 255, 0.03);
   }
 
   /* Counters and clocks, so digits don't shift the layout as they tick. */
@@ -675,7 +674,7 @@
   gap: 2px;
   padding: 3px;
   border-radius: var(--r-md);
-  background: rgba(0, 0, 0, 0.2);
+  background: var(--bg);
   border: 1px solid var(--line);
 }
 .tab {
@@ -692,18 +691,16 @@
 .tab:disabled { opacity: 0.45; cursor: not-allowed; }
 .tab[aria-selected='true'] {
   color: var(--text-1);
-  background: var(--surface-2);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  background: var(--surface-3);
+  box-shadow: none;
 }
 /* The assistant's tab is marked by a hairline underneath rather than a filled
    pill. A block of colour here would compete with everything on the page; a
    1px rule says the same thing and stays out of the way. */
 .tab-jarvis[aria-selected='true'] {
   color: var(--text-1);
-  background: var(--surface-2);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.05),
-    inset 0 -1px 0 var(--jarvis);
+  background: var(--surface-3);
+  box-shadow: inset 0 -2px 0 var(--jarvis);
 }
 /* Something was said while you were in the other room. No glow — at 5px a
    solid dot is already the most conspicuous thing in a strip of grey text. */
@@ -768,8 +765,8 @@
 /* The owner's own turn. A quiet slab, right-aligned — a person speaking. */
 .jarvis-you {
   padding: 8px 12px;
-  border-radius: var(--r-sm);
-  background: rgba(255, 255, 255, 0.05);
+  border-radius: 12px 12px 2px 12px;
+  background: #2b3566;
   color: var(--text-1);
 }
 
@@ -794,7 +791,7 @@
    keyboard cursor on the queue. Text-first, box-drawn, no glow.
    ========================================================================= */
 .term-bar {
-  background: var(--surface-2);
+  background: var(--surface-1);
   border-bottom: 1px solid var(--line);
   font-size: 12.5px;
 }
@@ -811,34 +808,42 @@
   border-radius: var(--r-sm);
   border: 1px solid var(--line-strong);
   background: var(--surface-3);
-  color: var(--text-1);
-  font-family: inherit;
-  font-size: 12px;
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
   line-height: 18px;
 }
 .term-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
   min-height: 36px;
-  padding: 0 12px;
-  border-radius: var(--r-sm);
+  padding: 0 14px;
+  border-radius: var(--r-md);
   border: 1px solid var(--line-strong);
   background: transparent;
-  color: var(--text-2);
-  font-size: 13px;
+  color: var(--text-1);
+  font-size: 13.5px;
+  transition:
+    background-color var(--dur) var(--ease),
+    border-color var(--dur) var(--ease),
+    color var(--dur) var(--ease);
 }
 .term-btn:hover {
   color: var(--text-1);
-  border-color: var(--text-4);
+  background: var(--surface-3);
 }
 .term-btn-primary {
-  border-color: var(--accent);
-  color: var(--accent);
+  border-color: var(--accent-fill);
+  background: var(--accent-fill);
+  color: var(--on-accent);
+  font-weight: 600;
 }
 .term-btn-primary:hover {
-  color: var(--accent-hi);
-  border-color: var(--accent-hi);
+  color: var(--on-accent);
+  border-color: var(--accent-fill-hi);
+  background: var(--accent-fill-hi);
 }
 .term-btn:disabled {
   opacity: 0.5;
@@ -851,12 +856,13 @@
 }
 .term-btn-quiet:hover {
   color: var(--text-1);
-  border-color: var(--line-strong);
+  border-color: transparent;
+  background: var(--surface-3);
 }
 /* The queue row under the j/k cursor. */
 .row-selected {
   background: var(--surface-2);
-  box-shadow: inset 2px 0 0 var(--accent);
+  box-shadow: inset 0 0 0 2px var(--accent);
 }
 .row-selected:hover {
   background: var(--surface-2);
@@ -870,12 +876,12 @@
   max-width: 100%;
   align-items: center;
   gap: 8px;
-  min-height: 32px;
+  min-height: 36px;
   padding: 0 12px;
-  border-radius: var(--r-sm);
+  border-radius: var(--r-md);
   border: 1px solid transparent;
-  color: var(--text-3);
-  font-size: 13px;
+  color: var(--text-2);
+  font-size: 13.5px;
   transition:
     background-color var(--dur) var(--ease),
     color var(--dur) var(--ease);
@@ -885,10 +891,12 @@
   background: var(--surface-2);
 }
 .term-tab[aria-pressed='true'],
-.term-tab[aria-expanded='true'] {
+.term-tab[aria-expanded='true'],
+.term-tab[aria-current='page'] {
   color: var(--text-1);
-  background: var(--accent-dim);
-  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  background: var(--surface-3);
+  border-color: transparent;
+  font-weight: 600;
 }
 
 /* glyph | title | folder | state | time. Below 760px the folder and time give way. */
@@ -933,5 +941,107 @@
   .term-tab,
   .qline {
     min-height: 40px;
+  }
+}
+
+/* ============================================================================
+   App shell (M58, D 시안): nav | task list | main | team & assistant.
+   Each column scrolls on its own so the list never pushes the detail away.
+   ≥1360px: all four. 1024–1359px: the team & assistant column becomes a
+   drawer over the right edge (.shell-side-open shows it). <1024px: one
+   column, nav on top — usable, not the target.
+   ========================================================================= */
+.shell {
+  display: grid;
+  grid-template-columns: 216px 340px minmax(0, 1fr) 340px;
+  grid-template-areas: 'nav list main side';
+  height: 100vh;
+  background: var(--bg);
+}
+.shell-nav {
+  grid-area: nav;
+  min-height: 0;
+  overflow-y: auto;
+  border-right: 1px solid var(--line);
+}
+.shell-list {
+  grid-area: list;
+  min-height: 0;
+  overflow-y: auto;
+  border-right: 1px solid var(--line);
+}
+.shell-main {
+  grid-area: main;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  background: var(--surface-1);
+}
+.shell-side {
+  grid-area: side;
+  min-height: 0;
+  overflow: hidden;
+  border-left: 1px solid var(--line);
+  background: var(--bg);
+}
+/* The drawer's own close button only matters when it is a drawer. */
+.shell-side-close {
+  display: none;
+}
+@media (max-width: 1599px) {
+  .shell {
+    grid-template-columns: 208px 300px minmax(0, 1fr) 320px;
+  }
+}
+@media (max-width: 1359px) {
+  .shell {
+    grid-template-columns: 200px 300px minmax(0, 1fr);
+    grid-template-areas: 'nav list main';
+  }
+  .shell-side {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 30;
+    width: min(360px, 92vw);
+    box-shadow: var(--elev-3);
+    transform: translateX(105%);
+    visibility: hidden;
+    transition:
+      transform var(--dur-slow) var(--ease),
+      visibility 0s linear var(--dur-slow);
+  }
+  .shell-side-open .shell-side {
+    transform: none;
+    visibility: visible;
+    transition: transform var(--dur-slow) var(--ease);
+  }
+  .shell-side-close {
+    display: inline-flex;
+  }
+}
+@media (max-width: 1023px) {
+  .shell {
+    display: flex;
+    flex-direction: column;
+    height: auto;
+    min-height: 100vh;
+  }
+  .shell-nav,
+  .shell-list,
+  .shell-main {
+    overflow: visible;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+}
+/* Only for the drawer layout: a button that opens it. */
+.shell-side-toggle {
+  display: none;
+}
+@media (max-width: 1359px) {
+  .shell-side-toggle {
+    display: inline-flex;
   }
 }
