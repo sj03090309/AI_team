@@ -179,12 +179,14 @@ start() {
 # 서비스는 시작할 때 소스를 한 번 읽고, 화면은 빌드해 둔 파일을 내보낸다.
 # 그래서 "다시 켜기"에는 빌드가 반드시 들어가야 한다 — 이게 빠지면 껐다 켜도
 # 예전 화면이 그대로 나오고, 사람은 자기가 뭘 잘못했나 찾게 된다.
+# 빌드는 서비스가 쓰는 것만 한다 (scripts/build-service.mjs): shared + 화면 번들,
+# 화면 입력이 안 바뀌었으면 번들은 건너뛴다. 타입 검사는 push 전 점검이 한다.
 restart() {
   stop_all >/dev/null
 
   if service_installed; then
     printf '새 코드를 준비하는 중… '
-    if ! pnpm build >>"$LOG_FILE" 2>&1; then
+    if ! pnpm run build:service >>"$LOG_FILE" 2>&1; then
       echo
       err "빌드에 실패해서 켜지 않았어요. 예전 코드가 그대로 남아 있습니다."
       tail -n 20 "$LOG_FILE" 2>/dev/null | sed 's/^/  /'
