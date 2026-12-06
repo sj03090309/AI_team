@@ -31,6 +31,8 @@ function initWorkspace(): string {
 
 const { createRun, runPipeline } = await import('../src/orchestrator/pipeline.js');
 const { maybeScheduleRework } = await import('../src/orchestrator/rework.js');
+const { summaryCapFor } = await import('../src/orchestrator/context.js');
+const { loadAgentDefinition } = await import('../src/agents/loader.js');
 const { listArtifactsByRun } = await import('../src/db/artifacts.js');
 const { listLedgerByRun } = await import('../src/db/ledger.js');
 const { composePipeline } = await import('../src/presets/compose.js');
@@ -77,6 +79,19 @@ test('CEO 판정은 재작업과 재검토가 끝난 뒤 마지막에 — 고치
   } finally {
     delete process.env.AITEAM_TEST_REJECT_STAGE;
   }
+});
+
+test('기획자는 잘리는 길이보다 짧게, 수용 기준을 먼저 쓰라고 듣는다 (M60)', () => {
+  // 8개 중 4개 계획이 정확히 6001자 — 잘린 끝에 있던 수용 기준이 팀에 안 갔다.
+  const pm = loadAgentDefinition('pm')!;
+  const cap = summaryCapFor('plan');
+  const told = Number(/전체 (\d+)자 이내/.exec(pm.systemPrompt)?.[1]);
+  assert.ok(told > 0 && told <= cap - 1500, `목표 ${told}자는 자르는 길이 ${cap}자보다 넉넉히 짧아야 한다`);
+  assert.equal(Number(/앞부분 (\d+)자까지만/.exec(pm.systemPrompt)?.[1]), cap, '기획자에게 알려 준 자르는 길이가 실제와 같아야 한다');
+  const criteria = pm.systemPrompt.indexOf('**수용 기준**');
+  const scope = pm.systemPrompt.indexOf('**범위**');
+  const edges = pm.systemPrompt.indexOf('**엣지 케이스**');
+  assert.ok(criteria !== -1 && criteria < scope && criteria < edges, '수용 기준이 산출물 목록 앞쪽에');
 });
 
 test('재작업 배정: 아직 안 돈 CEO만 맨 뒤로 옮기고, 이미 지난 단계는 건드리지 않는다 (M60)', () => {
