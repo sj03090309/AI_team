@@ -4,6 +4,8 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { ArtifactType } from '@aiteam/shared';
+import type { StageDefinition } from '../src/presets/feature-dev.js';
 
 /**
  * M60 돈 줄이기, end to end on the fake engine: which stages run on Opus, where
@@ -28,6 +30,8 @@ function initWorkspace(): string {
 }
 
 const { createRun, runPipeline } = await import('../src/orchestrator/pipeline.js');
+const { maybeScheduleRework } = await import('../src/orchestrator/rework.js');
+const { listArtifactsByRun } = await import('../src/db/artifacts.js');
 const { listLedgerByRun } = await import('../src/db/ledger.js');
 const { composePipeline } = await import('../src/presets/compose.js');
 const { config } = await import('../src/config.js');
@@ -52,4 +56,51 @@ test('무거운 작업이라도 Opus는 첫 구현만 — 반려 뒤 재작업�
   } finally {
     delete process.env.AITEAM_TEST_REJECT_STAGE;
   }
+});
+
+test('CEO 판정은 재작업과 재검토가 끝난 뒤 마지막에 — 고치기 전 코드를 판정하지 않는다 (M60)', async () => {
+  process.env.AITEAM_TEST_REJECT_STAGE = 'techlead';
+  try {
+    const preset = composePipeline('backend', 'large');
+    assert.equal(preset.stages.at(-1)?.stage, 'ceo');
+    const task = '인증 모듈 전체를 리팩터링해줘';
+    const run = createRun({ task, preset, tokenBudget: 200_000 });
+    await runPipeline({ runId: run.id, task, preset, workspacePath: initWorkspace(), engine: 'claude' });
+
+    const agents = listLedgerByRun(run.id).map((r) => r.agent);
+    assert.deepEqual(agents.slice(-4), ['techlead', 'backend', 'techlead', 'ceo']);
+    assert.equal(agents.filter((a) => a === 'ceo').length, 1, 'CEO는 한 번만');
+    // The direction artifact is the run's last word, after the second review.
+    const types = listArtifactsByRun(run.id).map((a) => a.type);
+    assert.equal(types.at(-1), 'direction');
+    assert.ok(types.lastIndexOf('review') < types.lastIndexOf('direction'));
+  } finally {
+    delete process.env.AITEAM_TEST_REJECT_STAGE;
+  }
+});
+
+test('재작업 배정: 아직 안 돈 CEO만 맨 뒤로 옮기고, 이미 지난 단계는 건드리지 않는다 (M60)', () => {
+  const S = (stage: string, produces: ArtifactType): StageDefinition => ({
+    stage,
+    consumes: [],
+    produces,
+    permissionMode: 'plan',
+    maxTurns: 1,
+  });
+  const verdict = { summary: '조건부 승인 — 고칠 곳이 있어요' };
+
+  const stages = [S('pm', 'plan'), S('backend', 'diff'), S('techlead', 'review'), S('ceo', 'direction')];
+  maybeScheduleRework(stages, new Map([['diff', {}]]), stages[2], verdict);
+  assert.deepEqual(
+    stages.map((s) => `${s.stage}:${s.produces}`),
+    ['pm:plan', 'backend:diff', 'techlead:review', 'backend:rework', 'techlead:review', 'ceo:direction'],
+  );
+
+  // A CEO placed before the review (an odd preset) has already had its turn.
+  const early = [S('pm', 'plan'), S('backend', 'diff'), S('ceo', 'direction'), S('techlead', 'review')];
+  maybeScheduleRework(early, new Map([['diff', {}]]), early[3], verdict);
+  assert.deepEqual(
+    early.map((s) => s.stage),
+    ['pm', 'backend', 'ceo', 'techlead', 'backend', 'techlead'],
+  );
 });

@@ -269,8 +269,11 @@ const qa = (consumes: StageDefinition['consumes']): StageDefinition => ({
  * owner actually wanted?" — and files improvement items. Kept off small and
  * medium work because a verdict session on a two-file change costs more than
  * the change did, which would violate the owner's own first principle.
+ *
+ * Always the last stage: after the final review, and — when the review asks
+ * for changes — after the rework and second review too (rework.ts moves it, M60).
  */
-const ceo = (consumes: StageDefinition['consumes']): StageDefinition => ({
+const ceo =(consumes: StageDefinition['consumes']): StageDefinition => ({
   stage: 'ceo',
   consumes,
   produces: 'direction',
