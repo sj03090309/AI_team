@@ -193,3 +193,12 @@ test('기존 이어서 작업과 이대로 받아들이기도 그대로 동작�
   assert.deepEqual(acc.json(), { accepted: true, prUrl: null, publishError: null });
   assert.equal(getTask(pending.id)!.status, 'completed');
 });
+
+test('followUpTitleBase: an untitled parent is named by the start of its request', async () => {
+  const { followUpTitleBase } = await import('../src/http/routes/tasks.js');
+  const base = { title: '', prompt: '할 일 목록에 마감일 표시 추가\n세부 내용' } as Parameters<typeof followUpTitleBase>[0];
+  assert.equal(followUpTitleBase(base), '할 일 목록에 마감일 표시 추가');
+  assert.equal(followUpTitleBase({ ...base, title: '할 일 앱' }), '할 일 앱');
+  assert.equal(followUpTitleBase({ ...base, prompt: 'ㄱ'.repeat(60) }), `${'ㄱ'.repeat(40)}…`);
+  assert.equal(followUpTitleBase({ ...base, prompt: '   ' }), '이전 작업');
+});

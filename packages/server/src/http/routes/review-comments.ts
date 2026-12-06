@@ -10,7 +10,7 @@ import {
 import { listArtifactsByRun } from '../../db/artifacts.js';
 import { getTask } from '../../db/tasks.js';
 import { validateWorkspacePath } from './shared.js';
-import { acceptAsIs, hasNewerTaskInFolder, queueFollowUpTask } from './tasks.js';
+import { acceptAsIs, followUpTitleBase, hasNewerTaskInFolder, queueFollowUpTask } from './tasks.js';
 
 const CODE_ARTIFACT_TYPES: ReadonlySet<ArtifactType> = new Set<ArtifactType>(['diff', 'ui-diff', 'rework']);
 
@@ -76,7 +76,7 @@ export function registerReviewCommentRoutes(app: FastifyInstance): void {
     const task = queueFollowUpTask(
       parent,
       formatReviewComments(comments, note),
-      `${parent.title || '이전 작업'} — 리뷰 코멘트 ${comments.length}개 반영`,
+      `${followUpTitleBase(parent)} — 리뷰 코멘트 ${comments.length}개 반영`,
     );
 
     let result: ReviewCommentsResponse = { task, acceptedParent: false, prUrl: null, publishError: null };

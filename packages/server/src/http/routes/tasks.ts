@@ -131,6 +131,18 @@ const batchTaskBodySchema = z.object({
 });
 
 /**
+ * What a follow-up's title starts with: the parent's title, or — since most
+ * tasks are queued without one — the start of what was asked, so the new row
+ * still says which work it continues instead of a bare "이전 작업".
+ */
+export function followUpTitleBase(parent: Task): string {
+  if (parent.title.trim()) return parent.title.trim();
+  const firstLine = parent.prompt.trim().split('\n')[0] ?? '';
+  const short = firstLine.length > 40 ? `${firstLine.slice(0, 40).trimEnd()}…` : firstLine;
+  return short || '이전 작업';
+}
+
+/**
  * True when the folder has a task queued after `parent` — follow-up context
  * built from an older result would describe code that has since moved on.
  */
@@ -380,7 +392,7 @@ export function registerTaskRoutes(app: FastifyInstance): void {
     const workspaceError = validateWorkspacePath(parent.workspacePath);
     if (workspaceError) return reply.code(400).send({ error: workspaceError });
 
-    const task = queueFollowUpTask(parent, parsed.data.prompt, parsed.data.title?.trim() || `${parent.title || '이전 작업'} — 이어서`);
+    const task = queueFollowUpTask(parent, parsed.data.prompt, parsed.data.title?.trim() || `${followUpTitleBase(parent)} — 이어서`);
     return reply.code(201).send(task);
   });
 
