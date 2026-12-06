@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { TaskHoldReason } from './features.js';
+import type { TaskIsolationReason } from './landing.js';
 import type { PrecheckWarning } from './precheck.js';
 
 /** Lifecycle status of a queued unattended-run task. 'cancelled' = the owner stopped it deliberately (M12). */
@@ -58,6 +59,15 @@ export interface Task {
    * other work in the same repository. Off = the old one-folder-one-queue way.
    */
   isolated?: boolean;
+  /**
+   * M59-E: the local branch an isolated task's commits go onto — its own, or
+   * the one of the unmerged task it continues. Null = it works (or worked) in
+   * the folder itself. Its result reaches the folder only by 내 폴더에 반영
+   * (or a PR merge), see landing.ts.
+   */
+  workBranch?: string | null;
+  /** M59-E: why it went to its own workspace without being asked (see TaskIsolationReason). */
+  isolatedReason?: TaskIsolationReason | null;
   /**
    * 혼자 빠르게 (M59): one engineer and nothing else — no planner, tests,
    * review or security pass (the planner stays only with planFirst on).

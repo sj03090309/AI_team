@@ -88,6 +88,17 @@ export function pushBranch(
   git(cwd, ['push', '--force-with-lease', authUrl, `${commit}:refs/heads/${branch}`]);
 }
 
+/**
+ * Where to fetch a GitHub repository from after a merge (M59-E), the token
+ * inline for that one command like pushBranch. Tests set
+ * AITEAM_TEST_GITHUB_GIT_URL to a local repository so no test reaches GitHub.
+ */
+export function githubFetchUrl(ref: RepoRef, token: string): string {
+  const testUrl = process.env.AITEAM_TEST_GITHUB_GIT_URL;
+  if (testUrl) return testUrl;
+  return `https://x-access-token:${token}@github.com/${ref.owner}/${ref.repo}.git`;
+}
+
 export interface PullRequest {
   number: number;
   url: string;

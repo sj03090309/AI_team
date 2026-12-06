@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import type { WsEvent } from '@aiteam/shared';
+import type { LocalSyncOutcome, Task, WsEvent } from '@aiteam/shared';
 import { config, getGithubToken } from '../../config.js';
 import { listActivityByRun, ACTIVITY_MAX_PER_RUN } from '../../db/activity.js';
 import { listArtifactsByRun } from '../../db/artifacts.js';
@@ -8,12 +8,21 @@ import { listLedgerByRun } from '../../db/ledger.js';
 import { findActiveRun, getRun, markRunPrMerged, updateRunStatus } from '../../db/runs.js';
 import { getSteerNote, insertSteerNote, listSteerNotes } from '../../db/steer.js';
 import { deliverSteerNow } from '../../engine/stage-input.js';
-import { getTaskByRunId } from '../../db/tasks.js';
+import { getTask, getTaskByRunId, getTaskWorkHead } from '../../db/tasks.js';
 import { createRun, runPipeline } from '../../orchestrator/pipeline.js';
-import { cleanupTaskWorktree } from '../../orchestrator/worktree.js';
+import { tidyWorktreeAfterMerge } from '../../orchestrator/worktree.js';
 import { featureDevPreset } from '../../presets/feature-dev.js';
 import { listPresets, resolvePreset } from '../../presets/index.js';
-import { deleteBranch, isPullRequestMerged, mergePullRequest, parseOrigin } from '../../git/github.js';
+import {
+  deleteBranch,
+  getDefaultBranch,
+  githubFetchUrl,
+  isPullRequestMerged,
+  mergePullRequest,
+  parseOrigin,
+  type RepoRef,
+} from '../../git/github.js';
+import { markLandedChain, pullAfterRemoteMerge } from '../../orchestrator/land-local.js';
 import { broadcast } from '../../ws/hub.js';
 
 const createRunBodySchema = z.object({
@@ -34,16 +43,6 @@ const steerBodySchema = z.object({ text: z.string().trim().min(1).max(STEER_TEXT
 const FINISHED_RUN_STATUSES = new Set(['completed', 'failed', 'cancelled']);
 
 const ACTIVITY_DEFAULT_LIMIT = 200;
-
-/**
- * Once a task's PR is on the default branch, its own git worktree (M55) has
- * done its job. Skipped while the task could still use it — the cleanup is
- * housekeeping and must never pull the floor out from under a run.
- */
-function tidyWorktreeAfterMerge(task: { id: string; workspacePath: string; status: string }): void {
-  if (task.status === 'running' || task.status === 'paused' || task.status === 'pending') return;
-  cleanupTaskWorktree(task, 'PR 머지');
-}
 
 export function registerRunRoutes(app: FastifyInstance): void {
   app.get('/api/presets', async () => {
@@ -178,8 +177,9 @@ export function registerRunRoutes(app: FastifyInstance): void {
    * One-click merge — "이제 올려줘".
    *
    * The pipeline only ever opens a PR; landing it on the default branch is an
-   * explicit human action, and this is that action. Squash-merges the PR the
-   * run created.
+   * explicit human action, and this is that action. Merges the PR the run
+   * created, then (M59-E) brings the result into the owner's folder when that
+   * can be done safely — `localSync` says what happened there.
    */
   app.post('/api/runs/:id/merge', async (request, reply) => {
     const { id } = request.params as { id: string };
@@ -210,8 +210,8 @@ export function registerRunRoutes(app: FastifyInstance): void {
       // return before the cleanup below — so those aiteam/... branches stayed
       // on the remote forever.
       if (run.prBranch) await deleteBranch(ref, token, run.prBranch);
-      tidyWorktreeAfterMerge(task);
-      return { merged: true, alreadyMerged: true, prUrl: run.prUrl };
+      const localSync = await afterRemoteMerge(task, ref, token);
+      return { merged: true, alreadyMerged: true, prUrl: run.prUrl, localSync };
     }
 
     try {
@@ -230,8 +230,40 @@ export function registerRunRoutes(app: FastifyInstance): void {
     // default branch. Best-effort inside deleteBranch() — the merge already
     // succeeded, so housekeeping must not turn it into an error response.
     if (run.prBranch) await deleteBranch(ref, token, run.prBranch);
-    tidyWorktreeAfterMerge(task);
+    const localSync = await afterRemoteMerge(task, ref, token);
 
-    return { merged: true, prUrl: run.prUrl };
+    return { merged: true, prUrl: run.prUrl, localSync };
   });
+}
+
+/**
+ * After a PR is on GitHub's default branch (M59-E): earlier tasks of the same
+ * separate-workspace chain came in with it (the PR was cut from the chain's
+ * branch), worktrees that did their job are tidied, and the owner's own folder
+ * gets the merge too — `git pull --ff-only` when it is clean and on that
+ * branch; otherwise only a sentence saying why not. Never throws: the merge
+ * already happened.
+ */
+async function afterRemoteMerge(task: Task, ref: RepoRef, token: string): Promise<LocalSyncOutcome> {
+  const landed = [task.id];
+  const head = task.workBranch ? getTaskWorkHead(task.id) : null;
+  if (head) {
+    try {
+      landed.push(...markLandedChain(task, head, task.workspacePath));
+    } catch (err) {
+      console.warn(`[merge] 앞 작업들을 반영됨으로 적지 못했어요: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  for (const id of new Set(landed)) {
+    const t = getTask(id);
+    if (t) tidyWorktreeAfterMerge(t);
+  }
+
+  let base: string;
+  try {
+    base = await getDefaultBranch(ref, token);
+  } catch {
+    return { pulled: false, message: '기본 가지 이름을 GitHub에서 읽지 못해서 내 폴더로는 가져오지 않았어요. 나중에 git pull 하면 들어와요.' };
+  }
+  return pullAfterRemoteMerge({ folder: task.workspacePath, branch: base, url: githubFetchUrl(ref, token), secret: token });
 }

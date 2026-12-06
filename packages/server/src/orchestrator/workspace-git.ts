@@ -136,6 +136,19 @@ export function gitIsAncestorOfHead(cwd: string, sha: string): boolean {
   }
 }
 
+/** The commit a local branch points at, or null when there is no such branch (M59-E). */
+export function gitBranchTip(cwd: string, branch: string): string | null {
+  try {
+    return execFileSync('git', ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}^{commit}`], {
+      cwd,
+      encoding: 'utf-8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+  } catch {
+    return null;
+  }
+}
+
 /** Full shas of commits that a `git revert` already undid in the current branch (newest 1000 reverts). */
 export function gitRevertedShas(cwd: string): string[] {
   const out = git(cwd, ['log', '--format=%B%x00', '--grep=^This reverts commit ', '-n', '1000', 'HEAD']);

@@ -26,11 +26,14 @@ import {
 import {
   deleteTask,
   getTask,
+  getTaskWorkHead,
   getTaskWorktreePath,
   insertTask,
   listBlockedTaskIds,
   listTasks,
   listTasksByWorkspace,
+  setTaskIsolatedReason,
+  setTaskWorkBranch,
   updateTask,
 } from '../../db/tasks.js';
 import { cancelRun } from '../../engine/cancellation.js';
@@ -157,6 +160,13 @@ export function hasNewerTaskInFolder(parent: Task): boolean {
   return listTasksByWorkspace(parent.workspacePath).some((task) => task.position > parent.position);
 }
 
+/** A separate-workspace result that is not in the owner's folder yet (no PR merge, no 내 폴더에 반영). */
+function continuesParentBranch(parent: Task): boolean {
+  if (!parent.workBranch || !getTaskWorkHead(parent.id)) return false;
+  const run = parent.runId ? getRun(parent.runId) : undefined;
+  return run != null && !run.prMergedAt;
+}
+
 /**
  * Queues a follow-up on top of `parent` — the 이어서 작업 path, also used by
  * the owner's line-comment review (M56-②): the earlier request, its files and
@@ -173,7 +183,7 @@ export function queueFollowUpTask(
   title: string,
   opts: { solo?: boolean; precheck?: PrecheckWarning[] } = {},
 ): Task {
-  const task = insertTask({
+  const inserted = insertTask({
     id: randomUUID(),
     title,
     prompt: buildFollowUpPrompt(parent, request),
@@ -183,9 +193,19 @@ export function queueFollowUpTask(
     parentTaskId: parent.id,
     // Continue on the same engine the earlier work was done with.
     engine: parent.engine,
+    // M59-E: and in the same kind of place — a separate workspace stays one.
+    isolated: parent.isolated === true,
     solo: opts.solo,
     precheck: opts.precheck ?? precheckRequest(request, { engine: parent.engine, workspacePath: parent.workspacePath }),
   });
+  // M59-E: the earlier result is still only on its branch, not in the folder —
+  // go on from there (the scheduler picks the exact start), so the follow-up
+  // builds on that result and 내 폴더에 반영 on it brings both in.
+  if (continuesParentBranch(parent)) {
+    setTaskWorkBranch(inserted.id, parent.workBranch!);
+    setTaskIsolatedReason(inserted.id, 'parent');
+  }
+  const task = getTask(inserted.id) ?? inserted;
 
   broadcast({
     type: 'task-queued',
@@ -621,10 +641,16 @@ export function registerTaskRoutes(app: FastifyInstance): void {
       }
     }
 
-    const task = updateTask(id, { ...parsed.data, ...rejudged });
-    if (!task) {
+    const updatedTask = updateTask(id, { ...parsed.data, ...rejudged });
+    if (!updatedTask) {
       return reply.code(404).send({ error: `Task "${id}" not found` });
     }
+    // M59-E: switched to the folder itself — no branch to continue on, nothing to 반영.
+    if (parsed.data.isolated === false) {
+      setTaskWorkBranch(id, null);
+      setTaskIsolatedReason(id, null);
+    }
+    const task = getTask(id) ?? updatedTask;
 
     const event: WsEvent = {
       type: 'task-updated',

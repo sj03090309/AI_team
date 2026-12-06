@@ -316,6 +316,11 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
   // its own baseline commit first, so agent commits contain only agent
   // changes and the user's work is trivially identifiable afterwards. On
   // resume this is a no-op (the [wip]/stage checkpoints left nothing dirty).
+  // M59-E: a queued task never gets here with the owner's unsaved work in the
+  // folder itself — the scheduler moves it to its own worktree first (see
+  // moveOffDirtyFolder), so in the owner's folder this only fences off what
+  // the setup command or the test run left, or the owner's work when no
+  // worktree could be made.
   try {
     const baseline = gitCheckpoint(workspacePath, '[aiteam] baseline — 실행 전 기존 변경 보존');
     if (baseline.committed) headSha = gitHeadSha(workspacePath);

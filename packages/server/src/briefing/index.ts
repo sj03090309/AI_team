@@ -1,4 +1,4 @@
-import type { Task } from '@aiteam/shared';
+import { needsLanding, type Task } from '@aiteam/shared';
 import { listBacklog } from '../db/backlog.js';
 import { rolloverWindowIfElapsed } from '../db/quota.js';
 import { getRunsByIds } from '../db/runs.js';
@@ -50,7 +50,7 @@ export interface Briefing {
     failed: BriefingItem[];
     /** Held back because something earlier in the same folder failed. */
     blocked: BriefingItem[];
-    /** Approved work waiting for the one-click merge. */
+    /** Approved work waiting for the one-click merge — a PR, or 내 폴더에 반영 (M59-E). */
     readyToMerge: BriefingItem[];
   };
 
@@ -128,10 +128,8 @@ export function buildBriefing(since: string | null): Briefing {
   // is the only way to know a PR exists (see runs.pr_number). Already-merged
   // runs are excluded (M34): without that check this row survived the merge
   // and the briefing kept opening with work the owner had already finished.
-  const readyToMerge = tasks.filter((t) => {
-    const run = t.runId ? runs.get(t.runId) : undefined;
-    return t.status === 'completed' && run?.prNumber != null && run.prMergedAt == null;
-  });
+  // M59-E: or finished in a separate workspace and waiting for 내 폴더에 반영.
+  const readyToMerge = tasks.filter((t) => needsLanding(t, t.runId ? runs.get(t.runId) : undefined, tasks));
 
   const lessons = getLessons();
   const trends = listAllTrends();

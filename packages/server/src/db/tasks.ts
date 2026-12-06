@@ -2,10 +2,12 @@ import {
   DEFAULT_TASK_ENGINE,
   PRECHECK_CODES,
   TASK_HOLD_REASONS,
+  TASK_ISOLATION_REASONS,
   type PrecheckWarning,
   type Task,
   type TaskEngine,
   type TaskHoldReason,
+  type TaskIsolationReason,
   type TaskStatus,
 } from '@aiteam/shared';
 import { getDb } from './index.js';
@@ -29,6 +31,8 @@ interface TaskRow {
   request: string | null;
   solo: number | null;
   precheck: string | null;
+  work_branch: string | null;
+  isolated_reason: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -47,6 +51,11 @@ function rowToTask(row: TaskRow): Task {
     parentTaskId: row.parent_task_id,
     engine: row.engine === 'codex' ? 'codex' : 'claude',
     isolated: row.isolated === 1,
+    workBranch: row.work_branch ?? null,
+    // A reason this build does not know reads as none, like hold_reason.
+    isolatedReason: (TASK_ISOLATION_REASONS as readonly string[]).includes(row.isolated_reason ?? '')
+      ? (row.isolated_reason as TaskIsolationReason)
+      : null,
     planFirst: row.plan_first === 1,
     solo: row.solo === 1,
     request: row.request ?? null,
@@ -278,6 +287,34 @@ export function getTaskWorktreePath(id: string): string | null {
 /** Writes the worktree path down — so a resume goes back to it — or clears it with null. */
 export function setTaskWorktreePath(id: string, path: string | null): void {
   getDb().prepare('UPDATE tasks SET worktree_path = ? WHERE id = ?').run(path, id);
+}
+
+// --- M59-E 내 폴더에 반영: where an isolated task's result is -------------------
+
+/** The branch an isolated task's commits go onto, or null to forget it (it runs in the folder itself). */
+export function setTaskWorkBranch(id: string, branch: string | null): void {
+  getDb().prepare('UPDATE tasks SET work_branch = ? WHERE id = ?').run(branch, id);
+}
+
+/**
+ * The commit its branch was at when the task finished — what 내 폴더에 반영
+ * merges, so a later task continuing the same branch is not swept in with it.
+ * Server bookkeeping, like worktree_path: not part of Task.
+ */
+export function getTaskWorkHead(id: string): string | null {
+  const row = getDb().prepare('SELECT work_head FROM tasks WHERE id = ?').get(id) as
+    | { work_head: string | null }
+    | undefined;
+  return row?.work_head ?? null;
+}
+
+export function setTaskWorkHead(id: string, sha: string | null): void {
+  getDb().prepare('UPDATE tasks SET work_head = ? WHERE id = ?').run(sha, id);
+}
+
+/** Why the task went to its own workspace unasked; null = the owner chose (or it did not). */
+export function setTaskIsolatedReason(id: string, reason: TaskIsolationReason | null): void {
+  getDb().prepare('UPDATE tasks SET isolated_reason = ? WHERE id = ?').run(reason, id);
 }
 
 /** Every task in a folder that still has a worktree recorded. */

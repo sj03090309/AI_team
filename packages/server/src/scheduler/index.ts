@@ -1,16 +1,24 @@
 import { TASK_ENGINES, type Task, type TaskEngine, type TaskStatus, type WsEvent } from '@aiteam/shared';
 import { config } from '../config.js';
 import { getQuotaState, rolloverWindowIfElapsed, updateQuotaState } from '../db/quota.js';
-import { listRuns, updateRunLastPauseReason, updateRunStatus } from '../db/runs.js';
+import { getRun, listRuns, updateRunLastPauseReason, updateRunStatus } from '../db/runs.js';
 import {
   findNextTask,
+  getTask,
+  getTaskWorkHead,
   getTaskWorktreePath,
   holdTaskForPlan,
   lastTaskActivityAt,
   listTasks,
+  setTaskIsolatedReason,
+  setTaskWorkBranch,
+  setTaskWorkHead,
   setTaskWorktreePath,
   updateTask,
 } from '../db/tasks.js';
+import { listRunCommits } from '../db/run-stages.js';
+import { ownerFolderChanges } from '../orchestrator/land-local.js';
+import { gitBranchTip, gitHeadSha, gitIsAncestorOfHead } from '../orchestrator/workspace-git.js';
 import { branchNameFor } from '../git/github.js';
 import { notifyOwner } from '../notify/owner.js';
 import { usageGateHeldEngines } from './usage-gate.js';
@@ -353,7 +361,20 @@ async function runTaskSlot(task: Task): Promise<void> {
   try {
     let cwd: string | undefined;
     let note: string | undefined;
-    if (task.isolated) {
+    if (!task.isolated) {
+      // M59-E: the owner left unsaved work in the folder (they work in it by
+      // hand too). Running here would sweep it into the team's commits, so the
+      // task moves to its own workspace instead and leaves the folder alone.
+      const moved = moveOffDirtyFolder(task);
+      if (moved && 'cwd' in moved) {
+        cwd = moved.cwd;
+        // No longer works in the folder, so no longer holds it.
+        activeWorkspaces.delete(task.workspacePath);
+        holdsFolder = false;
+      } else if (moved) {
+        note = moved.note;
+      }
+    } else {
       const prepared = prepareWorktree(task);
       if ('cwd' in prepared) {
         cwd = prepared.cwd;
@@ -395,33 +416,166 @@ async function runTaskSlot(task: Task): Promise<void> {
  * path is written down in the database, and the stage commits made so far
  * live on its branch).
  *
+ * M59-E: a follow-up of a separate-workspace task whose result is not in the
+ * folder yet goes on where that one ended — on the same branch, in the same
+ * worktree when it is still there — so it works on top of that result instead
+ * of on code that does not have it (see worktreePlan).
+ *
  * Never fails the task. When no worktree can be had — not a git repo, no
  * commits yet, the directory next to the repo isn't writable, … — the task is
  * switched back to the ordinary kind for good and runs in the shared folder
  * the way it always did; the reason is logged and shown as the run's note.
  */
 function prepareWorktree(task: Task): { cwd: string } | { note: string } {
-  const branch = branchNameFor(task.prompt.split('\n')[0].slice(0, 60), task.id);
+  const plan = worktreePlan(task);
   const result = ensureTaskWorktree({
     repoPath: task.workspacePath,
     taskId: task.id,
-    branch,
-    existingPath: getTaskWorktreePath(task.id),
+    branch: plan.branch,
+    existingPath: plan.existingPath,
+    startPoint: plan.startPoint,
   });
   if (result.ok) {
     setTaskWorktreePath(task.id, result.path);
+    setTaskWorkBranch(task.id, plan.branch);
+    // The folder now belongs to this task: deleting the earlier one must not remove it.
+    if (plan.takeOverFrom && getTaskWorktreePath(plan.takeOverFrom) === result.path) {
+      setTaskWorktreePath(plan.takeOverFrom, null);
+    }
+    // Queued to continue an earlier result that has since come into the folder:
+    // it simply starts from the folder now, and says nothing about continuing.
+    if (plan.continues === false && task.isolatedReason === 'parent') setTaskIsolatedReason(task.id, null);
     console.log(
-      `[scheduler] 작업 ${task.id.slice(0, 8)}: ${result.reused ? '기존' : '새'} 작업 폴더에서 해요 — ${result.path} (가지 ${branch})`,
+      `[scheduler] 작업 ${task.id.slice(0, 8)}: ${result.reused ? '기존' : '새'} 작업 폴더에서 해요 — ${result.path} (가지 ${plan.branch}${plan.continues ? ', 앞 작업에 이어서' : ''})`,
     );
     return { cwd: result.path };
   }
   setTaskWorktreePath(task.id, null);
+  setTaskWorkBranch(task.id, null);
+  setTaskIsolatedReason(task.id, null);
   updateTask(task.id, { isolated: false });
   const note = `따로 떼어낸 작업 폴더를 만들지 못해 원래 폴더에서 차례대로 해요 — ${result.reason}`;
   console.warn(`[scheduler] 작업 ${task.id.slice(0, 8)}: ${note}`);
   return { note };
 }
 
+/** A task's own branch name — what the scheduler has always called it. */
+function ownBranchName(task: Task): string {
+  return branchNameFor(task.prompt.split('\n')[0].slice(0, 60), task.id);
+}
+
+interface WorktreePlan {
+  branch: string;
+  existingPath: string | null;
+  /** Where a new branch starts, when not at the folder's HEAD. */
+  startPoint?: string;
+  /** The earlier task whose worktree this one takes over. */
+  takeOverFrom?: string;
+  /** Set on a first start: whether it goes on from an unmerged earlier task. */
+  continues?: boolean;
+}
+
+/**
+ * Which branch and folder an isolated task works in.
+ *
+ * - Started before (a resume or retry): the same ones again.
+ * - A follow-up of a separate-workspace task that is not in the owner's folder
+ *   yet: that task's branch, if nothing was added on it since it finished —
+ *   taking over its worktree; otherwise a branch of its own starting at that
+ *   task's result. Either way the earlier result is underneath.
+ * - Anything else: a branch of its own from the folder's HEAD.
+ */
+function worktreePlan(task: Task): WorktreePlan {
+  const own = ownBranchName(task);
+  const existingPath = getTaskWorktreePath(task.id);
+  if (task.runId != null || existingPath) return { branch: task.workBranch ?? own, existingPath };
+
+  const parent = unmergedParent(task);
+  if (!parent) return { branch: own, existingPath: null, continues: false };
+  const parentHead = getTaskWorkHead(parent.id)!;
+  if (gitBranchTip(task.workspacePath, parent.workBranch!) === parentHead) {
+    return {
+      branch: parent.workBranch!,
+      existingPath: getTaskWorktreePath(parent.id),
+      takeOverFrom: parent.id,
+      continues: true,
+    };
+  }
+  return { branch: own, existingPath: null, startPoint: parentHead, continues: true };
+}
+
+/** The earlier task this one continues, when its result is on a branch and not yet in the folder. */
+function unmergedParent(task: Task): Task | null {
+  if (!task.parentTaskId) return null;
+  const parent = getTask(task.parentTaskId);
+  if (!parent?.workBranch || parent.workspacePath !== task.workspacePath) return null;
+  const run = parent.runId ? getRun(parent.runId) : undefined;
+  if (!run || run.prMergedAt) return null;
+  const head = getTaskWorkHead(parent.id);
+  if (!head) return null;
+  try {
+    // Brought in by hand already (the owner merged the branch themselves).
+    if (gitIsAncestorOfHead(task.workspacePath, head)) return null;
+  } catch {
+    return null;
+  }
+  return parent;
+}
+
+/**
+ * M59-E: an ordinary task whose folder holds the owner's unsaved changes runs
+ * in a worktree of its own instead — from then on it is a separate-workspace
+ * task like any other, and its result comes in through 내 폴더에 반영. Returns
+ * null when the folder is clean (or git can't say: the run's own folder check
+ * deals with that), a note when no worktree could be had and it has to run in
+ * the folder after all (the pipeline then fences the owner's changes off in
+ * their own baseline commit, as it always did).
+ *
+ * Checked once, just before the run starts. Edits the owner makes in the folder
+ * while an ordinary task is already running there still end up in that task's
+ * commits — which is why new tasks default to their own workspace.
+ */
+function moveOffDirtyFolder(task: Task): { cwd: string } | { note: string } | null {
+  const changes = ownerFolderChanges(task.workspacePath);
+  if (!changes || changes.length === 0) return null;
+
+  // A run that already committed here and resumes: its commits must be under
+  // the new branch. HEAD has them unless the owner switched branches since.
+  let startPoint: string | undefined;
+  if (task.runId) {
+    const commits = listRunCommits(task.runId);
+    const last = commits[commits.length - 1]?.sha;
+    try {
+      if (last && !gitIsAncestorOfHead(task.workspacePath, last)) startPoint = last;
+    } catch {
+      startPoint = undefined;
+    }
+  }
+  const branch = ownBranchName(task);
+  const result = ensureTaskWorktree({ repoPath: task.workspacePath, taskId: task.id, branch, startPoint });
+  if (!result.ok) {
+    const note = `폴더에 저장 안 된 변경이 있었지만 따로 작업 공간을 만들지 못해서, 그 변경을 먼저 따로 저장(커밋)해 두고 원래 폴더에서 했어요 — ${result.reason}`;
+    console.warn(`[scheduler] 작업 ${task.id.slice(0, 8)}: ${note}`);
+    return { note };
+  }
+  updateTask(task.id, { isolated: true });
+  setTaskWorktreePath(task.id, result.path);
+  setTaskWorkBranch(task.id, branch);
+  setTaskIsolatedReason(task.id, 'dirty-folder');
+  console.log(
+    `[scheduler] 작업 ${task.id.slice(0, 8)}: 폴더에 저장 안 된 변경 ${changes.length}개가 있어서, 건드리지 않게 따로 작업 공간에서 해요 — ${result.path} (가지 ${branch})`,
+  );
+  return { cwd: result.path };
+}
+
+/** The commit a separate-workspace task ended at — what 내 폴더에 반영 merges (M59-E). */
+function recordWorkHead(taskId: string, cwd: string): void {
+  try {
+    setTaskWorkHead(taskId, gitHeadSha(cwd));
+  } catch (err) {
+    console.warn(`[scheduler] 작업 ${taskId.slice(0, 8)}: 끝난 커밋을 기록하지 못했어요 — ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
 
 /**
  * Stop the whole scheduler on a credential failure. Waiting cannot fix a dead
@@ -500,6 +654,11 @@ async function runTask(task: Task, cwd?: string, note?: string): Promise<void> {
     engine: task.engine,
     holdAfterPlan: task.planFirst === true,
   });
+
+  // M59-E: where a separate-workspace result ends — what 내 폴더에 반영 merges
+  // and what a follow-up continues from. Rejected work counts too: accepting it
+  // as it is makes it mergeable without another run.
+  if (cwd && result.status === 'completed') recordWorkHead(task.id, cwd);
 
   // Stopped for the owner, not for a rate limit (M55-④): no sleep, no backoff,
   // and — through the hold — no automatic resume until they approve.
