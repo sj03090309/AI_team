@@ -308,3 +308,15 @@ test('한도에 걸려 중간에 남긴 [wip] 커밋도 같이 되돌린다', as
   assert.ok(existsSync(join(workspacePath, 'pm.txt')));
   assert.equal(git(workspacePath, 'status', '--porcelain'), '');
 });
+
+test('단계 커밋 제목은 주인이 쓴 말 — 이어서 작업의 앞 맥락("## 이어서 하는 작업입니다")이 제목이 되지 않는다 (M59)', async () => {
+  const request = '곱하기 함수도 추가해줘';
+  const prompt = `## 이어서 하는 작업입니다\n이전 작업 설명\n\n## 이번에 추가로 해야 할 일\n${request}`;
+  const workspacePath = initWorkspace();
+  const run = createRun({ task: prompt, preset, tokenBudget: 200_000 });
+  const result = await runPipeline({ runId: run.id, task: prompt, request, preset, workspacePath });
+  assert.equal(result.status, 'completed');
+  const subjects = git(workspacePath, 'log', '--format=%s').split('\n').filter((s) => /^\[(pm|devops|techlead)\] /.test(s));
+  assert.ok(subjects.length > 0);
+  for (const s of subjects) assert.match(s, new RegExp(`^\\[\\w+\\] ${request}$`));
+});

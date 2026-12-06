@@ -864,7 +864,15 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     }
 
     // Clean success: make the official stage-completion checkpoint.
-    const { committed } = stageCheckpoint(runId, workspacePath, stageDef.stage, `[${stageDef.stage}] ${task}`);
+    // Subject = the owner's own words: a follow-up's prompt opens with the earlier
+    // context ("## 이어서 하는 작업입니다…"), and these commits land in the owner's
+    // history when the result is brought into their folder (M59-E).
+    const { committed } = stageCheckpoint(
+      runId,
+      workspacePath,
+      stageDef.stage,
+      `[${stageDef.stage}] ${params.request?.trim() || task}`,
+    );
     const afterSha = gitHeadSha(workspacePath);
     // From where this stage began — its first attempt, when it was resumed — so
     // a [wip] commit an interruption left is part of the stage's change.
