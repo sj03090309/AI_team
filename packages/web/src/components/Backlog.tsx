@@ -1,6 +1,5 @@
 import { useCallback, useState } from 'react';
 import {
-  dismissAllBacklog,
   dismissBacklogItem,
   getBacklog,
   queueBacklogItem,
@@ -10,10 +9,7 @@ import { dayLabel } from '../format';
 import { useRunStore } from '../store/runStore';
 import { useRefreshOnKey } from '../useRefreshOnKey';
 import { invalidateMoreCounts } from './term/moreCountsStore';
-import { backlogSourceLabel, backlogSubtitle, groupBacklog, SCOUT_SOURCE as SCOUT } from './backlogModel';
-
-/** How many of the assistant's ideas show before "더 보기". */
-const SCOUT_PREVIEW = 3;
+import { backlogSourceLabel, backlogSubtitle, groupBacklog } from './backlogModel';
 
 /**
  * The "come back and improve it later" panel. A finished run leaves its
@@ -21,15 +17,8 @@ const SCOUT_PREVIEW = 3;
  * turns any of them into the next queued task — carrying the original
  * reasoning as the prompt, so nothing has to be retyped or remembered.
  *
- * Two kinds of row, kept apart (M46). The team's own suggestions are about
- * work that exists, with a folder and a one-click 맡기기; the assistant's are
- * ideas for programs that don't exist yet. They used to share one list,
- * newest first — so after a few unattended weeks one real panel held 71 of
- * the assistant's ideas with the single team suggestion at row 69. Now the
- * team's come first, the assistant's fold to three, and they can be cleared
- * in one press.
- *
- * M59: what the idle-time folder health check found broken goes above both —
+ * M59: what the idle-time folder health check found broken goes above the
+ * team's suggestions —
  * a failing test suite in a folder the owner works in is the most urgent
  * thing on this page, and it closes itself once a later check passes.
  */
@@ -42,9 +31,6 @@ export function Backlog({ embedded = false }: { embedded?: boolean }) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
-  const [showAllScout, setShowAllScout] = useState(false);
-  const [confirmClear, setConfirmClear] = useState(false);
-  const [clearing, setClearing] = useState(false);
 
   const refresh = useCallback(() => {
     getBacklog()
@@ -54,10 +40,10 @@ export function Backlog({ embedded = false }: { embedded?: boolean }) {
 
   // Runs on mount, when a run finishes (it may have filed new items), when a
   // task is queued (it may have been one of these), and on `backlogTick` — the
-  // idea scout and the health check file suggestions precisely when nothing
-  // in the queue is moving (M26, M59). Before M60 it was every change to the
-  // task list, stage starts included. Held while the tab is hidden and caught
-  // up once when it is shown (useRefreshOnKey).
+  // health check files suggestions precisely when nothing in the queue is
+  // moving (M59). Before M60 it was every change to the task list, stage
+  // starts included. Held while the tab is hidden and caught up once when it
+  // is shown (useRefreshOnKey).
   useRefreshOnKey(reloadKey, refresh);
 
   /** After a change made here: this list and the 더 보기 number. */
@@ -92,25 +78,9 @@ export function Backlog({ embedded = false }: { embedded?: boolean }) {
     }
   }
 
-  async function handleClearScout() {
-    setClearing(true);
-    setError(null);
-    try {
-      await dismissAllBacklog(SCOUT);
-      setConfirmClear(false);
-      setShowAllScout(false);
-      refreshAll();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setClearing(false);
-    }
-  }
-
   if (items.length === 0) return null;
 
-  const { health, team, scout } = groupBacklog(items);
-  const scoutShown = showAllScout ? scout : scout.slice(0, SCOUT_PREVIEW);
+  const { health, team } = groupBacklog(items);
 
   const renderRow = (item: BacklogItem, first: boolean) => (
     <div key={item.id} className="row" style={first ? undefined : { borderTop: '1px solid var(--line)' }}>
@@ -137,8 +107,7 @@ export function Backlog({ embedded = false }: { embedded?: boolean }) {
             <span aria-hidden="true" style={{ color: 'var(--text-4)' }}>
               ·
             </span>
-            {/* A scouted idea is a program that doesn't exist yet, so it
-                has no folder — saying so is more honest than picking one. */}
+            {/* No folder — saying so is more honest than picking one. */}
             <span className="truncate" title={item.workspacePath ?? undefined}>
               {item.workspacePath ? `${item.workspacePath.split('/').pop()}/` : '폴더 미정'}
             </span>
@@ -163,7 +132,7 @@ export function Backlog({ embedded = false }: { embedded?: boolean }) {
         </div>
 
         <div className="flex shrink-0 gap-2">
-          {/* An item with a folder can be queued outright; a scouted idea
+          {/* An item with a folder can be queued outright; one without
               cannot, because nobody has said where it should be built.
               It hands the instruction to the task form instead, where the
               folder is chosen — the missing answer stays a question. */}
@@ -197,7 +166,7 @@ export function Backlog({ embedded = false }: { embedded?: boolean }) {
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
           {!embedded && <h2 className="h-title">이렇게 더 하면 좋겠어요</h2>}
           <p className="h-sub mt-0">
-            {backlogSubtitle({ health: health.length, team: team.length, scout: scout.length })}
+            {backlogSubtitle({ health: health.length, team: team.length })}
           </p>
         </div>
         <span
@@ -225,59 +194,6 @@ export function Backlog({ embedded = false }: { embedded?: boolean }) {
         <div className="flex flex-col" style={health.length > 0 ? { borderTop: '1px solid var(--line)' } : undefined}>
           {team.map((item, i) => renderRow(item, i === 0))}
         </div>
-      )}
-
-      {scout.length > 0 && (
-        <>
-          <div
-            className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2 text-[13px]"
-            style={{
-              borderTop: team.length + health.length > 0 ? '1px solid var(--line)' : undefined,
-              background: 'var(--surface-2)',
-              color: 'var(--text-3)',
-            }}
-          >
-            <span className="flex-1">
-              비서가 찾아온 아이디어 <span className="nums">{scout.length}</span>개
-            </span>
-            {confirmClear ? (
-              <span className="flex items-center gap-2">
-                <span style={{ color: 'var(--text-2)' }}>{scout.length}개를 전부 치울까요?</span>
-                <button type="button" className="btn-ghost" onClick={handleClearScout} disabled={clearing}>
-                  {clearing ? '치우는 중…' : '네, 치워요'}
-                </button>
-                <button type="button" className="btn-quiet" onClick={() => setConfirmClear(false)} disabled={clearing}>
-                  그만두기
-                </button>
-              </span>
-            ) : (
-              <button
-                type="button"
-                className="btn-quiet"
-                onClick={() => setConfirmClear(true)}
-                title="비서가 찾아온 아이디어를 모두 '안 할래요'로 넘겨요. 팀 제안은 그대로 남아요."
-              >
-                전부 안 할래요
-              </button>
-            )}
-          </div>
-          <div className="flex flex-col">
-            {scoutShown.map((item, i) => renderRow(item, i === 0))}
-          </div>
-          {scout.length > SCOUT_PREVIEW && (
-            <button
-              type="button"
-              className="btn-quiet mx-4 mb-3 mt-2 self-start"
-              onClick={() => setShowAllScout((v) => !v)}
-              aria-expanded={showAllScout}
-            >
-              {showAllScout ? '접기' : `${scout.length - SCOUT_PREVIEW}개 더 보기`}
-              <span aria-hidden="true" style={{ opacity: 0.7 }}>
-                {showAllScout ? '▴' : '▾'}
-              </span>
-            </button>
-          )}
-        </>
       )}
 
       {error && (

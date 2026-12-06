@@ -6,9 +6,10 @@ import { join } from 'node:path';
 import Database from 'better-sqlite3';
 
 /**
- * M59: an existing database gains `tasks.request/solo/precheck` and
- * `schedules.solo` without losing a row, and what was there before reads as
- * an ordinary task — the whole team, judged on its full prompt, nothing found.
+ * M59: an existing database gains `tasks.request/solo/precheck` without
+ * losing a row, and what was there before reads as an ordinary task — the
+ * whole team, judged on its full prompt, nothing found. M60: 예약 is gone; an
+ * old `schedules` table is left where it is, untouched.
  */
 
 const dir = mkdtempSync(join(tmpdir(), 'aiteam-mig-judging-'));
@@ -42,21 +43,20 @@ old.close();
 
 const { getDb, closeDb } = await import('../src/db/index.js');
 const { getTask, insertTask } = await import('../src/db/tasks.js');
-const { getSchedule } = await import('../src/db/schedules.js');
 
 const columns = (table: string) =>
   (getDb().prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name);
 
-test('기존 DB에 판정 칸이 생기고, 원래 있던 작업·예약은 평소처럼 읽힌다', () => {
+test('기존 DB에 판정 칸이 생기고, 원래 있던 작업은 평소처럼 읽힌다 (옛 예약 표는 그대로)', () => {
   for (const name of ['request', 'solo', 'precheck']) assert.ok(columns('tasks').includes(name), name);
-  assert.ok(columns('schedules').includes('solo'));
+  assert.ok(!columns('schedules').includes('solo'), '없어진 기능의 표는 건드리지 않는다');
+  assert.equal((getDb().prepare('SELECT count(*) AS n FROM schedules').get() as { n: number }).n, 1);
 
   const t = getTask('t1')!;
   assert.equal(t.title, '옛 작업');
   assert.equal(t.solo, false);
   assert.equal(t.request, null);
   assert.deepEqual(t.precheck, []);
-  assert.equal(getSchedule('s1')!.solo, false);
 });
 
 test('점검 칸에 깨진 값이 있어도 작업은 열린다', () => {

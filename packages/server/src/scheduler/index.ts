@@ -2,6 +2,7 @@ import { FOLDER_HEALTH_SOURCE, TASK_ENGINES, type Task, type TaskEngine, type Ta
 import { stageImagesOf } from '../attachments/index.js';
 import { config } from '../config.js';
 import { getQuotaState, rolloverWindowIfElapsed, updateQuotaState } from '../db/quota.js';
+import { onQueueStateChange } from '../db/queue-signal.js';
 import { getRun, listRuns, updateRunLastPauseReason, updateRunStatus } from '../db/runs.js';
 import {
   findNextTask,
@@ -22,24 +23,38 @@ import { ownerFolderChanges } from '../orchestrator/land-local.js';
 import { gitBranchTip, gitHeadSha, gitIsAncestorOfHead } from '../orchestrator/workspace-git.js';
 import { branchNameFor } from '../git/github.js';
 import { notifyOwner } from '../notify/owner.js';
-import { usageGateHeldEngines } from './usage-gate.js';
+import { usageGateHeldEngines, usageGateHoldEndsAt } from './usage-gate.js';
 import { diskState } from '../power/disk.js';
 import { setKeepAwake } from '../power/keep-awake.js';
 import { pickRoleToStudy, studyRole } from '../study/index.js';
-import { scoutForIdeas } from '../scout/index.js';
 import { checkFolderHealth, describeOutcome, nextHealthTarget } from '../health/index.js';
 import { createRun, runPipeline, type RunPipelineResult } from '../orchestrator/pipeline.js';
 import { ensureTaskWorktree } from '../orchestrator/worktree.js';
 import { presetForTask } from '../presets/compose.js';
 import { broadcast } from '../ws/hub.js';
 
-const POLL_INTERVAL_MS = 5_000;
+/**
+ * How long an idle scheduler waits before looking again on its own (M60).
+ *
+ * It used to look every five seconds — two quota reads, the usage gate, a disk
+ * check and the next-task queries, around the clock, with nothing queued. Now
+ * every change it decides on wakes it at once (db/queue-signal.ts: a task
+ * queued, resumed, released, cancelled or finished, an engine put to sleep, a
+ * new usage reading or 내 몫 남기기 setting), a rate-limit sleep or yield
+ * wakes it exactly when it ends, and this slow look is only for what nothing
+ * signals: the disk freeing up, the health check's quiet spell, the study gap.
+ */
+const IDLE_POLL_MS = 60_000;
 /** Never sleep longer than this in one go, guarding against a bogus `resetsAt` from the rate-limit signal. */
 const SLEEP_CAP_MS = 24 * 60 * 60_000;
 /** Exponential-backoff fallback when a rate limit gives us no usable resetsAt (see handlePause). */
 const BACKOFF_STEPS_MS = [60_000, 300_000, 900_000, 1_800_000, 3_600_000];
 
 let timer: ReturnType<typeof setTimeout> | undefined;
+/** When the pending tick is due (epoch ms) — a wake never pushes a sooner one back. */
+let timerDueAt = 0;
+/** True while tick() runs: what it changes itself it has already seen. */
+let ticking = false;
 let started = false;
 /**
  * Workspaces with a task currently in flight (M12). Replaces the old
@@ -65,10 +80,6 @@ let studying = false;
  * window after a restart.
  */
 let lastStudyAt = Date.now();
-/** True while an idea-scouting round is in flight (M26). */
-let scouting = false;
-/** When the last scouting round started — seeded like lastStudyAt, and for the same reason. */
-let lastScoutAt = Date.now();
 /**
  * The folder health check in flight (M59), if any — one folder at a time. Its
  * folder sits in activeWorkspaces while it runs, so a task queued there waits
@@ -134,13 +145,26 @@ export function resumeAfterAuthFix(reloadToken: () => boolean): { resumed: boole
  *
  * Started once at server boot. First runs boot recovery (re-arming any sleep
  * that was in progress, and requeuing work orphaned by a previous crash),
- * then polls: every 5s when idle, immediately after finishing a task, and —
- * while rate-limited — exactly until the reset time.
+ * then ticks: at once whenever the queue or an engine's state changes (M60,
+ * see wakeScheduler), immediately after finishing a task, exactly when a
+ * rate-limit sleep or the owner's hours end, and otherwise once a minute.
  */
 export function startScheduler(): void {
   if (started) return;
   started = true;
+  onQueueStateChange(wakeScheduler);
   recoverOnBoot();
+  scheduleNextTick(0);
+}
+
+/**
+ * Something the scheduler decides on changed — look now (M60). Coalesced: a
+ * burst of changes is one tick, and a change tick() makes itself is skipped,
+ * since it re-reads the queue as it goes.
+ */
+export function wakeScheduler(): void {
+  if (!started || ticking) return;
+  if (timer && timerDueAt <= Date.now()) return;
   scheduleNextTick(0);
 }
 
@@ -154,6 +178,7 @@ export function stopSchedulerForTests(): void {
   if (timer) clearTimeout(timer);
   timer = undefined;
   started = false;
+  onQueueStateChange(null);
   haltedEngines.clear();
   healthCheck?.abort.abort();
   healthCheck = null;
@@ -192,8 +217,10 @@ function recoverOnBoot(): void {
 
 function scheduleNextTick(delayMs: number): void {
   if (timer) clearTimeout(timer);
+  timerDueAt = Date.now() + delayMs;
   timer = setTimeout(() => {
-    void tick();
+    timer = undefined;
+    tick();
   }, delayMs);
 }
 
@@ -207,7 +234,25 @@ function scheduleNextTick(delayMs: number): void {
  * DISTINCT workspaces are now the whole point, and same-workspace exclusion
  * is enforced separately via `activeWorkspaces`.
  */
-async function tick(): Promise<void> {
+function tick(): void {
+  if (!started) return;
+  let nextMs = IDLE_POLL_MS;
+  ticking = true;
+  try {
+    nextMs = Math.min(nextMs, tickOnce());
+  } catch (err) {
+    // Never let one bad tick stop the queue for good: look again at the slow pace.
+    console.error('[scheduler] tick failed:', err);
+  } finally {
+    ticking = false;
+  }
+  scheduleNextTick(nextMs);
+}
+
+/** One look at everything; returns how soon the clock alone changes something (ms). */
+function tickOnce(): number {
+  let nextMs = IDLE_POLL_MS;
+  const now = Date.now();
   // Engines that can't take new work right now: rate-limited (until their
   // window resets) or stopped on a login failure (until a person fixes it).
   // Each engine is its own account — one waiting never holds up the other.
@@ -219,9 +264,11 @@ async function tick(): Promise<void> {
     const q = rolloverWindowIfElapsed(engine);
     if (!q.sleeping) continue;
     const untilMs = q.sleepUntil ? new Date(q.sleepUntil).getTime() : 0;
-    if (untilMs > Date.now()) {
+    if (untilMs > now) {
       unavailable.add(engine);
       sleepingAny = true;
+      // Wake exactly when the window reopens, not up to a poll later.
+      nextMs = Math.min(nextMs, untilMs - now);
       continue;
     }
     // Wake up.
@@ -234,12 +281,14 @@ async function tick(): Promise<void> {
   const yielding = usageGateHeldEngines();
   for (const engine of yielding) unavailable.add(engine);
   if (yielding.length > 0 && findNextTask() != null) sleepingAny = true;
+  const yieldEndsAt = yielding.length > 0 ? usageGateHoldEndsAt() : null;
+  if (yieldEndsAt != null) nextMs = Math.min(nextMs, Math.max(0, yieldEndsAt - now));
   const blockedEngines = [...unavailable];
 
   // Hold the Mac awake for as long as there is real work — including a
   // rate-limit wait, which is exactly when an idle Mac falls asleep and the
   // wake-up timer stops meaning anything (see power/keep-awake.ts). Optional
-  // idle study, scouting and folder health checks never count.
+  // idle study and folder health checks never count.
   // No new task on a nearly full disk (see power/disk.ts). Work already in
   // flight carries on; the queue resumes by itself once space is freed.
   const disk = diskState();
@@ -267,25 +316,21 @@ async function tick(): Promise<void> {
     void runTaskSlot(task);
   }
 
-  // Study and scouting run on Claude: never while its window is spent or its
-  // login is broken.
-  if (!unavailable.has('claude')) {
-    maybeStudy();
-    maybeScout();
-  }
+  // Study runs on Claude: never while its window is spent or its login is broken.
+  if (!unavailable.has('claude')) maybeStudy();
   // The health check calls no model, so no engine's state matters — only
   // that the queue is empty and the disk has room for a test run.
   if (!disk.low) maybeHealthCheck();
 
-  scheduleNextTick(POLL_INTERVAL_MS);
+  return nextMs;
 }
 
 /**
- * 놀 때 폴더 건강검진 (M59) — see health/index.ts. It took scouting's place as
- * the default idle-time job: zero tokens, and it only speaks up when a folder's
- * tests or type check are broken.
+ * 놀 때 폴더 건강검진 (M59) — see health/index.ts. The default idle-time job:
+ * zero tokens, and it only speaks up when a folder's tests or type check are
+ * broken.
  *
- * Gated like scouting — nothing queued, nothing running — plus a quiet spell
+ * Gated like study — nothing queued, nothing running — plus a quiet spell
  * after the last task moved (or the server started). One folder at a time;
  * the folder is held while it runs, and work queued there stops it (the check
  * watches for that itself).
@@ -327,6 +372,8 @@ async function runHealthCheck(path: string, abort: AbortController): Promise<voi
     if (healthCheck?.abort === abort) {
       healthCheck = null;
       activeWorkspaces.delete(path);
+      // Work queued in this folder while it was held can start now.
+      wakeScheduler();
     }
   }
 }
@@ -364,44 +411,6 @@ function maybeStudy(): void {
 function ownerDormant(now = Date.now()): boolean {
   const last = lastTaskActivityAt();
   return last == null || now - new Date(last).getTime() > config.studyDormantMs;
-}
-
-/**
- * Idea scouting (M26) — see scout/index.ts for what it does and why. Off
- * unless AITEAM_SCOUT=1 since M59; the folder health check below took its place.
- *
- * Gated exactly like maybeStudy, and for exactly the same reason: this is
- * optional work that exists to fill an empty night, so it must never be able
- * to take a slot, a token, or a moment away from something the owner actually
- * asked for. Nothing queued, nothing running, not rate-limited, hours since
- * the last round.
- */
-function maybeScout(): void {
-  if (!config.scoutEnabled) return;
-  if (scouting || studying) return;
-  if (activeTasks.size > 0) return;
-  if (findNextTask()) return;
-  if (Date.now() - lastScoutAt < config.scoutIntervalMs) return;
-
-  scouting = true;
-  lastScoutAt = Date.now();
-  void runScout();
-}
-
-async function runScout(): Promise<void> {
-  try {
-    const filed = await scoutForIdeas();
-    if (filed > 0) {
-      console.log(`[scout] 만들어볼 만한 것 ${filed}가지를 제안 목록에 올려뒀어요`);
-      broadcast({ type: 'backlog-updated', addedCount: filed, at: new Date().toISOString() });
-    }
-  } catch (err) {
-    // Reading the internet is the least important thing this program does; a
-    // failure here must be invisible to the queue.
-    console.warn(`[scout] 아이디어 찾기 실패: ${err instanceof Error ? err.message : String(err)}`);
-  } finally {
-    scouting = false;
-  }
 }
 
 async function runStudy(role: string): Promise<void> {
@@ -670,7 +679,6 @@ function haltAuth(engine: TaskEngine, taskId: string | null, runId: string | nul
   // The worst overnight outcome there is: this engine's queue is stalled and
   // only a human can start it again.
   notifyOwner(
-    'auth-problem',
     engine === 'codex' ? 'Codex 로그인이 풀렸어요' : '로그인이 풀렸어요',
     engine === 'codex' ? 'codex login으로 다시 로그인해야 이어서 할 수 있어요 🔑' : '열쇠를 다시 발급해야 이어서 할 수 있어요 🔑',
     { sound: true },
@@ -791,11 +799,10 @@ async function runTask(task: Task, cwd?: string, note?: string): Promise<void> {
   // A failure gets a sound: it is the one outcome that needs a human.
   const label = taskLabel(task);
   if (finalStatus === 'completed') {
-    notifyOwner('done', label, '일을 다 끝냈어요 ✅', { taskId: task.id });
+    notifyOwner(label, '일을 다 끝냈어요 ✅', { taskId: task.id });
   } else if (finalStatus === 'needs-review') {
     // No sound: nothing is broken and nothing is blocked — it just wants eyes.
     notifyOwner(
-      'needs-review',
       label,
       result.testsFailed
         ? '다 했지만 테스트가 통과하지 않아요 — 확인해 주세요 👀'
@@ -803,7 +810,7 @@ async function runTask(task: Task, cwd?: string, note?: string): Promise<void> {
       { taskId: task.id },
     );
   } else {
-    notifyOwner('failed', label, '일이 실패했어요 — 확인해 주세요', { sound: true, taskId: task.id });
+    notifyOwner(label, '일이 실패했어요 — 확인해 주세요', { sound: true, taskId: task.id });
   }
 
   emitQuotaUpdated();
@@ -826,7 +833,7 @@ function holdForOwner(task: Task): void {
   // Overnight nobody is watching the page; this is the one task state that
   // needs a person before anything else can happen to it. No sound — it is a
   // request, not a failure.
-  notifyOwner('plan-approval', taskLabel(task), '계획이 나왔어요 — 읽어 보고 승인해 주세요 📝', { taskId: task.id });
+  notifyOwner(taskLabel(task), '계획이 나왔어요 — 읽어 보고 승인해 주세요 📝', { taskId: task.id });
 }
 
 /** Short human name for a task, for notification subtitles. */

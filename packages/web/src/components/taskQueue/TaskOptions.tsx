@@ -1,6 +1,4 @@
 import type { PresetSummary } from '../../api/client';
-import { ScheduleChoice } from '../schedules/ScheduleChoice';
-import type { ScheduleDraft } from '../schedules/scheduleModel';
 import { ISOLATED_HINT, ISOLATED_LABEL, PRESET_KO, planFirstHint, soloHint } from './taskQueueModel';
 
 /**
@@ -44,18 +42,13 @@ export function SoloToggle({
   );
 }
 
-/**
- * The options shown on the new-task card: plan first (M55), own workspace
- * (M55) and when to do it (M56-⑧ — anything but 지금 makes 맡기기 an 예약).
- */
+/** The options shown on the new-task card: plan first (M55) and own workspace (M55). */
 export function TaskOptions({
   planFirst,
   setPlanFirst,
   solo = false,
   isolated,
   setIsolated,
-  schedule,
-  setSchedule,
   submitting,
 }: {
   planFirst: boolean;
@@ -64,9 +57,6 @@ export function TaskOptions({
   solo?: boolean;
   isolated: boolean;
   setIsolated: (isolated: boolean) => void;
-  /** ⑧ (M56) 지금 / 한 번 / 매일 / 매주 — anything but 지금 makes a schedule instead of a task. */
-  schedule: ScheduleDraft;
-  setSchedule: (schedule: ScheduleDraft) => void;
   submitting: boolean;
 }) {
   return (
@@ -85,7 +75,6 @@ export function TaskOptions({
         label={ISOLATED_LABEL}
         hint={ISOLATED_HINT}
       />
-      <ScheduleChoice draft={schedule} setDraft={setSchedule} disabled={submitting} />
     </div>
   );
 }

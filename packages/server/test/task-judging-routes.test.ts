@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 /**
  * M59 작업 판정, end to end: what the routes store (request, solo, precheck),
  * that the scheduler's planner, the stage list on screen and the model choice
- * all read the owner's own words, and that a schedule records — never asks.
+ * all read the owner's own words.
  */
 
 process.env.DB_PATH = join(mkdtempSync(join(tmpdir(), 'aiteam-judging-routes-')), 'test.sqlite');
@@ -25,10 +25,8 @@ const { insertTask, updateTask, getTask } = await import('../src/db/tasks.js');
 const { insertRun } = await import('../src/db/runs.js');
 const { insertArtifact } = await import('../src/db/artifacts.js');
 const { listLedgerByRun } = await import('../src/db/ledger.js');
-const { getSchedule } = await import('../src/db/schedules.js');
 const { createRun, runPipeline } = await import('../src/orchestrator/pipeline.js');
 const { composeSolo, planForTask } = await import('../src/presets/compose.js');
-const { queueTaskFromSchedule } = await import('../src/schedules/index.js');
 const { config } = await import('../src/config.js');
 const app = Fastify();
 registerHttpRoutes(app);
@@ -155,29 +153,6 @@ test('PATCH: 혼자 빠르게는 시작 전에만 바꾸고, 요청을 고치면
   const late = await patch(followUp.id, { solo: false });
   assert.equal(late.statusCode, 400);
   assert.match(late.json().error, /혼자 빠르게/);
-});
-
-test('예약: 혼자 빠르게를 들고 있다가 넣는 작업에 붙이고, 점검 결과는 기록만 하고 진행한다', async () => {
-  const path = workspace();
-  const res = await post('/api/schedules', {
-    prompt: '밤마다 테스트 돌리고 커밋 푸시해줘',
-    workspacePath: path,
-    repeat: 'daily',
-    timeOfDay: '02:00',
-    solo: true,
-    engine: 'claude',
-  });
-  assert.equal(res.statusCode, 201);
-  const schedule = getSchedule(res.json().id)!;
-  assert.equal(schedule.solo, true);
-
-  const task = queueTaskFromSchedule(schedule);
-  assert.equal(task.status, 'pending', '사람이 없으니 묻지 않고 그대로 넣는다');
-  assert.equal(task.solo, true);
-  assert.deepEqual(task.precheck!.map((w) => w.code), ['push']);
-
-  const off = await app.inject({ method: 'PATCH', url: `/api/schedules/${schedule.id}`, payload: { solo: false } });
-  assert.equal(off.json().solo, false);
 });
 
 test('모델 선택: 이어서 작업은 앞의 긴 맥락이 아니라 새 요청 길이로 Opus/Sonnet을 고른다', async () => {

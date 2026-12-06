@@ -17,9 +17,6 @@ const Fastify = (await import('fastify')).default;
 const { registerHttpRoutes } = await import('../src/http/routes.js');
 const { insertTask, getTask, updateTask } = await import('../src/db/tasks.js');
 const { insertBacklogItem, listBacklog } = await import('../src/db/backlog.js');
-const { MAX_OPEN_SCOUT_IDEAS, SCOUT_SOURCE, scoutForIdeas, openScoutIdeaCount } = await import(
-  '../src/scout/index.js'
-);
 const { reasonForDisplay, verdictGist } = await import('@aiteam/shared');
 
 const app = Fastify();
@@ -58,17 +55,17 @@ test('진행 중인 작업은 목록에서 지울 수 없다 (먼저 취소)', a
   assert.equal(after.statusCode, 204);
 });
 
-test('비서 제안만 골라서 한꺼번에 치울 수 있고, 팀 제안은 남는다', async () => {
+test('한 출처의 제안만 골라서 한꺼번에 치울 수 있고, 팀 제안은 남는다', async () => {
   const ws = initWorkspace();
   insertBacklogItem({ title: '팀 제안', detail: 'd', source: 'ceo', workspacePath: ws });
   for (let i = 0; i < 3; i++) {
-    insertBacklogItem({ title: `찾아온 것 ${i}`, detail: 'd', source: SCOUT_SOURCE, workspacePath: '' });
+    insertBacklogItem({ title: `깨진 것 ${i}`, detail: 'd', source: 'health', workspacePath: ws });
   }
 
   const res = await app.inject({
     method: 'POST',
     url: '/api/backlog/dismiss-all',
-    payload: { source: SCOUT_SOURCE },
+    payload: { source: 'health' },
   });
   assert.equal(res.statusCode, 200);
   assert.equal(res.json().dismissed, 3);
@@ -77,17 +74,8 @@ test('비서 제안만 골라서 한꺼번에 치울 수 있고, 팀 제안은 �
     open.map((b) => b.source),
     ['ceo'],
   );
-  // Dismissed, not deleted: the scout still sees them, so it won't re-suggest.
+  // Dismissed, not deleted.
   assert.equal(listBacklog(true).filter((b) => b.status === 'dismissed').length, 3);
-});
-
-test('안 본 비서 제안이 쌓여 있으면 더 찾으러 가지 않는다', async () => {
-  for (let i = 0; i < MAX_OPEN_SCOUT_IDEAS; i++) {
-    insertBacklogItem({ title: `쌓인 것 ${i}`, detail: 'd', source: SCOUT_SOURCE, workspacePath: '' });
-  }
-  assert.equal(openScoutIdeaCount(), MAX_OPEN_SCOUT_IDEAS);
-  // Returns before any network or model call — this would otherwise reach out.
-  assert.equal(await scoutForIdeas(), 0);
 });
 
 test('사용량 상태에 로그인 멈춤 여부가 함께 온다', async () => {

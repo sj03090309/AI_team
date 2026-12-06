@@ -139,22 +139,19 @@ describe('folder rows', () => {
 });
 
 describe('page links', () => {
-  test('the six pages, in order; 사무실, 팀 대화 and 비서 are not here', () => {
+  test('the four pages, in order; 사무실, 팀 대화 and 비서 are not here', () => {
     assert.deepEqual(
       PAGE_LINKS.map((p) => p.key),
-      ['schedules', 'backlog', 'lessons', 'study', 'achievements', 'phone'],
+      ['backlog', 'lessons', 'study', 'achievements'],
     );
     const labels = PAGE_LINKS.map((p) => p.label);
     for (const gone of ['사무실', '팀 대화', '비서']) assert.ok(!labels.includes(gone));
   });
 
-  test('only 예약 and 할 일 제안 carry a count', () => {
+  test('only 할 일 제안 carries a count', () => {
     assert.deepEqual(
       PAGE_LINKS.filter((p) => p.count).map((p) => [p.key, p.count]),
-      [
-        ['schedules', 'schedules'],
-        ['backlog', 'backlog'],
-      ],
+      [['backlog', 'backlog']],
     );
   });
 });

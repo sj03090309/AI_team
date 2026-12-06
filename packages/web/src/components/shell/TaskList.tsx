@@ -15,7 +15,6 @@ import { DoneLine, MineCard, RunCard, WaitLine } from './list/TaskCards';
 import { buildListGroups, pickInitial, visibleTaskIds, type ListGroup } from './list/listModel';
 import { folderNameOf, retryAllFailure } from './list/rowText';
 import { useListKeys } from './list/useListKeys';
-import { useScheduledTaskIds } from './list/useScheduledTaskIds';
 
 /**
  * Second column (M58): the tasks as an inbox — what needs the owner first as
@@ -49,7 +48,6 @@ export function TaskList() {
 
   const progress = useStageProgress(tasks, runBriefs);
   const rows = useQueueRows(progress);
-  const scheduledIds = useScheduledTaskIds();
 
   const folder = effectiveFolder(tasks, folderFilter);
   const labels = useMemo(() => folderLabels([...new Set(tasks.map((t) => t.workspacePath))]), [tasks]);
@@ -146,7 +144,7 @@ export function TaskList() {
           />
         );
       case 'wait':
-        return <WaitLine {...common} scheduled={scheduledIds.has(task.id)} />;
+        return <WaitLine {...common} />;
       case 'done':
         return <DoneLine {...common} />;
     }

@@ -62,11 +62,10 @@ describe('사진 고르기', () => {
     assert.equal(sizeLabel(1.25 * 1024 * 1024), '1.3MB');
   });
 
-  test('예약이나 한 줄에 하나씩일 때는 사진을 보낼 수 없다고 미리 말한다', () => {
-    assert.equal(attachBlockReason({ count: 0, scheduling: true, splitLines: true }), null, '사진이 없으면 상관없다');
-    assert.match(attachBlockReason({ count: 1, scheduling: true, splitLines: false }) ?? '', /예약 작업에는 아직/);
-    assert.match(attachBlockReason({ count: 2, scheduling: false, splitLines: true }) ?? '', /한 번에 하나씩/);
-    assert.equal(attachBlockReason({ count: 2, scheduling: false, splitLines: false }), null);
+  test('한 줄에 하나씩일 때는 사진을 보낼 수 없다고 미리 말한다', () => {
+    assert.equal(attachBlockReason({ count: 0, splitLines: true }), null, '사진이 없으면 상관없다');
+    assert.match(attachBlockReason({ count: 2, splitLines: true }) ?? '', /한 번에 하나씩/);
+    assert.equal(attachBlockReason({ count: 2, splitLines: false }), null);
   });
 
   test('안내 문구', () => {

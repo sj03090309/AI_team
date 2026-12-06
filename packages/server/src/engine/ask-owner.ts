@@ -12,7 +12,7 @@ import { notifyOwner } from '../notify/owner.js';
  * Unattended was the rule because nobody could answer — so every open
  * decision became a silent guess. This keeps the run from ever blocking while
  * still giving the owner a say when they are around: the question is stored,
- * pushed to the dashboard and the phone, and the teammate waits a few minutes
+ * pushed to the dashboard and Notification Center, and the teammate waits a few minutes
  * (default 5 — longer and the prompt cache goes cold). No answer by then and
  * it goes on with the default it proposed, recorded as an assumption ('가정')
  * the owner can read afterwards. The stage's own clock is held while it waits.
@@ -195,7 +195,6 @@ export function createAskSession(ctx: AskSessionContext): AskSession {
 
       safeEmit(ctx.emit, { type: 'question-asked', question: row });
       notifyOwner(
-        'question',
         taskLabel(task),
         `${stageKo(ctx.role)}의 질문: ${clean.question}\n${waitLabel(waitMs)} 안에 답이 없으면 「${clean.defaultAnswer}」 그대로 진행해요`,
         { sound: true, taskId: task?.id ?? null },

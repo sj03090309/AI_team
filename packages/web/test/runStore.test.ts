@@ -263,7 +263,8 @@ describe('applyEvent', () => {
     apply({ type: 'backlog-updated', addedCount: 2 } as WsEvent);
     assert.equal(store().studyTick, 1);
     assert.equal(store().backlogTick, 1);
-    assert.match(store().askLog.at(-1)!.text, /2가지 제안/);
+    // Only the health check speaks up on its own (M60: the idea scout is gone).
+    assert.equal(store().askLog.length, 0);
     assert.ok(store().activityLog.some((e) => e.text === '테스트 담당이 요즘 흐름을 3건 정리했어요'));
   });
 

@@ -5,7 +5,8 @@ import {
   type TaskEngine,
   type UsageReading,
 } from '@aiteam/shared';
-import { getDb } from './index.js';
+import { getDb, prepareCached } from './index.js';
+import { queueStateChanged } from './queue-signal.js';
 
 /**
  * One row per coding agent (M51). Claude keeps the original 'singleton' row so
@@ -65,7 +66,7 @@ function ensureRow(id: string): void {
 export function getQuotaState(engine: TaskEngine = DEFAULT_TASK_ENGINE): QuotaState {
   const id = ROW_ID[engine];
   ensureRow(id);
-  const row = getDb().prepare('SELECT * FROM quota_state WHERE id = ?').get(id) as QuotaRow;
+  const row = prepareCached('SELECT * FROM quota_state WHERE id = ?').get(id) as QuotaRow;
   return rowToQuotaState(row);
 }
 
@@ -125,6 +126,8 @@ export function updateQuotaState(patch: QuotaStatePatch, engine: TaskEngine = DE
       consecutiveFailures: next.consecutiveFailures,
       updatedAt: next.updatedAt,
     });
+  // An engine went to sleep or woke up (M60). Token counts alone change nothing the scheduler decides.
+  if (patch.sleeping !== undefined || patch.sleepUntil !== undefined) queueStateChanged();
 
   return next;
 }
@@ -208,9 +211,9 @@ interface UsageRow {
 function usageRow(engine: TaskEngine): UsageRow {
   const id = ROW_ID[engine];
   ensureRow(id);
-  return getDb()
-    .prepare('SELECT usage_pct, usage_window, usage_resets_at, usage_seen_at, window_end_hold_until FROM quota_state WHERE id = ?')
-    .get(id) as UsageRow;
+  return prepareCached(
+    'SELECT usage_pct, usage_window, usage_resets_at, usage_seen_at, window_end_hold_until FROM quota_state WHERE id = ?',
+  ).get(id) as UsageRow;
 }
 
 /** The last reading stored for the engine, stale or not — null if Claude never sent one. */
@@ -234,6 +237,8 @@ export function saveUsageReading(reading: UsageReading, engine: TaskEngine = 'cl
        WHERE id = @id`,
     )
     .run({ id, pct: reading.utilizationPct, window: reading.windowType, resetsAt: reading.resetsAt, seenAt: reading.seenAt });
+  // The usage gate decides from this reading (M60: the scheduler looks again).
+  queueStateChanged();
 }
 
 /** When the sleep an Opus build took near the window's end lets go (ISO), if one was ever taken. */
@@ -245,4 +250,5 @@ export function setWindowEndHoldUntil(until: string | null, engine: TaskEngine =
   const id = ROW_ID[engine];
   ensureRow(id);
   getDb().prepare('UPDATE quota_state SET window_end_hold_until = ? WHERE id = ?').run(until, id);
+  queueStateChanged();
 }

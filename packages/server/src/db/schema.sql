@@ -122,7 +122,7 @@ CREATE TABLE IF NOT EXISTS tasks (
 );
 
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
--- findNextTask() runs on every scheduler tick (every 5s, forever) and is
+-- findNextTask() runs on every scheduler tick (several times a tick) and is
 -- "WHERE status IN (...) ORDER BY priority DESC, position ASC". Matching the
 -- ORDER BY in the index lets SQLite return the first row without sorting.
 CREATE INDEX IF NOT EXISTS idx_tasks_queue ON tasks(status, priority DESC, position ASC);
@@ -266,52 +266,6 @@ CREATE TABLE IF NOT EXISTS run_commits (
 
 CREATE INDEX IF NOT EXISTS idx_run_commits_run ON run_commits(run_id, id);
 
--- M56-⑪ 휴대폰 알림(ntfy): 설정은 한 줄짜리 JSON. 휴대폰 알림의 "계획 승인" /
--- "다시 시도" 버튼은 이 표의 토큰 하나로만 움직인다 — 한 번 쓰면 끝, 24시간 뒤
--- 만료. 토큰 원문은 저장하지 않고 sha256만 둔다(백업 파일에서 새어도 못 쓰게).
-CREATE TABLE IF NOT EXISTS phone_notify_settings (
-  id INTEGER PRIMARY KEY CHECK (id = 1),
-  json TEXT NOT NULL,
-  updated_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS phone_action_tokens (
-  token_hash TEXT PRIMARY KEY,
-  task_id TEXT NOT NULL,
-  action TEXT NOT NULL,
-  created_at TEXT NOT NULL,
-  expires_at TEXT NOT NULL,
-  used_at TEXT
-);
-
--- M56-⑧ 반복·예약 작업: 정해진 시각(현지 시각 HH:MM)에 평범한 작업 하나를 큐에
--- 넣는다. repeat = 'once' | 'daily' | 'weekly' (weekday 0=일 … 6=토, 매주일 때만).
--- 'once'는 한 번 돌고 나면 enabled = 0. last_error = 마지막 차례를 건너뛴 이유.
-CREATE TABLE IF NOT EXISTS schedules (
-  id TEXT PRIMARY KEY,
-  title TEXT,
-  prompt TEXT NOT NULL,
-  workspace_path TEXT NOT NULL,
-  preset TEXT NOT NULL DEFAULT 'auto',
-  engine TEXT NOT NULL,
-  plan_first INTEGER NOT NULL DEFAULT 0,
-  isolated INTEGER NOT NULL DEFAULT 0,
-  -- M59 혼자 빠르게: 예약이 넣는 작업마다 그대로 붙는다.
-  solo INTEGER NOT NULL DEFAULT 0,
-  repeat TEXT NOT NULL CHECK (repeat IN ('once', 'daily', 'weekly')),
-  time_of_day TEXT NOT NULL,
-  weekday INTEGER,
-  next_run_at TEXT,
-  last_run_at TEXT,
-  last_task_id TEXT,
-  last_error TEXT,
-  enabled INTEGER NOT NULL DEFAULT 1,
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_schedules_due ON schedules(enabled, next_run_at);
-
 -- M56 ⑨ 폴더별 준비 설정: 오너가 폴더마다 정해 두는 준비 명령, 테스트 명령,
 -- 규칙, 미리보기(⑥ 화면 캡처용). 빈 문자열 = 설정 안 함.
 CREATE TABLE IF NOT EXISTS workspace_settings (
@@ -417,4 +371,21 @@ CREATE TABLE IF NOT EXISTS folder_health (
   note TEXT NOT NULL DEFAULT '',
   filed_json TEXT NOT NULL DEFAULT '{}',
   checked_at TEXT NOT NULL
+);
+
+-- M60 공부에 쓴 양: 놀 때 공부(study/index.ts)는 작업이 아니라 runs에 줄이 없어서
+-- ledger(run_id NOT NULL)에 적을 수 없다. 그래서 같은 칸을 가진 따로 된 표에 한
+-- 세션당 한 줄. 사용량 창에는 전처럼 바로 더해지고, 이 표는 "지금까지 공부에 얼마나
+-- 썼나"를 나중에 볼 수 있게 남긴다(GET /api/trends의 usage). 새 표라 CREATE TABLE IF
+-- NOT EXISTS만으로 기존 DB에도 생긴다.
+CREATE TABLE IF NOT EXISTS study_usage (
+  id TEXT PRIMARY KEY,
+  role TEXT NOT NULL,
+  model TEXT NOT NULL,
+  input_tokens INTEGER NOT NULL,
+  output_tokens INTEGER NOT NULL,
+  cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+  cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+  cost_usd REAL NOT NULL,
+  created_at TEXT NOT NULL
 );

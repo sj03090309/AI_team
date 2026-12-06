@@ -17,10 +17,6 @@ export const PAGE_INFO: Record<ShellPage, PageInfo> = {
     title: '새 작업 맡기기',
     description: '만들거나 고치고 싶은 일을 적어 주세요. 팀이 알아서 나눠서 해요.',
   },
-  schedules: {
-    title: '예약',
-    description: '정해진 시각이 되면 알아서 작업 목록에 넣어요. 새로 만들 때는 새 작업에서 ‘언제 할까요’를 골라요.',
-  },
   backlog: {
     title: '할 일 제안',
     description: '일이 끝난 뒤 팀이 떠올린 다음 할 일이에요. 맡길지 말지는 직접 골라요.',
@@ -34,7 +30,7 @@ export const PAGE_INFO: Record<ShellPage, PageInfo> = {
   study: {
     title: '요즘 흐름 공부',
     description: '할 일이 없는 틈에 팀원들이 공부한 거예요. 그대로 따르지 않고 걸러서 받아들여요.',
-    empty: '아직 공부한 게 없어요. 할 일이 없는 틈에 팀원들이 요즘 흐름을 공부해요.',
+    empty: '아직 공부한 게 없어요. 공부는 기본으로 꺼져 있어요 (켜려면 .env에 AITEAM_STUDY=1).',
   },
   achievements: {
     title: '성과',
@@ -43,10 +39,6 @@ export const PAGE_INFO: Record<ShellPage, PageInfo> = {
   office: {
     title: '사무실',
     description: '팀원들이 지금 뭘 하는지 한눈에 볼 수 있어요.',
-  },
-  phone: {
-    title: '휴대폰 알림',
-    description: '밤사이 일이 끝나거나 내 확인이 필요하면 휴대폰으로 알려 드려요. 무료 앱 ntfy를 써요.',
   },
 };
 

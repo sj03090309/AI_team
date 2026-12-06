@@ -1,5 +1,4 @@
 import type { FastifyInstance } from 'fastify';
-import { isPhoneActionRequest } from './phone-action-path.js';
 
 /**
  * Hostnames that mean "the dashboard on this machine".
@@ -57,8 +56,6 @@ export function registerOriginGuard(app: FastifyInstance): void {
   if (process.env.AITEAM_ALLOW_LAN === '1') return;
 
   app.addHook('onRequest', async (request, reply) => {
-    // The phone's one-time action button carries its own authority (M56-⑪).
-    if (isPhoneActionRequest(request.method, request.url)) return;
     const host = request.headers.host;
     if (!host || !isLocalHostname(hostnameOf(host))) {
       request.log.warn({ host, url: request.url }, 'blocked request with non-local Host header');

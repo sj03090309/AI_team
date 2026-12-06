@@ -89,13 +89,11 @@ export function toUploads(images: readonly PreparedImage[]): ImageUpload[] | und
 }
 
 /**
- * Why the pictures can't go with this card as it is set, or null. A schedule
- * would have to keep them for every run, and one picture set can't be split
- * across lines — the server says the same.
+ * Why the pictures can't go with this card as it is set, or null. One picture
+ * set can't be split across lines — the server says the same.
  */
-export function attachBlockReason(opts: { count: number; scheduling: boolean; splitLines: boolean }): string | null {
+export function attachBlockReason(opts: { count: number; splitLines: boolean }): string | null {
   if (opts.count === 0) return null;
-  if (opts.scheduling) return '예약 작업에는 아직 사진을 붙일 수 없어요. 사진을 빼거나 “지금 맡기기”로 보내 주세요.';
   if (opts.splitLines) return '사진은 한 번에 하나씩 맡길 때만 붙일 수 있어요. 자세한 설정에서 “한 줄에 하나씩”을 꺼 주세요.';
   return null;
 }

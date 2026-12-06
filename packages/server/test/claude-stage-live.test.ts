@@ -17,7 +17,6 @@ import type { McpServerConfig, Options, SDKMessage, SDKUserMessage } from '@anth
 
 const dir = mkdtempSync(join(tmpdir(), 'aiteam-claude-live-'));
 process.env.DB_PATH = join(dir, 'db.sqlite');
-process.env.AITEAM_PHONE_NOTIFY = '0';
 process.env.AITEAM_DESKTOP_NOTIFICATIONS = '0';
 delete process.env.AITEAM_TEST_FAKE_ENGINE;
 

@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -22,9 +23,9 @@ const dbPath = join(dir, 'db.sqlite');
 process.env.DB_PATH = dbPath;
 process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
 process.env.AITEAM_TEST_FAKE_ENGINE = '1';
-// As if unset — and a developer's own .env can't switch it back on (dotenv never overrides).
-process.env.AITEAM_SCOUT = '';
 delete process.env.AITEAM_HEALTH_CHECK;
+// As if unset — and a developer's own .env can't switch it back on (dotenv never overrides).
+process.env.AITEAM_STUDY = '';
 
 // A database from before this feature: the backlog with one of the scout's old ideas in it.
 const old = new Database(dbPath);
@@ -101,18 +102,18 @@ async function check(ws: string, opts: Parameters<typeof health.checkFolderHealt
 
 // --- settings --------------------------------------------------------------------------------
 
-test('정찰은 이제 AITEAM_SCOUT=1일 때만 돈다 — 건강검진이 기본으로 켜져 그 자리를 대신한다', () => {
-  assert.equal(config.scoutEnabled, false);
+test('건강검진은 기본으로 켜져 있고, 공부는 기본으로 꺼져 있다 (M60)', () => {
+  assert.equal(config.studyEnabled, false);
   assert.equal(config.healthCheckEnabled, true);
   assert.equal(config.healthCheckIntervalMs, 12 * 60 * 60_000, '같은 폴더는 기본 12시간에 한 번');
 });
 
-test('기존 DB에 검진 기록 표가 생기고, 정찰이 남긴 옛 아이디어는 그대로 남는다', () => {
+test('기존 DB에 검진 기록 표가 생기고, 정찰(M60에 없앰)이 남긴 열린 아이디어는 지우지 않고 "안 할래요"로 넘긴다', () => {
   const tables = (getDb().prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map(
     (r) => r.name,
   );
   assert.ok(tables.includes('folder_health'));
-  assert.equal(getBacklogItem('old-idea')?.status, 'open');
+  assert.equal(getBacklogItem('old-idea')?.status, 'dismissed');
   assert.equal(getBacklogItem('old-idea')?.source, 'scout');
 });
 
@@ -343,6 +344,19 @@ test('검사 중 이 폴더에 새 작업이 들어오면 그 자리에서 멈�
   assert.ok(Date.now() - started < 10_000, `30초 테스트를 기다리지 않아요 (${Date.now() - started}ms)`);
   assert.equal(getFolderHealth(ws), null);
   assert.equal(healthItems(ws).length, 0);
+});
+
+test('없어진 폴더는 검진 대상이 아니고, 검진하는 사이 없어지면 아무것도 적거나 올리지 않는다 (M60)', async () => {
+  const gone = shellProject('exit 1\n', 'gone');
+  rmSync(gone, { recursive: true, force: true });
+  assert.ok(!health.healthCandidates().includes(gone), '작업 기록에는 남아 있어도 폴더가 없으면 빼요');
+
+  // The suite deletes its own folder and fails — as a temp folder cleaned up mid-run would.
+  const vanishing = shellProject('rm -rf "$PWD"\nexit 1\n', 'vanishing');
+  const outcome = await health.checkFolderHealth(vanishing, { watchMs: 50 });
+  assert.ok(outcome.kind === 'skipped' || outcome.kind === 'cancelled', JSON.stringify(outcome));
+  assert.equal(getFolderHealth(vanishing), null, '기록을 남기지 않는다');
+  assert.equal(healthItems(vanishing).length, 0, '깨졌다고 제안을 올리지 않는다');
 });
 
 test('밖에서 멈추라고 하면(서버 종료 등) 바로 멈춘다', async () => {

@@ -19,7 +19,6 @@ process.env.DB_PATH = join(dir, 'db.sqlite');
 process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
 process.env.AITEAM_TEST_FAKE_ENGINE = '1';
 process.env.AITEAM_STUDY = '0';
-process.env.AITEAM_SCOUT = '';
 // No quiet spell to wait out in a test, and the task below must not run the folder's 30-second suite itself.
 process.env.HEALTH_CHECK_IDLE_MINUTES = '0';
 process.env.AITEAM_TEST_GATE = '0';

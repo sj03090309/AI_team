@@ -238,7 +238,7 @@ function broadcastUsage(): void {
 
 // --- the scheduler's side: may new work start? ---------------------------------------
 
-/** The yield the last tick saw (its end, ISO), so a change is logged and shown once, not every five seconds. */
+/** The yield the last tick saw (its end, ISO), so a change is logged and shown once, not on every tick. */
 let tickHeldUntil: string | null = null;
 
 /** Test-only. */
@@ -247,9 +247,14 @@ export function resetUsageGateForTests(): void {
   pollMs = 30_000;
 }
 
+/** When the yield the last tick saw ends (epoch ms), or null — the scheduler looks again right then (M60). */
+export function usageGateHoldEndsAt(): number | null {
+  return tickHeldUntil ? Date.parse(tickHeldUntil) : null;
+}
+
 /**
  * Engines whose new work waits for the owner's share right now. tick() leaves
- * them out when it picks the next task (and skips idle study/scouting with
+ * them out when it picks the next task (and skips idle study with
  * them). Never throws — a broken gate must not stop the queue.
  */
 export function usageGateHeldEngines(now = new Date()): TaskEngine[] {

@@ -117,11 +117,13 @@ export const config = {
    */
   maxConcurrentRuns: requireEnvNumber('MAX_CONCURRENT_RUNS', 2),
   /**
-   * Idle-time craft study (M16, see study/index.ts). On by default: an idle
-   * team that keeps itself current is the point of the feature, and the loop
-   * only ever runs when the queue is completely empty.
+   * Idle-time craft study (M16, see study/index.ts). Off unless AITEAM_STUDY=1
+   * (M60). It was on by default, and one real install's log held 161 study
+   * sessions against 87 pipeline sessions — more of the shared usage window
+   * went to studying than to the work it was meant to help. The loop only
+   * ever runs when the queue is completely empty.
    */
-  studyEnabled: process.env.AITEAM_STUDY !== '0',
+  studyEnabled: process.env.AITEAM_STUDY?.trim() === '1',
   /**
    * Minimum gap between two study sessions. Six hours means at most four
    * short sessions a day across the whole team — noticeable growth, nowhere
@@ -138,23 +140,6 @@ export const config = {
    * owner queues brings it back.
    */
   studyDormantMs: requireEnvNumber('STUDY_DORMANT_DAYS', 7) * 24 * 60 * 60_000,
-  /**
-   * Idea scouting (M26, see scout/index.ts). Off unless AITEAM_SCOUT=1 (M59).
-   *
-   * It was on by default to fill empty nights, but one real install kept 0 of
-   * the 79 ideas it filed (71 turned down, the rest never answered) while
-   * every round spent tokens — and it is the only feature in the program that
-   * reads the internet at all. The idle-time folder health check below takes
-   * its slot: it costs no tokens and only speaks up when something is broken.
-   * Ideas it already filed stay in the backlog as they are.
-   */
-  scoutEnabled: process.env.AITEAM_SCOUT?.trim() === '1',
-  /**
-   * Minimum gap between scouting rounds. Twelve hours because the sources
-   * themselves barely move faster than that — "이번 주 인기" is the same list
-   * at 2am and 4am, and a second look costs tokens to learn nothing.
-   */
-  scoutIntervalMs: requireEnvNumber('SCOUT_INTERVAL_HOURS', 12) * 60 * 60_000,
   /**
    * 놀 때 폴더 건강검진 (M59, see health/index.ts): with the queue empty, the
    * server runs one folder's tests (and `typecheck` script) itself and files

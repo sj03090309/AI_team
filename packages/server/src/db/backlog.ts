@@ -106,8 +106,8 @@ export function deleteBacklogByWorkspace(workspacePath: string): number {
 
 /**
  * Turns down every open suggestion at once — optionally only one source's.
- * Returns how many were dismissed. Dismissed, not deleted: the scout reads
- * turned-down titles so it doesn't suggest them again.
+ * Returns how many were dismissed. Dismissed, not deleted, like a single
+ * 안 할래요.
  */
 export function dismissOpenBacklog(source?: string): number {
   const now = new Date().toISOString();

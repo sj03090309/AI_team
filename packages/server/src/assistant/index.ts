@@ -623,10 +623,9 @@ interface AssistantWindow {
 }
 
 /**
- * Kept per engine because each engine has its own rate-limit window: the
- * assistant answers on the default engine while the idea scout runs on Claude.
- * One shared counter keyed to the default window never reset while that window
- * sat idle (nobody using Codex), so a few days of scouting locked the assistant
+ * Kept per engine because each engine has its own rate-limit window. One shared
+ * counter keyed to the default window never reset while that window sat idle
+ * (nobody using Codex), so a few days of Claude-side spend locked the assistant
  * out until a restart. Each window's cap protects that window's queue.
  */
 const assistantWindows = new Map<TaskEngine, AssistantWindow>();
@@ -651,13 +650,7 @@ export function assistantBudgetState(engine: TaskEngine = DEFAULT_TASK_ENGINE): 
   return { spent: windowFor(engine).spent, budget: config.assistantWindowTokenBudget };
 }
 
-/**
- * Whether the assistant may still spend in this engine's window.
- *
- * Shared with the idea scout (M26): scouting is the assistant doing its own
- * work, so it draws from the assistant's allowance rather than getting a
- * second one in the same window.
- */
+/** Whether the assistant may still spend in this engine's window. */
 export function assistantHasBudget(windowTokensUsed: number, engine: TaskEngine = DEFAULT_TASK_ENGINE): boolean {
   syncAssistantWindow(windowTokensUsed, engine);
   return windowFor(engine).spent < config.assistantWindowTokenBudget;

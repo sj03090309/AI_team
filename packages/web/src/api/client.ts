@@ -7,9 +7,6 @@ import type {
   LocalMergeResult,
   LocalSyncOutcome,
   OwnerQuestion,
-  PhoneNotifyInfo,
-  PhoneNotifySettings,
-  PhoneNotifyTestResult,
   QuotaState,
   ReviewCommentsRequest,
   ReviewCommentsResponse,
@@ -29,7 +26,7 @@ import type {
   TestGateRecord,
   WorkspaceSettingsView,
 } from '@aiteam/shared';
-import type { CreateScheduleInput, ImageUpload, Schedule, UpdateScheduleInput } from '@aiteam/shared';
+import type { ImageUpload } from '@aiteam/shared';
 
 const API_BASE = '/api';
 
@@ -348,6 +345,12 @@ export interface RoleTrends {
   studiedAt: string;
 }
 
+/** What idle-time study has spent so far (M60) — a study is not a run, so it has no ledger of its own. */
+export interface StudyUsage {
+  sessions: number;
+  tokens: number;
+}
+
 // --- 비서에게 묻기 (M19) ---
 
 export interface AssistantAction {
@@ -394,11 +397,17 @@ export async function askAssistant(message: string, history: AskTurn[]): Promise
   return (await res.json()) as AssistantReply;
 }
 
-/** GET /api/trends — what each teammate concluded while idle, newest first. */
-export async function getTrends(): Promise<RoleTrends[]> {
+/** GET /api/trends — what each teammate concluded while idle, newest first, and what studying has spent. */
+export async function getStudy(): Promise<{ trends: RoleTrends[]; usage: StudyUsage | null }> {
   const res = await fetch(`${API_BASE}/trends`);
   if (!res.ok) throw new Error(`Failed to fetch trends (HTTP ${res.status})`);
-  return ((await res.json()) as { trends: RoleTrends[] }).trends;
+  const body = (await res.json()) as { trends: RoleTrends[]; usage?: StudyUsage };
+  return { trends: body.trends, usage: body.usage ?? null };
+}
+
+/** The notes only — see getStudy. */
+export async function getTrends(): Promise<RoleTrends[]> {
+  return (await getStudy()).trends;
 }
 
 /** GET /api/lessons — what the team has learned, most-repeated first. */
@@ -707,31 +716,6 @@ export function revisePlan(taskId: string, feedback: string): Promise<{ revising
   return postJson(`/tasks/${taskId}/revise-plan`, { feedback }, '계획 수정을 맡기지 못했어요');
 }
 
-// --- M56-⑪ 휴대폰 알림 (ntfy) ---
-
-/** GET /api/phone-notify */
-export async function getPhoneNotify(): Promise<PhoneNotifyInfo> {
-  const res = await fetch(`${API_BASE}/phone-notify`);
-  if (!res.ok) throw new Error(`휴대폰 알림 설정을 불러오지 못했어요 (HTTP ${res.status})`);
-  return (await res.json()) as PhoneNotifyInfo;
-}
-
-/** PUT /api/phone-notify — the server validates and answers with the saved settings. */
-export async function savePhoneNotify(settings: PhoneNotifySettings): Promise<PhoneNotifyInfo> {
-  const res = await fetch(`${API_BASE}/phone-notify`, {
-    method: 'PUT',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(settings),
-  });
-  if (!res.ok) throw new Error(await parseErrorMessage(res, `저장하지 못했어요 (HTTP ${res.status})`));
-  return (await res.json()) as PhoneNotifyInfo;
-}
-
-/** POST /api/phone-notify/test — sends one push with the saved settings. */
-export function testPhoneNotify(): Promise<PhoneNotifyTestResult> {
-  return postJson<PhoneNotifyTestResult>('/phone-notify/test', {}, '시험 알림을 보내지 못했어요');
-}
-
 // --- M59 사용량 양보 ---
 
 /** GET /api/usage-yield — the owner's hours and threshold. */
@@ -750,42 +734,6 @@ export async function saveUsageYield(settings: UsageYieldSettings): Promise<Usag
   });
   if (!res.ok) throw new Error(await parseErrorMessage(res, `저장하지 못했어요 (HTTP ${res.status})`));
   return (await res.json()) as UsageYieldSettings;
-}
-
-// --- M56-⑧ 반복·예약 작업 ---
-
-/** GET /api/schedules — on ones first, soonest first. */
-export async function getSchedules(): Promise<Schedule[]> {
-  const res = await fetch(`${API_BASE}/schedules`);
-  if (!res.ok) throw new Error(`예약 목록을 불러오지 못했어요 (HTTP ${res.status})`);
-  return ((await res.json()) as { schedules: Schedule[] }).schedules;
-}
-
-/** POST /api/schedules — at the time, the server queues it like POST /api/tasks. */
-export function createSchedule(input: CreateScheduleInput): Promise<Schedule> {
-  return postJson<Schedule>('/schedules', input, '예약하지 못했어요');
-}
-
-/** PATCH /api/schedules/:id — edit, or 켜기/끄기 with `{ enabled }`. */
-export async function patchSchedule(id: string, input: UpdateScheduleInput): Promise<Schedule> {
-  const res = await fetch(`${API_BASE}/schedules/${encodeURIComponent(id)}`, {
-    method: 'PATCH',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(input),
-  });
-  if (!res.ok) throw new Error(await parseErrorMessage(res, `예약을 바꾸지 못했어요 (HTTP ${res.status})`));
-  return (await res.json()) as Schedule;
-}
-
-/** DELETE /api/schedules/:id */
-export async function deleteSchedule(id: string): Promise<void> {
-  const res = await fetch(`${API_BASE}/schedules/${encodeURIComponent(id)}`, { method: 'DELETE' });
-  if (!res.ok) throw new Error(await parseErrorMessage(res, `예약을 지우지 못했어요 (HTTP ${res.status})`));
-}
-
-/** POST /api/schedules/:id/run-now — one extra run now; the regular time stays. */
-export function runScheduleNow(id: string): Promise<{ task: Task; schedule: Schedule }> {
-  return postJson(`/schedules/${encodeURIComponent(id)}/run-now`, {}, '지금 실행하지 못했어요');
 }
 
 // --- M56 ⑨ 폴더별 준비 설정 · ⑥ 실행 화면 전/후 캡처 ---

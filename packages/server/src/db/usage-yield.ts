@@ -1,10 +1,11 @@
 import { defaultUsageYieldSettings, usageYieldSettingsSchema, type UsageYieldSettings } from '@aiteam/shared';
-import { getDb } from './index.js';
+import { getDb, prepareCached } from './index.js';
+import { queueStateChanged } from './queue-signal.js';
 
-/** M59 storage: the owner's 사용량 양보 hours and threshold, one JSON row (same shape as phone_notify_settings). */
+/** M59 storage: the owner's 사용량 양보 hours and threshold, one JSON row. */
 
 export function getUsageYieldSettings(): UsageYieldSettings {
-  const row = getDb().prepare('SELECT json FROM usage_yield_settings WHERE id = 1').get() as { json: string } | undefined;
+  const row = prepareCached('SELECT json FROM usage_yield_settings WHERE id = 1').get() as { json: string } | undefined;
   if (!row) return defaultUsageYieldSettings();
   try {
     const parsed = usageYieldSettingsSchema.safeParse(JSON.parse(row.json));
@@ -23,4 +24,6 @@ export function saveUsageYieldSettings(settings: UsageYieldSettings): void {
        ON CONFLICT(id) DO UPDATE SET json = excluded.json, updated_at = excluded.updated_at`,
     )
     .run(JSON.stringify(settings), new Date().toISOString());
+  // New hours or threshold can hold or free Claude work right now (M60).
+  queueStateChanged();
 }

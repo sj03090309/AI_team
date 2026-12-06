@@ -65,6 +65,7 @@ const MAX_CANDIDATES = 50;
 export const HEALTH_RETRY_MS = 60 * 60_000;
 /** How often a running check looks for work queued in its folder. */
 const WATCH_MS = 2_000;
+const FOLDER_GONE = '검진하는 사이 폴더가 없어졌어요';
 /** How much of the failing output goes into the suggestion (it becomes the task's prompt). */
 const DETAIL_OUTPUT_CHARS = 2_500;
 /** Background `git status` must never sit forever on a stuck repository. */
@@ -103,7 +104,9 @@ export function folderLabel(path: string): string {
 /**
  * Folders the owner has given the team work in — the only ones ever checked.
  * Spelled the way the tasks spell them, so the scheduler's folder hold and the
- * backlog's 맡기기 both line up with the queue.
+ * backlog's 맡기기 both line up with the queue. A folder that no longer exists
+ * (a deleted project, a temp folder from a one-off run) is not a candidate
+ * (M60) — its old tasks still name it, but there is nothing left to check.
  */
 export function healthCandidates(): string[] {
   const seen = new Set<string>();
@@ -114,7 +117,7 @@ export function healthCandidates(): string[] {
     if (seen.has(key)) continue;
     seen.add(key);
     if (isSelfRepository(key)) continue;
-    if (!existsSync(join(key, '.git'))) continue;
+    if (!existsSync(key) || !existsSync(join(key, '.git'))) continue;
     out.push(p);
   }
   return out;
@@ -216,7 +219,7 @@ export function preflightFolder(path: string): Preflight {
 /**
  * The next folder to check, or null. Folders that are due but not ready are
  * remembered as tried, so they are looked at again in an hour rather than
- * every five seconds.
+ * on every scheduler tick.
  */
 export function nextHealthTarget(opts: DueOptions = {}): string | null {
   const now = opts.now ?? Date.now();
@@ -403,9 +406,11 @@ export async function checkFolderHealth(path: string, opts: HealthCheckOptions =
   const onOuterAbort = () => stop('검진을 멈췄어요');
   if (opts.signal?.aborted) onOuterAbort();
   else opts.signal?.addEventListener('abort', onOuterAbort, { once: true });
-  // Work queued for this folder wins at once — the owner asked for that.
+  // Work queued for this folder wins at once — the owner asked for that. A
+  // folder deleted meanwhile has nothing left to check (M60).
   const watcher = setInterval(() => {
     if (folderHasPendingWork(path)) stop('이 폴더에 새 작업이 들어와서 검진을 멈췄어요');
+    else if (!existsSync(path)) stop(FOLDER_GONE);
   }, opts.watchMs ?? WATCH_MS);
   watcher.unref?.();
 
@@ -448,6 +453,10 @@ export async function checkFolderHealth(path: string, opts: HealthCheckOptions =
     }
     return { kind: 'cancelled', reason: reason || '검진을 멈췄어요' };
   }
+
+  // Gone before the watcher saw it: no record and no suggestion for a folder
+  // that is not there — 맡기기 on one would only fail (M60).
+  if (!existsSync(path)) return { kind: 'skipped', reason: FOLDER_GONE };
 
   const notes: string[] = [];
   if (after && after.tracked > 0) notes.push('검사하면서 파일이 바뀌었어요');

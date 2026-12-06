@@ -8,23 +8,19 @@ import { useJourneyStore } from './journeyStore';
  */
 export type ShellPage =
   | 'new'
-  | 'schedules'
   | 'backlog'
   | 'lessons'
   | 'study'
   | 'achievements'
-  | 'office'
-  | 'phone';
+  | 'office';
 
 /** The pages the ⌘K palette can open, with their names as the nav shows them. */
 export const SHELL_PAGES: readonly { key: Exclude<ShellPage, 'new'>; label: string }[] = [
-  { key: 'schedules', label: '예약' },
   { key: 'backlog', label: '할 일 제안' },
   { key: 'lessons', label: '팀이 배운 것' },
   { key: 'study', label: '요즘 흐름 공부' },
   { key: 'achievements', label: '성과' },
   { key: 'office', label: '사무실' },
-  { key: 'phone', label: '휴대폰 알림' },
 ];
 
 /** Which tasks the list shows: every group, or only one. */
