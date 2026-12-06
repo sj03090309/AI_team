@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { FolderHealthSummary } from './folder-health.js';
 
 /**
  * M56 ⑨ 폴더별 준비 설정 + ⑥ 실행 화면 전/후 캡처 — shared by the server and
@@ -58,6 +59,8 @@ export interface WorkspaceSettingsView {
    * just told the agents cannot.
    */
   testCommandAgentBlocked: boolean;
+  /** M59 건강검진: the folder's last idle-time check, null = never checked. */
+  health: FolderHealthSummary | null;
 }
 
 export const EMPTY_WORKSPACE_SETTINGS: WorkspaceSettingsFields = {

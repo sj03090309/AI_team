@@ -8,6 +8,7 @@ import {
   type WorkspaceSettings,
   type WorkspaceSettingsFields,
   type WorkspaceSettingsView,
+  type FolderHealthSummary,
   type Forecast,
   type QuotaState,
   type RollbackResult,
@@ -746,13 +747,25 @@ function demoSettingsFor(path: string): WorkspaceSettings {
   );
 }
 
-const getFolderSettings: Handler = ({ query }) => {
+/** The demo folders all passed their last idle-time check a few hours ago (M59 건강검진). */
+function demoHealth(path: string, now: number): FolderHealthSummary {
+  return {
+    status: 'passed',
+    checkedAt: iso(now - 5 * HOUR),
+    headSha: fakeSha(`${path}:health`),
+    note: '',
+    checks: [{ kind: 'test', command: 'pnpm test', status: 'passed', exitCode: 0, durationMs: 14_000, outputTail: '' }],
+  };
+}
+
+const getFolderSettings: Handler = ({ query, ctx }) => {
   const path = text(query.get('path'));
   if (!path) return fail(400, '어느 폴더인지 알려 주세요 (path)');
   const view: WorkspaceSettingsView = {
     settings: demoSettingsFor(path),
     guides: { claudeMd: true, agentsMd: false },
     testCommandAgentBlocked: false,
+    health: demoHealth(path, ctx.now()),
   };
   return ok(view);
 };
@@ -779,6 +792,7 @@ const putFolderSettings: Handler = ({ body, ctx }) => {
     guides: { claudeMd: true, agentsMd: false },
     // The demo has no Bash guard to ask; a chained command is the common case it would refuse.
     testCommandAgentBlocked: /[;&|<>`$\\]/.test(saved.testCommand),
+    health: demoHealth(path, ctx.now()),
   } satisfies WorkspaceSettingsView);
 };
 

@@ -124,7 +124,8 @@ export function isPlaceholderTestScript(script: string): boolean {
 
 type PackageManager = 'pnpm' | 'yarn' | 'npm';
 
-function packageManagerOf(dir: string, pkg: Record<string, unknown>, fs: FolderReader): PackageManager {
+/** The folder's package manager — exported for the idle-time health check's `typecheck` script. */
+export function packageManagerOf(dir: string, pkg: Record<string, unknown>, fs: FolderReader): PackageManager {
   const declared = typeof pkg.packageManager === 'string' ? pkg.packageManager : '';
   if (declared.startsWith('pnpm@')) return 'pnpm';
   if (declared.startsWith('yarn@')) return 'yarn';

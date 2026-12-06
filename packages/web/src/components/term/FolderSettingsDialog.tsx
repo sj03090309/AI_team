@@ -7,12 +7,21 @@ import {
   formErrors,
   formFromView,
   guidesNote,
+  healthLine,
   isFormDirty,
   normalizeForm,
   rulesCounter,
   testCommandWarning,
   type FolderSettingsForm,
+  type HealthLine,
 } from './folderSettingsModel';
+
+const HEALTH_COLOR: Record<HealthLine['tone'], string> = {
+  ok: 'var(--ok)',
+  danger: 'var(--danger)',
+  warn: 'var(--warn)',
+  muted: 'var(--text-3)',
+};
 
 /** Which folder's settings are open, if any (M56 ⑨). Opened from the folder tabs and the ⌘K palette. */
 export const useFolderSettings = create<{ path: string | null; open: (path: string) => void; close: () => void }>(
@@ -101,6 +110,7 @@ function SettingsDialog({ path }: { path: string }) {
   const dirty = isFormDirty(form, savedForm);
   const counter = rulesCounter(form.rules);
   const testWarning = testCommandWarning(view, normalizeForm(form).testCommand !== savedForm.testCommand);
+  const health = healthLine(view?.health);
 
   function set<K extends keyof FolderSettingsForm>(key: K, value: string) {
     setForm((f) => ({ ...f, [key]: value }));
@@ -194,6 +204,11 @@ function SettingsDialog({ path }: { path: string }) {
               help="작업 전과 코드 작업이 끝난 뒤에 서버가 이 폴더에서 직접 돌려 확인해요. 개발자·QA·팀장에게도 알려 줘요. 비워 두면 package.json이나 pytest 설정을 보고 알아서 찾아요."
               error={errors.testCommand}
               warning={testWarning}
+              aside={
+                <span className="text-[12px]" style={{ color: HEALTH_COLOR[health.tone] }} title={health.title}>
+                  {health.text}
+                </span>
+              }
             >
               <input
                 id="fs-test"

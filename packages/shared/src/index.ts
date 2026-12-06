@@ -15,3 +15,4 @@ export * from './usage-yield.js';
 export * from './questions.js';
 export * from './test-gate.js';
 export * from './attachments.js';
+export * from './folder-health.js';

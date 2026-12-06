@@ -391,3 +391,20 @@ CREATE TABLE IF NOT EXISTS task_attachments (
   created_at TEXT NOT NULL,
   PRIMARY KEY (task_id, idx)
 );
+
+-- M59 놀 때 폴더 건강검진: 큐가 비었을 때 서버가 폴더 하나씩 직접 돌린 테스트(와
+-- package.json에 있으면 typecheck)의 마지막 결과. 폴더마다 한 줄. status = passed |
+-- broken | error(아무것도 못 돌림) | none(돌릴 게 없음). checks_json = 종류별 결과
+-- (명령·결과·종료 코드·걸린 시간·출력 끝부분). note = "검사하면서 파일이 바뀌었어요" 같은
+-- 덧붙임. filed_json = 종류별로 올린 할 일 제안 id — 오너가 "안 할래요" 한 실패를
+-- 다시 올리지 않으려고 둔다. 취소된 검사는 적지 않는다. 새 표라 CREATE TABLE IF NOT
+-- EXISTS만으로 기존 DB에도 생긴다.
+CREATE TABLE IF NOT EXISTS folder_health (
+  workspace_path TEXT PRIMARY KEY,
+  status TEXT NOT NULL,
+  checks_json TEXT NOT NULL,
+  head_sha TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  filed_json TEXT NOT NULL DEFAULT '{}',
+  checked_at TEXT NOT NULL
+);

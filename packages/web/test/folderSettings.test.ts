@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import type { RunCapture, WorkspaceSettingsView } from '@aiteam/shared';
+import type { FolderHealthSummary, RunCapture, WorkspaceSettingsView } from '@aiteam/shared';
 import { runCaptureUrl } from '../src/api/client';
 import { captureSlots } from '../src/components/journey/captureModel';
 import {
@@ -8,6 +8,7 @@ import {
   formErrors,
   formFromView,
   guidesNote,
+  healthLine,
   isFormDirty,
   normalizeForm,
   rulesCounter,
@@ -33,6 +34,7 @@ const view = (
   },
   guides,
   testCommandAgentBlocked,
+  health: null,
 });
 
 describe('폴더 설정 편집기 (M56 ⑨)', () => {
@@ -96,6 +98,56 @@ describe('폴더 설정 편집기 (M56 ⑨)', () => {
   });
 });
 
+describe('마지막 검진 한 줄 (M59 건강검진)', () => {
+  const now = new Date(2026, 11, 7, 9, 0);
+  const summary = (over: Partial<FolderHealthSummary> = {}): FolderHealthSummary => ({
+    status: 'passed',
+    checkedAt: new Date(2026, 11, 7, 3, 12).toISOString(),
+    headSha: 'abc1234',
+    note: '',
+    checks: [{ kind: 'test', command: 'pnpm test', status: 'passed', exitCode: 0, durationMs: 14_000, outputTail: '' }],
+    ...over,
+  });
+
+  test('통과·깨짐·못 돌림·없음 + 언제, 색으로도 구분', () => {
+    const passed = healthLine(summary(), now);
+    assert.match(passed.text, /^마지막 검진: 통과 · /);
+    assert.match(passed.text, /03:12/);
+    assert.equal(passed.tone, 'ok');
+    assert.match(passed.title, /토큰은 안 써요/);
+    assert.match(passed.title, /테스트 pnpm test → 통과, 14초/);
+
+    const broken = healthLine(
+      summary({
+        status: 'broken',
+        checks: [
+          { kind: 'test', command: 'pnpm test', status: 'passed', exitCode: 0, durationMs: 1_000, outputTail: '' },
+          { kind: 'typecheck', command: 'pnpm run typecheck', status: 'failed', exitCode: 2, durationMs: 3_000, outputTail: '' },
+        ],
+      }),
+      now,
+    );
+    assert.match(broken.text, /^마지막 검진: 깨짐/);
+    assert.equal(broken.tone, 'danger');
+    assert.match(broken.title, /타입 검사 pnpm run typecheck → 실패 \(종료 코드 2\)/);
+    assert.match(broken.title, /할 일 제안/);
+
+    assert.equal(healthLine(summary({ status: 'error' }), now).tone, 'warn');
+    assert.match(healthLine(summary({ status: 'none', checks: [] }), now).text, /검사할 것 없음/);
+  });
+
+  test('검사하면서 파일이 바뀐 건 줄에 같이 보여 준다', () => {
+    assert.match(healthLine(summary({ note: '검사하면서 파일이 바뀌었어요' }), now).text, / · 검사하면서 파일이 바뀌었어요$/);
+  });
+
+  test('아직 검진 전이면 그렇다고만', () => {
+    assert.deepEqual(
+      { text: healthLine(null, now).text, tone: healthLine(null, now).tone },
+      { text: '마지막 검진: 아직 안 했어요', tone: 'muted' },
+    );
+  });
+});
+
 describe('화면 전/후 (M56 ⑥)', () => {
   const before: RunCapture = { kind: 'before', capturedAt: '2026-12-06T01:00:00.000Z' };
   const after: RunCapture = { kind: 'after', capturedAt: '2026-12-06T02:00:00.000Z' };
@@ -136,6 +188,7 @@ describe('데모: 폴더 설정과 화면 캡처', () => {
     assert.equal(first.body.settings.setupCommand, 'pnpm install');
     assert.equal(first.body.settings.previewUrl, 'http://localhost:5600');
     assert.equal(first.body.guides.claudeMd, true);
+    assert.equal(first.body.health.status, 'passed', '데모 폴더도 마지막 검진 결과가 있어요');
 
     const put = (body: unknown) =>
       f(`${BASE.origin}/api/workspace-settings`, {

@@ -6,12 +6,10 @@ import {
   queueBacklogItem,
   type BacklogItem,
 } from '../api/client';
-import { roleKo } from '../agents';
 import { dayLabel } from '../format';
 import { useRunStore } from '../store/runStore';
+import { backlogSourceLabel, backlogSubtitle, groupBacklog, SCOUT_SOURCE as SCOUT } from './backlogModel';
 
-/** Ideas the assistant found on its own (M26) — see server scout/index.ts. */
-const SCOUT = 'scout';
 /** How many of the assistant's ideas show before "더 보기". */
 const SCOUT_PREVIEW = 3;
 
@@ -28,6 +26,10 @@ const SCOUT_PREVIEW = 3;
  * the assistant's ideas with the single team suggestion at row 69. Now the
  * team's come first, the assistant's fold to three, and they can be cleared
  * in one press.
+ *
+ * M59: what the idle-time folder health check found broken goes above both —
+ * a failing test suite in a folder the owner works in is the most urgent
+ * thing on this page, and it closes itself once a later check passes.
  */
 export function Backlog({ embedded = false }: { embedded?: boolean }) {
   const tasks = useRunStore((s) => s.tasks);
@@ -99,8 +101,7 @@ export function Backlog({ embedded = false }: { embedded?: boolean }) {
 
   if (items.length === 0) return null;
 
-  const team = items.filter((i) => i.source !== SCOUT);
-  const scout = items.filter((i) => i.source === SCOUT);
+  const { health, team, scout } = groupBacklog(items);
   const scoutShown = showAllScout ? scout : scout.slice(0, SCOUT_PREVIEW);
 
   const renderRow = (item: BacklogItem, first: boolean) => (
@@ -122,7 +123,9 @@ export function Backlog({ embedded = false }: { embedded?: boolean }) {
             </span>
           </button>
           <div className="mt-1 flex items-center gap-2 text-[13px]" style={{ color: 'var(--text-3)' }}>
-            <span className="shrink-0">{item.source === SCOUT ? '비서가 찾아온 것' : `${roleKo(item.source)} 제안`}</span>
+            <span className="shrink-0" style={health.includes(item) ? { color: 'var(--warn)' } : undefined}>
+              {backlogSourceLabel(item.source)}
+            </span>
             <span aria-hidden="true" style={{ color: 'var(--text-4)' }}>
               ·
             </span>
@@ -186,8 +189,7 @@ export function Backlog({ embedded = false }: { embedded?: boolean }) {
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
           {!embedded && <h2 className="h-title">이렇게 더 하면 좋겠어요</h2>}
           <p className="h-sub mt-0">
-            {team.length > 0 ? '팀이 일하다 떠올린 것' : '할 일이 없을 때 비서가 찾아온 것'}
-            {team.length > 0 && scout.length > 0 ? '과 비서가 찾아온 것' : ''}이에요.
+            {backlogSubtitle({ health: health.length, team: team.length, scout: scout.length })}
           </p>
         </div>
         <span
@@ -198,14 +200,31 @@ export function Backlog({ embedded = false }: { embedded?: boolean }) {
         </span>
       </div>
 
-      {team.length > 0 && <div className="flex flex-col">{team.map((item, i) => renderRow(item, i === 0))}</div>}
+      {health.length > 0 && (
+        <>
+          <div
+            className="px-4 py-2 text-[13px]"
+            style={{ background: 'var(--surface-2)', color: 'var(--text-3)' }}
+            title="할 일이 없을 때 서버가 폴더의 테스트와 타입 검사를 직접 돌려 봐요. 토큰은 안 쓰고, 다음 검진에서 통과하면 저절로 닫혀요."
+          >
+            건강검진에서 깨진 걸 찾았어요 <span className="nums">{health.length}</span>개
+          </div>
+          <div className="flex flex-col">{health.map((item, i) => renderRow(item, i === 0))}</div>
+        </>
+      )}
+
+      {team.length > 0 && (
+        <div className="flex flex-col" style={health.length > 0 ? { borderTop: '1px solid var(--line)' } : undefined}>
+          {team.map((item, i) => renderRow(item, i === 0))}
+        </div>
+      )}
 
       {scout.length > 0 && (
         <>
           <div
             className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2 text-[13px]"
             style={{
-              borderTop: team.length > 0 ? '1px solid var(--line)' : undefined,
+              borderTop: team.length + health.length > 0 ? '1px solid var(--line)' : undefined,
               background: 'var(--surface-2)',
               color: 'var(--text-3)',
             }}

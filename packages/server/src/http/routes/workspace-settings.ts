@@ -9,6 +9,7 @@ import {
   type WorkspaceSettingsView,
 } from '@aiteam/shared';
 import { getWorkspaceSettings, saveWorkspaceSettings } from '../../db/workspace-settings.js';
+import { getFolderHealthSummary } from '../../db/folder-health.js';
 import { listTestGateRuns } from '../../db/test-gate.js';
 import { capturePath, isSafeRunId, listRunCaptures } from '../../orchestrator/capture.js';
 import { agentCanRunTestCommand } from '../../orchestrator/test-gate.js';
@@ -33,6 +34,7 @@ function viewOf(settings: WorkspaceSettings): WorkspaceSettingsView {
     // Saved either way — the server runs it with the owner's shell — but the
     // owner should know the agents themselves will be refused (M59).
     testCommandAgentBlocked: test !== '' && !agentCanRunTestCommand(dir, test),
+    health: getFolderHealthSummary(dir),
   };
 }
 
