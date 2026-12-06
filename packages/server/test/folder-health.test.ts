@@ -1,6 +1,5 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -8,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 import type { WorkspaceSettingsView } from '@aiteam/shared';
+import { git } from './helpers.js';
 
 /**
  * M59 놀 때 폴더 건강검진: with the queue empty the server runs a folder's tests
@@ -59,7 +59,6 @@ await app.ready();
 /** This checkout — the runner never checks itself. */
 const SELF_ROOT = resolve(join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..'));
 
-const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf-8' }).trim();
 const commitAll = (cwd: string, message: string) => {
   git(cwd, 'add', '-A');
   git(cwd, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', message);

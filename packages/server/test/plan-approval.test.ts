@@ -1,10 +1,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { initWorkspace, useTestDb, waitFor } from './helpers.js';
 
 /**
  * M55-④: plan approval end to end — the real scheduler and the real routes on
@@ -12,18 +9,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
  * scheduler does (a tick, a restart) resumes it; the owner's approve/revise do.
  */
 
-const dir = mkdtempSync(join(tmpdir(), 'aiteam-plan-approval-'));
-process.env.DB_PATH = join(dir, 'db.sqlite');
-process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
-process.env.AITEAM_TEST_FAKE_ENGINE = '1';
-
-function initWorkspace(): string {
-  const cwd = mkdtempSync(join(tmpdir(), 'aiteam-plan-approval-ws-'));
-  const run = (args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf-8' });
-  run(['init', '-q', '.']);
-  run(['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init']);
-  return cwd;
-}
+const dir = useTestDb('aiteam-plan-approval-', { fakeEngine: true });
 
 const Fastify = (await import('fastify')).default;
 const { registerHttpRoutes } = await import('../src/http/routes.js');
@@ -38,15 +24,6 @@ registerHttpRoutes(app);
 await app.ready();
 
 after(() => stopSchedulerForTests());
-
-async function waitFor(cond: () => boolean, what: string, ms = 15_000): Promise<void> {
-  const deadline = Date.now() + ms;
-  while (Date.now() < deadline) {
-    if (cond()) return;
-    await sleep(25);
-  }
-  assert.fail(`시간 안에 안 됨: ${what}`);
-}
 
 /** Restart the scheduler: a fresh boot recovery and an immediate tick. */
 function restartScheduler(): void {
@@ -91,6 +68,8 @@ test('계획 먼저 작업은 기획 뒤에 멈추고, 어떤 재시작·틱으�
 
   // 서버를 다시 켜는 것(부팅 복구 + 첫 틱)도 보류를 풀지 못한다.
   restartScheduler();
+  // A fixed wait on purpose: this checks that nothing happens, and the
+  // scheduler has no "tick finished" signal to wait on instead.
   await sleep(600);
   const still = getTask(a.id)!;
   assert.equal(still.status, 'paused');

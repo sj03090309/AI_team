@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { WebSocket } from 'ws';
+import { useTestDb } from './helpers.js';
 
 /**
  * M55 ③: the live activity log — tool calls become short, scrubbed entries that
@@ -13,10 +14,7 @@ import type { WebSocket } from 'ws';
  * a scripted thread, and the fake engine through its own switch.
  */
 
-const dir = mkdtempSync(join(tmpdir(), 'aiteam-activity-'));
-process.env.DB_PATH = join(dir, 'db.sqlite');
-process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
-process.env.AITEAM_TEST_FAKE_ENGINE = '1';
+const dir = useTestDb('aiteam-activity-', { fakeEngine: true });
 const codexHome = join(dir, 'codex-home');
 mkdirSync(codexHome, { recursive: true });
 process.env.CODEX_HOME = codexHome;

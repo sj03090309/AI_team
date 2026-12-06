@@ -5,16 +5,14 @@ import { execFileSync, type ChildProcess } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { useTestDb } from './helpers.js';
 
 /**
  * M50: the two things that quietly ruin a night — the Mac falling asleep while
  * work is waiting, and one stuck stage holding its folder forever.
  */
 
-const dir = mkdtempSync(join(tmpdir(), 'aiteam-overnight-'));
-process.env.DB_PATH = join(dir, 'db.sqlite');
-process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
-process.env.AITEAM_TEST_FAKE_ENGINE = '1';
+const dir = useTestDb('aiteam-overnight-', { fakeEngine: true });
 process.env.AITEAM_TEST_TIMEOUT_STAGE = 'backend';
 
 const { setKeepAwake, isKeepingAwake, setSpawnerForTests } = await import('../src/power/keep-awake.js');

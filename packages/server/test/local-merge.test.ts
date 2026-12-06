@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { Task } from '@aiteam/shared';
+import { git, useTestDb } from './helpers.js';
 
 /**
  * M59-E "내 폴더에 반영", through the real routes and real git:
@@ -19,16 +19,10 @@ import type { Task } from '@aiteam/shared';
  * - after a GitHub merge the folder pulls (fast-forward only, clean folder only).
  */
 
-const dir = mkdtempSync(join(tmpdir(), 'aiteam-land-'));
-process.env.DB_PATH = join(dir, 'db.sqlite');
-process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
+const dir = useTestDb('aiteam-land-');
 process.env.GITHUB_TOKEN = 'dummy-token-for-tests';
 
 const ID = ['-c', 'user.email=t@t', '-c', 'user.name=t'];
-
-function git(cwd: string, args: string[]): string {
-  return execFileSync('git', args, { cwd, encoding: 'utf-8' }).trim();
-}
 
 function makeRepo(): string {
   const parent = realpathSync(mkdtempSync(join(tmpdir(), 'aiteam-land-repo-')));

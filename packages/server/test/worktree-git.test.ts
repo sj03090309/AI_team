@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { git, useTestDb } from './helpers.js';
 
 /**
  * M55 ①: the git side of per-task worktrees — making one, finding it again,
@@ -15,9 +15,7 @@ import { randomUUID } from 'node:crypto';
  * parent would share that root.
  */
 
-const dir = mkdtempSync(join(tmpdir(), 'aiteam-wt-git-'));
-process.env.DB_PATH = join(dir, 'db.sqlite');
-process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
+const dir = useTestDb('aiteam-wt-git-');
 
 const {
   ensureTaskWorktree,
@@ -31,10 +29,6 @@ const {
 const { insertTask, getTaskWorktreePath, setTaskWorktreePath } = await import('../src/db/tasks.js');
 
 const ID = ['-c', 'user.email=t@t', '-c', 'user.name=t'];
-
-function git(cwd: string, args: string[]): string {
-  return execFileSync('git', args, { cwd, encoding: 'utf-8' }).trim();
-}
 
 function makeRepo(name = 'proj'): { parent: string; repo: string } {
   const parent = realpathSync(mkdtempSync(join(tmpdir(), 'aiteam-wt-repo-')));

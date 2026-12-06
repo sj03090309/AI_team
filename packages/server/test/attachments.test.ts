@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { useTestDb } from './helpers.js';
 
 /**
  * M59 사진 첨부: pictures handed over with a task — checked by their bytes,
@@ -14,10 +15,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
  * shown only to the stages whose work needs them.
  */
 
-const dir = mkdtempSync(join(tmpdir(), 'aiteam-attach-'));
-process.env.DB_PATH = join(dir, 'db.sqlite');
-process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
-process.env.AITEAM_TEST_FAKE_ENGINE = '1';
+const dir = useTestDb('aiteam-attach-', { fakeEngine: true });
 process.env.AITEAM_STUDY = '0';
 process.env.AITEAM_SCOUT = '0';
 process.env.AITEAM_PHONE_NOTIFY = '0';

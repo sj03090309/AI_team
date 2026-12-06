@@ -1,9 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { useTestDb } from './helpers.js';
 
 /**
  * M19: the assistant proposes; the owner commits.
@@ -14,9 +13,7 @@ import { randomUUID } from 'node:crypto';
  * doesn't match exactly is dropped rather than guessed at.
  */
 
-const dir = mkdtempSync(join(tmpdir(), 'aiteam-assistant-'));
-process.env.DB_PATH = join(dir, 'db.sqlite');
-process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
+const dir = useTestDb('aiteam-assistant-');
 // 이 파일은 배관과 방어 로직만 검증한다 — 가짜 엔진이 없으면 askAssistant가
 // 실제 네트워크를 때려서 느려지고 결과도 환경에 좌우된다.
 process.env.AITEAM_TEST_FAKE_ENGINE = '1';

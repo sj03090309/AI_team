@@ -1,9 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { initWorkspace, useTestDb } from './helpers.js';
 
 /**
  * M41: 반려된 작업을 다시 시도하면 실제로 뭔가가 다시 돌아야 한다.
@@ -17,20 +15,9 @@ import { join } from 'node:path';
  * 똑같은 반려로 곧장 걸어간다. 밖에서 보면 버튼이 죽은 것과 구별이 안 된다.
  */
 
-const dir = mkdtempSync(join(tmpdir(), 'aiteam-retry-rejected-'));
-process.env.DB_PATH = join(dir, 'db.sqlite');
-process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
-process.env.AITEAM_TEST_FAKE_ENGINE = '1';
+const dir = useTestDb('aiteam-retry-rejected-', { fakeEngine: true });
 // 작은 diff는 리뷰 세션을 아예 생략하므로, 리뷰가 실제로 돌게 크게 만든다.
 process.env.AITEAM_TEST_BIG_DIFF = '1';
-
-function initWorkspace(): string {
-  const cwd = mkdtempSync(join(tmpdir(), 'aiteam-retry-rejected-ws-'));
-  const run = (args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf-8' });
-  run(['init', '-q', '.']);
-  run(['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init']);
-  return cwd;
-}
 
 const { createRun, runPipeline } = await import('../src/orchestrator/pipeline.js');
 const { listArtifactsByRun } = await import('../src/db/artifacts.js');

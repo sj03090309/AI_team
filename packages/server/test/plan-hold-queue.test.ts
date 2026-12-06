@@ -1,9 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { useTestDb } from './helpers.js';
 
 /**
  * M55-④: how a task parked on plan approval behaves in the queue. Same shape as
@@ -12,9 +10,7 @@ import { randomUUID } from 'node:crypto';
  * task itself.
  */
 
-const dir = mkdtempSync(join(tmpdir(), 'aiteam-plan-hold-'));
-process.env.DB_PATH = join(dir, 'db.sqlite');
-process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
+const dir = useTestDb('aiteam-plan-hold-');
 
 const { insertTask, updateTask, findNextTask, listBlockedTaskIds, listTasks, getTask, holdTaskForPlan, releasePlanHold } =
   await import('../src/db/tasks.js');

@@ -1,11 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { WsEvent } from '@aiteam/shared';
+import { initWorkspace, useTestDb } from './helpers.js';
 
 /**
  * M55-④: the plan gate inside the pipeline. With `holdAfterPlan` the run stops
@@ -13,10 +10,7 @@ import type { WsEvent } from '@aiteam/shared';
  * a second time once the plan has been approved. Zero tokens: fake engine.
  */
 
-const dir = mkdtempSync(join(tmpdir(), 'aiteam-plan-gate-'));
-process.env.DB_PATH = join(dir, 'db.sqlite');
-process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
-process.env.AITEAM_TEST_FAKE_ENGINE = '1';
+const dir = useTestDb('aiteam-plan-gate-', { fakeEngine: true });
 
 const { createRun, runPipeline } = await import('../src/orchestrator/pipeline.js');
 const { getRun } = await import('../src/db/runs.js');
@@ -26,14 +20,6 @@ const { listStageTimes, listRunCommits } = await import('../src/db/run-stages.js
 const { peekPlanNote, appendOwnerNote, approvalNote, revisionNote } = await import('../src/orchestrator/plan-gate.js');
 const { resolvePreset } = await import('../src/presets/index.js');
 const { composePipeline } = await import('../src/presets/compose.js');
-
-function initWorkspace(): string {
-  const cwd = mkdtempSync(join(tmpdir(), 'aiteam-plan-gate-ws-'));
-  const run = (args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf-8' });
-  run(['init', '-q', '.']);
-  run(['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init']);
-  return cwd;
-}
 
 const preset = resolvePreset('build-fix')!; // pm -> devops -> techlead
 const types = (runId: string) => listArtifactsByRun(runId).map((a) => a.type);

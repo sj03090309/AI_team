@@ -1,9 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { initWorkspace, useTestDb } from './helpers.js';
 
 /**
  * tokenBudget used to be pure decoration — stored, shown on the dashboard,
@@ -18,18 +15,7 @@ import { join } from 'node:path';
  * SDK at all.
  */
 
-const dir = mkdtempSync(join(tmpdir(), 'aiteam-budget-'));
-process.env.DB_PATH = join(dir, 'db.sqlite');
-process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
-process.env.AITEAM_TEST_FAKE_ENGINE = '1';
-
-function initWorkspace(): string {
-  const cwd = mkdtempSync(join(tmpdir(), 'aiteam-budget-ws-'));
-  const run = (args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf-8' });
-  run(['init', '-q', '.']);
-  run(['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init']);
-  return cwd;
-}
+const dir = useTestDb('aiteam-budget-', { fakeEngine: true });
 
 const { createRun, runPipeline } = await import('../src/orchestrator/pipeline.js');
 const { getRun } = await import('../src/db/runs.js');

@@ -1,8 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { useTestDb } from './helpers.js';
 
 /**
  * M16 idle-time study. The owner's requirement was explicitly that the team
@@ -10,9 +9,7 @@ import { join } from 'node:path';
  * and the parser is what enforces that.
  */
 
-const dir = mkdtempSync(join(tmpdir(), 'aiteam-trends-'));
-process.env.DB_PATH = join(dir, 'db.sqlite');
-process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
+const dir = useTestDb('aiteam-trends-');
 
 const { parseTrendNotes, saveRoleTrends, getRoleTrends, renderTrendsForPrompt, listAllTrends } =
   await import('../src/owner/trends.js');

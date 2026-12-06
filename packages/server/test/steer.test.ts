@@ -1,10 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { SteerNote, WsEvent } from '@aiteam/shared';
+import { initWorkspace, useTestDb } from './helpers.js';
 
 /**
  * M55 ③: the owner adds an instruction while a run is going ("끼어들기"), and
@@ -12,10 +10,7 @@ import type { SteerNote, WsEvent } from '@aiteam/shared';
  * guard; the pipeline hands each waiting note to the next stage that starts.
  */
 
-const dir = mkdtempSync(join(tmpdir(), 'aiteam-steer-'));
-process.env.DB_PATH = join(dir, 'db.sqlite');
-process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
-process.env.AITEAM_TEST_FAKE_ENGINE = '1';
+const dir = useTestDb('aiteam-steer-', { fakeEngine: true });
 
 const Fastify = (await import('fastify')).default;
 const { registerHttpRoutes } = await import('../src/http/routes.js');
@@ -197,14 +192,6 @@ test('다른 run의 메모는 섞이지 않고, 메모가 없으면 프롬프트
 });
 
 // --- through the real pipeline (fake engine) ----------------------------------
-
-function initWorkspace(): string {
-  const cwd = mkdtempSync(join(tmpdir(), 'aiteam-steer-ws-'));
-  const run = (args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf-8' });
-  run(['init', '-q', '.']);
-  run(['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init']);
-  return cwd;
-}
 
 test('파이프라인: 시작 전 메모는 첫 단계가, 실행 중에 넣은 메모는 그다음에 시작하는 단계가 받는다', async () => {
   const run = newRun();

@@ -1,11 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { initWorkspace, useTestDb } from './helpers.js';
 
 /**
  * M51: Codex as a second engine. Nothing here starts the real Codex binary —
@@ -13,9 +12,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
  * scheduler test runs on the fake engine.
  */
 
-const dir = mkdtempSync(join(tmpdir(), 'aiteam-codex-'));
-process.env.DB_PATH = join(dir, 'db.sqlite');
-process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
+const dir = useTestDb('aiteam-codex-');
 const codexHome = join(dir, 'codex-home');
 mkdirSync(codexHome, { recursive: true });
 process.env.CODEX_HOME = codexHome;
@@ -197,13 +194,6 @@ const { updateQuotaState, getQuotaState } = await import('../src/db/quota.js');
 const { startScheduler, stopSchedulerForTests } = await import('../src/scheduler/index.js');
 const Fastify = (await import('fastify')).default;
 const { registerHttpRoutes } = await import('../src/http/routes.js');
-
-function initWorkspace(): string {
-  const cwd = mkdtempSync(join(tmpdir(), 'aiteam-codex-ws-'));
-  execFileSync('git', ['init', '-q', '.'], { cwd });
-  execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init'], { cwd });
-  return cwd;
-}
 
 test('Codex가 한도에 걸려 쉬는 동안에도 Claude 작업은 돈다 (그 반대도)', async () => {
   updateQuotaState({ sleeping: true, sleepUntil: new Date(Date.now() + 3_600_000).toISOString() }, 'codex');

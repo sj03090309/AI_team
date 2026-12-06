@@ -1,8 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { useTestDb } from './helpers.js';
 
 /**
  * The loopback guard proves a request came from this machine — which is
@@ -16,9 +14,7 @@ import { join } from 'node:path';
  * a PR on someone's default branch.
  */
 
-const dir = mkdtempSync(join(tmpdir(), 'aiteam-origin-'));
-process.env.DB_PATH = join(dir, 'db.sqlite');
-process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
+const dir = useTestDb('aiteam-origin-');
 
 const Fastify = (await import('fastify')).default;
 const { registerOriginGuard, isLocalHostname } = await import('../src/http/origin-guard.js');
