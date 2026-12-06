@@ -1,9 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { initWorkspace, useTestDb } from './helpers.js';
 
 /**
  * M17: a run whose reviewer still asks for changes must not report success.
@@ -15,20 +12,9 @@ import { join } from 'node:path';
  * screen distinguishing them. This is the assertion that keeps that honest.
  */
 
-const dir = mkdtempSync(join(tmpdir(), 'aiteam-verdict-'));
-process.env.DB_PATH = join(dir, 'db.sqlite');
-process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
-process.env.AITEAM_TEST_FAKE_ENGINE = '1';
+const dir = useTestDb('aiteam-verdict-', { fakeEngine: true });
 // Big enough that the small-diff auto-approve doesn't skip the review session.
 process.env.AITEAM_TEST_BIG_DIFF = '1';
-
-function initWorkspace(): string {
-  const cwd = mkdtempSync(join(tmpdir(), 'aiteam-verdict-ws-'));
-  const run = (args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf-8' });
-  run(['init', '-q', '.']);
-  run(['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init']);
-  return cwd;
-}
 
 const { createRun, runPipeline } = await import('../src/orchestrator/pipeline.js');
 const { getRun } = await import('../src/db/runs.js');

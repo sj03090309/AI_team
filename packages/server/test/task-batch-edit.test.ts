@@ -1,27 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { initWorkspace, useTestDb } from './helpers.js';
 
 /**
  * M15: queueing several jobs from one paste, and fixing the wording of a job
  * that hasn't started yet.
  */
 
-const dir = mkdtempSync(join(tmpdir(), 'aiteam-batch-'));
-process.env.DB_PATH = join(dir, 'db.sqlite');
-process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
-
-function initWorkspace(): string {
-  const cwd = mkdtempSync(join(tmpdir(), 'aiteam-batch-ws-'));
-  const run = (args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf-8' });
-  run(['init', '-q', '.']);
-  run(['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init']);
-  return cwd;
-}
+const dir = useTestDb('aiteam-batch-', { fakeEngine: true });
 
 const Fastify = (await import('fastify')).default;
 const { registerHttpRoutes } = await import('../src/http/routes.js');

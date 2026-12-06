@@ -1,10 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { git, initWorkspace, useTestDb } from './helpers.js';
 
 /**
  * M55-⑦: the stage list and the rollback, on throwaway git repositories. The
@@ -12,10 +11,7 @@ import { randomUUID } from 'node:crypto';
  * leaves exactly the history a real one does: pm -> devops -> techlead.
  */
 
-const dir = mkdtempSync(join(tmpdir(), 'aiteam-rollback-'));
-process.env.DB_PATH = join(dir, 'db.sqlite');
-process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
-process.env.AITEAM_TEST_FAKE_ENGINE = '1';
+const dir = useTestDb('aiteam-rollback-', { fakeEngine: true });
 // Big enough that the tech lead's session really runs (and commits) instead of
 // being auto-approved for a tiny diff.
 process.env.AITEAM_TEST_BIG_DIFF = '1';
@@ -36,15 +32,6 @@ await app.ready();
 
 const preset = resolvePreset('build-fix')!; // pm -> devops -> techlead
 
-const git = (cwd: string, ...args: string[]) =>
-  execFileSync('git', args, { cwd, encoding: 'utf-8' }).trim();
-
-function initWorkspace(): string {
-  const cwd = mkdtempSync(join(tmpdir(), 'aiteam-rollback-ws-'));
-  git(cwd, 'init', '-q', '.');
-  git(cwd, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init');
-  return cwd;
-}
 
 /** Somebody else's commit, made after the run — not the pipeline's. */
 function commitByOwner(cwd: string, file: string, text: string): string {

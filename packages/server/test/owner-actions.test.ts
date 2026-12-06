@@ -1,10 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { initWorkspace, useTestDb } from './helpers.js';
 
 /**
  * M46: the owner's one-press answers — accept a 봐주세요 as-is, clear the
@@ -12,20 +9,9 @@ import { randomUUID } from 'node:crypto';
  * plus the guards that keep those presses honest.
  */
 
-const dir = mkdtempSync(join(tmpdir(), 'aiteam-owner-actions-'));
-process.env.DB_PATH = join(dir, 'db.sqlite');
-process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
-process.env.AITEAM_TEST_FAKE_ENGINE = '1';
+const dir = useTestDb('aiteam-owner-actions-', { fakeEngine: true });
 delete process.env.GITHUB_TOKEN;
 delete process.env.GH_TOKEN;
-
-function initWorkspace(): string {
-  const cwd = mkdtempSync(join(tmpdir(), 'aiteam-owner-ws-'));
-  const run = (args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf-8' });
-  run(['init', '-q', '.']);
-  run(['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init']);
-  return cwd;
-}
 
 const Fastify = (await import('fastify')).default;
 const { registerHttpRoutes } = await import('../src/http/routes.js');

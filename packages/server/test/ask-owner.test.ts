@@ -1,10 +1,8 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { OwnerQuestion, WsEvent } from '@aiteam/shared';
+import { useTestDb, waitFor as until } from './helpers.js';
 
 /**
  * M59 질문 카드: a Claude teammate asks the owner (ask_owner), waits a few
@@ -13,9 +11,7 @@ import type { OwnerQuestion, WsEvent } from '@aiteam/shared';
  * phone alert, and the stage clock that stops while it waits.
  */
 
-const dir = mkdtempSync(join(tmpdir(), 'aiteam-ask-'));
-process.env.DB_PATH = join(dir, 'db.sqlite');
-process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
+const dir = useTestDb('aiteam-ask-');
 process.env.AITEAM_DESKTOP_NOTIFICATIONS = '0';
 delete process.env.AITEAM_PHONE_NOTIFY;
 delete process.env.AITEAM_ASK_WAIT_SEC;
@@ -66,15 +62,6 @@ function session(runId: string, over: Partial<Parameters<typeof ask.createAskSes
     ...over,
   });
   return { s, events, waits };
-}
-
-async function until(cond: () => boolean, what: string, ms = 5_000): Promise<void> {
-  const deadline = Date.now() + ms;
-  while (Date.now() < deadline) {
-    if (cond()) return;
-    await sleep(10);
-  }
-  assert.fail(`시간 안에 안 됨: ${what}`);
 }
 
 beforeEach(() => {

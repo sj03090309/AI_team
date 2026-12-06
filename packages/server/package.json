@@ -3,12 +3,10 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "main": "./dist/index.js",
   "scripts": {
     "dev": "tsx watch src/index.ts",
-    "build": "tsc -b tsconfig.json && mkdir -p dist/db && cp src/db/schema.sql dist/db/schema.sql",
     "typecheck": "tsc -b tsconfig.json",
-    "test": "rm -rf .test-tmp && mkdir -p .test-tmp && TMPDIR=\"$PWD/.test-tmp\" AITEAM_MIN_FREE_MB=0 AITEAM_KEEP_AWAKE=0 tsx --test test/*.test.ts; s=$?; rm -rf .test-tmp; exit $s"
+    "test": "d=\"${TMPDIR:-/tmp}\"; t=$(mktemp -d \"${d%/}/aiteam-test.XXXXXX\") || exit 1; trap 'rm -rf \"$t\"' EXIT; trap 'exit 130' INT TERM; TMPDIR=\"$t\" AITEAM_MIN_FREE_MB=0 AITEAM_KEEP_AWAKE=0 tsx --test test/*.test.ts"
   },
   "dependencies": {
     "@aiteam/shared": "workspace:*",

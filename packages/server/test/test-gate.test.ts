@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { DiffPayload, TestGateRecord, WorkspaceSettingsView } from '@aiteam/shared';
+import { git, initWorkspace, useTestDb } from './helpers.js';
 
 /**
  * M59 테스트 관문: the server runs the folder's tests itself — a baseline
@@ -14,10 +14,7 @@ import type { DiffPayload, TestGateRecord, WorkspaceSettingsView } from '@aiteam
  * as the "test suite".
  */
 
-const dir = mkdtempSync(join(tmpdir(), 'aiteam-gate-'));
-process.env.DB_PATH = join(dir, 'db.sqlite');
-process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
-process.env.AITEAM_TEST_FAKE_ENGINE = '1';
+const dir = useTestDb('aiteam-gate-', { fakeEngine: true });
 const promptLog = join(dir, 'prompts.log');
 process.env.AITEAM_TEST_PROMPT_LOG = promptLog;
 
@@ -43,13 +40,6 @@ type ArtifactMap = Map<ArtifactType, { payload: unknown }>;
 type StageDefinition = import('../src/presets/feature-dev.js').StageDefinition;
 type MissionPreset = import('../src/presets/feature-dev.js').MissionPreset;
 
-const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf-8' }).trim();
-function initWorkspace(): string {
-  const cwd = mkdtempSync(join(tmpdir(), 'aiteam-gate-ws-'));
-  git(cwd, 'init', '-q', '.');
-  git(cwd, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init');
-  return cwd;
-}
 const tmpFolder = () => mkdtempSync(join(tmpdir(), 'aiteam-gate-dir-'));
 
 // --- detection -------------------------------------------------------------------

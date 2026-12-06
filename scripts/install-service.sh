@@ -45,8 +45,9 @@ fi
 mkdir -p "$HOME/Library/LaunchAgents" "$ROOT/data"
 
 # 웹을 미리 빌드해 둡니다 — 서비스는 dist를 정적 서빙하므로 Vite가 필요 없습니다.
+# 서비스가 쓰는 것만(shared + 화면 번들) 빌드합니다 — scripts/build-service.mjs.
 echo "웹을 빌드하는 중…"
-( cd "$ROOT" && "$PNPM" build >/dev/null 2>&1 ) && echo "빌드 완료"
+( cd "$ROOT" && "$PNPM" run build:service >/dev/null 2>&1 ) && echo "빌드 완료"
 
 cat > "$PLIST" <<PLIST_EOF
 <?xml version="1.0" encoding="UTF-8"?>

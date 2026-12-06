@@ -1,10 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { useTestDb } from './helpers.js';
 
 /**
  * M18: the report the dashboard leads with.
@@ -15,9 +13,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
  * and finished work must not pile up in it forever.
  */
 
-const dir = mkdtempSync(join(tmpdir(), 'aiteam-briefing-'));
-process.env.DB_PATH = join(dir, 'db.sqlite');
-process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
+const dir = useTestDb('aiteam-briefing-');
 
 const { insertTask, updateTask } = await import('../src/db/tasks.js');
 const { buildBriefing, briefingHasNews } = await import('../src/briefing/index.js');

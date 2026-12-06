@@ -1,9 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { useTestDb } from './helpers.js';
 
 /**
  * M55 ①: how an isolated task is picked from the queue.
@@ -14,9 +12,7 @@ import { randomUUID } from 'node:crypto';
  * tasks keep the M12/M17 rules exactly (see queue-blocking.test.ts).
  */
 
-const dir = mkdtempSync(join(tmpdir(), 'aiteam-iso-queue-'));
-process.env.DB_PATH = join(dir, 'db.sqlite');
-process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
+const dir = useTestDb('aiteam-iso-queue-');
 
 const { insertTask, updateTask, deleteTask, findNextTask, listBlockedTaskIds, listTasks } = await import('../src/db/tasks.js');
 

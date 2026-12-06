@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { WorkspaceSettingsView } from '@aiteam/shared';
+import { git, initWorkspace, useTestDb } from './helpers.js';
 
 /**
  * M56 ⑨ 폴더별 준비 설정 + ⑥ 실행 화면 전/후 캡처. The pure parts, the
@@ -13,10 +13,7 @@ import type { WorkspaceSettingsView } from '@aiteam/shared';
  * setup command and reads back what the stages were told.
  */
 
-const dir = mkdtempSync(join(tmpdir(), 'aiteam-wsset-'));
-process.env.DB_PATH = join(dir, 'db.sqlite');
-process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
-process.env.AITEAM_TEST_FAKE_ENGINE = '1';
+const dir = useTestDb('aiteam-wsset-', { fakeEngine: true });
 const promptLog = join(dir, 'prompts.log');
 process.env.AITEAM_TEST_PROMPT_LOG = promptLog;
 
@@ -36,14 +33,6 @@ const capture = await import('../src/orchestrator/capture.js');
 const app = Fastify();
 registerHttpRoutes(app);
 await app.ready();
-
-const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf-8' }).trim();
-function initWorkspace(): string {
-  const cwd = mkdtempSync(join(tmpdir(), 'aiteam-wsset-ws-'));
-  git(cwd, 'init', '-q', '.');
-  git(cwd, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init');
-  return cwd;
-}
 
 const fields = (over: Partial<typeof EMPTY_WORKSPACE_SETTINGS> = {}) => ({ ...EMPTY_WORKSPACE_SETTINGS, ...over });
 

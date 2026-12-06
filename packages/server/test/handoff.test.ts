@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { DiffPayload } from '@aiteam/shared';
+import { git, initWorkspace, useTestDb } from './helpers.js';
 
 /**
  * M59 인수인계: reviewers see the whole run (base..HEAD, not HEAD~1), a stage cut
@@ -12,10 +12,7 @@ import type { DiffPayload } from '@aiteam/shared';
  * AGENTS.md reaches every stage as reference material.
  */
 
-const dir = mkdtempSync(join(tmpdir(), 'aiteam-handoff-'));
-process.env.DB_PATH = join(dir, 'db.sqlite');
-process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
-process.env.AITEAM_TEST_FAKE_ENGINE = '1';
+const dir = useTestDb('aiteam-handoff-', { fakeEngine: true });
 const promptLog = join(dir, 'prompts.log');
 process.env.AITEAM_TEST_PROMPT_LOG = promptLog;
 
@@ -32,16 +29,7 @@ const {
 
 type MissionPreset = import('../src/presets/feature-dev.js').MissionPreset;
 
-const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf-8' }).trim();
 const commit = (cwd: string, msg: string) => git(cwd, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', msg);
-function initWorkspace(files: Record<string, string> = {}): string {
-  const cwd = mkdtempSync(join(tmpdir(), 'aiteam-handoff-ws-'));
-  git(cwd, 'init', '-q', '.');
-  for (const [name, text] of Object.entries(files)) writeFileSync(join(cwd, name), text);
-  git(cwd, 'add', '-A');
-  git(cwd, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init');
-  return cwd;
-}
 const head = (cwd: string) => git(cwd, 'rev-parse', 'HEAD');
 const newRun = () => createRun({ task: '인수인계', preset: { name: 'x', stages: [] }, tokenBudget: 200_000 });
 

@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { git, useTestDb } from './helpers.js';
 
 /**
  * M55 ①: an isolated task publishes exactly like an ordinary one — the branch
@@ -16,19 +16,12 @@ import { setTimeout as sleep } from 'node:timers/promises';
  * told to rewrite the GitHub URL to it) and the two GitHub API calls are faked.
  */
 
-const dir = mkdtempSync(join(tmpdir(), 'aiteam-wt-publish-'));
-process.env.DB_PATH = join(dir, 'db.sqlite');
-process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
-process.env.AITEAM_TEST_FAKE_ENGINE = '1';
+const dir = useTestDb('aiteam-wt-publish-', { fakeEngine: true });
 process.env.GITHUB_TOKEN = 'dummy-token-for-tests';
 process.env.AITEAM_MIN_FREE_MB = '0';
 process.env.AITEAM_KEEP_AWAKE = '0';
 
 const ID = ['-c', 'user.email=t@t', '-c', 'user.name=t'];
-
-function git(cwd: string, args: string[]): string {
-  return execFileSync('git', args, { cwd, encoding: 'utf-8' }).trim();
-}
 
 const parent = realpathSync(mkdtempSync(join(tmpdir(), 'aiteam-wt-publish-repo-')));
 const repo = join(parent, 'proj');

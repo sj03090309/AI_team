@@ -5,6 +5,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { useTestDb } from './helpers.js';
 
 /**
  * M49: a PR that GitHub already marked merged (its commits landed through
@@ -15,9 +16,7 @@ import { randomUUID } from 'node:crypto';
  * config.js reads it.
  */
 
-const dir = mkdtempSync(join(tmpdir(), 'aiteam-merge-cleanup-'));
-process.env.DB_PATH = join(dir, 'db.sqlite');
-process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
+const dir = useTestDb('aiteam-merge-cleanup-');
 process.env.GITHUB_TOKEN = 'dummy-token-for-tests';
 // M59-E: the merge route then pulls into the folder — from here, never from GitHub.
 process.env.AITEAM_TEST_GITHUB_GIT_URL = join(dir, 'no-such-remote');

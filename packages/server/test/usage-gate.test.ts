@@ -1,10 +1,8 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
+import { initWorkspace, useTestDb, waitFor } from './helpers.js';
 
 /**
  * M59 사용량 양보: reading the plan usage out of Claude's rate-limit signal,
@@ -12,10 +10,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
  * (fake engine — no tokens).
  */
 
-const dir = mkdtempSync(join(tmpdir(), 'aiteam-usage-gate-'));
-process.env.DB_PATH = join(dir, 'db.sqlite');
-process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
-process.env.AITEAM_TEST_FAKE_ENGINE = '1';
+const dir = useTestDb('aiteam-usage-gate-', { fakeEngine: true });
 
 const { yieldRangeEnd, defaultUsageYieldSettings, usageYieldSettingsSchema, usageReadingText } = await import('@aiteam/shared');
 const gate = await import('../src/scheduler/usage-gate.js');
@@ -254,14 +249,6 @@ function clearReading(): void {
   saveUsageReading({ utilizationPct: 0, windowType: null, resetsAt: new Date(Date.now() - 1000).toISOString(), seenAt: new Date().toISOString() });
 }
 
-function initWorkspace(): string {
-  const cwd = mkdtempSync(join(tmpdir(), 'aiteam-usage-gate-ws-'));
-  const run = (args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf-8' });
-  run(['init', '-q', '.']);
-  run(['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init']);
-  return cwd;
-}
-
 describe('파이프라인 안에서 (가짜 엔진)', () => {
   const preset = resolvePreset('build-fix')!;
   // "리팩터" makes the implementation stage (devops → diff) an Opus stage.
@@ -315,7 +302,7 @@ describe('파이프라인 안에서 (가짜 엔진)', () => {
     const started = Date.now();
     try {
       const pending = runPipeline({ runId: run.id, task: LIGHT, preset, workspacePath: ws, engine: 'claude', onEvent: () => {} });
-      await sleep(500);
+      await waitFor(() => /내 몫 남겨두는 중/.test(getRun(run.id)?.lastPauseReason ?? ''), '양보 대기 시작');
       assert.match(getRun(run.id)?.lastPauseReason ?? '', /내 몫 남겨두는 중 · \d\d:\d\d에 다시/);
       assert.ok(!existsSync(join(ws, 'pm.txt')), '기다리는 동안 첫 단계도 시작하지 않는다');
       assert.equal(getRun(run.id)?.status, 'running', '멈춘 게 아니라 기다리는 중');
@@ -339,7 +326,7 @@ describe('파이프라인 안에서 (가짜 엔진)', () => {
     const run = createRun({ task: LIGHT, preset, tokenBudget: 200_000 });
     try {
       const pending = runPipeline({ runId: run.id, task: LIGHT, preset, workspacePath: ws, engine: 'claude', onEvent: () => {} });
-      await sleep(300);
+      await waitFor(() => /내 몫 남겨두는 중/.test(getRun(run.id)?.lastPauseReason ?? ''), '양보 대기 시작');
       assert.ok(!existsSync(join(ws, 'pm.txt')));
       saveUsageYieldSettings({ ...coveringNow(now), enabled: false });
       const result = await pending;
@@ -359,7 +346,7 @@ describe('파이프라인 안에서 (가짜 엔진)', () => {
     const run = createRun({ task: LIGHT, preset, tokenBudget: 200_000 });
     try {
       const pending = runPipeline({ runId: run.id, task: LIGHT, preset, workspacePath: ws, engine: 'claude', onEvent: () => {} });
-      await sleep(300);
+      await waitFor(() => /내 몫 남겨두는 중/.test(getRun(run.id)?.lastPauseReason ?? ''), '양보 대기 시작');
       cancelRun(run.id);
       const result = await pending;
       assert.equal(result.status, 'cancelled');

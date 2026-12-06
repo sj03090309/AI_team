@@ -1,19 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import type { Forecast } from '@aiteam/shared';
+import { useTestDb } from './helpers.js';
 
 /**
  * M55 ⑤: "언제 끝나요?" — a plain guess from how long recent runs took. The math
  * is a pure function; the route only gathers its inputs.
  */
 
-const dir = mkdtempSync(join(tmpdir(), 'aiteam-forecast-'));
-process.env.DB_PATH = join(dir, 'db.sqlite');
-process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
+const dir = useTestDb('aiteam-forecast-');
 
 const { computeForecast } = await import('../src/http/routes/forecast.js');
 const Fastify = (await import('fastify')).default;

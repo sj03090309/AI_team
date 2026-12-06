@@ -1,9 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { initWorkspace, useTestDb } from './helpers.js';
 
 /**
  * M48: a run whose engineer changed nothing.
@@ -14,23 +11,12 @@ import { join } from 'node:path';
  * exact copy of an earlier one still waiting to be merged.
  */
 
-const dir = mkdtempSync(join(tmpdir(), 'aiteam-empty-diff-'));
-process.env.DB_PATH = join(dir, 'db.sqlite');
-process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
-process.env.AITEAM_TEST_FAKE_ENGINE = '1';
+const dir = useTestDb('aiteam-empty-diff-', { fakeEngine: true });
 process.env.AITEAM_TEST_NOOP_STAGE = 'backend';
 
 const { createRun, runPipeline, runChangedFiles } = await import('../src/orchestrator/pipeline.js');
 const { composePipeline, planTask } = await import('../src/presets/compose.js');
 const { listArtifactsByRun } = await import('../src/db/artifacts.js');
-
-function initWorkspace(): string {
-  const cwd = mkdtempSync(join(tmpdir(), 'aiteam-empty-diff-ws-'));
-  const run = (args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf-8' });
-  run(['init', '-q', '.']);
-  run(['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init']);
-  return cwd;
-}
 
 const PROMPT =
   'gh repo sync 블록 제거 및 -u 플래그 추가\n\nhooks/session-end.js lines 228, 232-245. gh repo sync가 pull 방향이므로 제거하고, git push에 -u 추가해 upstream tracking 설정.';

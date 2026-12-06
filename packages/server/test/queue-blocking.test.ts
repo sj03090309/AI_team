@@ -1,9 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { useTestDb } from './helpers.js';
 
 /**
  * M17: a failure holds back everything queued behind it in the same folder.
@@ -19,9 +17,7 @@ import { randomUUID } from 'node:crypto';
  * leftovers from an earlier test would answer every question.
  */
 
-const dir = mkdtempSync(join(tmpdir(), 'aiteam-blocking-'));
-process.env.DB_PATH = join(dir, 'db.sqlite');
-process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
+const dir = useTestDb('aiteam-blocking-');
 
 const { insertTask, updateTask, findNextTask, listBlockedTaskIds, listTasks } = await import(
   '../src/db/tasks.js'

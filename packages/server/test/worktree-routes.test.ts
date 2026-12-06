@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { git, useTestDb } from './helpers.js';
 
 /**
  * M55 ①: the HTTP surface of isolated tasks — the option on create / batch /
@@ -16,19 +16,12 @@ import { randomUUID } from 'node:crypto';
  * before config.js reads it.
  */
 
-const dir = mkdtempSync(join(tmpdir(), 'aiteam-wt-routes-'));
-process.env.DB_PATH = join(dir, 'db.sqlite');
-process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
-process.env.AITEAM_TEST_FAKE_ENGINE = '1';
+const dir = useTestDb('aiteam-wt-routes-', { fakeEngine: true });
 process.env.GITHUB_TOKEN = 'dummy-token-for-tests';
 // M59-E: the merge route then pulls into the folder — from here, never from GitHub.
 process.env.AITEAM_TEST_GITHUB_GIT_URL = join(dir, 'no-such-remote');
 
 const ID = ['-c', 'user.email=t@t', '-c', 'user.name=t'];
-
-function git(cwd: string, args: string[]): string {
-  return execFileSync('git', args, { cwd, encoding: 'utf-8' }).trim();
-}
 
 function makeRepo(): { parent: string; repo: string } {
   const parent = realpathSync(mkdtempSync(join(tmpdir(), 'aiteam-wt-routes-repo-')));

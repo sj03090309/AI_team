@@ -28,8 +28,9 @@ test('프로그램 자신(aiteam)은 삭제할 수 없다', () => {
 });
 
 test('홈 디렉터리 밖은 거부된다', () => {
-  // A fixed path, not tmpdir(): the suite points TMPDIR inside the repo so its
-  // scratch folders get cleaned up, which puts tmpdir() under home.
+  // A fixed path, not tmpdir(): the suite points TMPDIR at a per-run scratch
+  // folder so it can be cleaned up, and where that lands (under home or not)
+  // depends on the caller's TMPDIR.
   assert.notEqual(checkDeletable('/private/tmp'), null);
   assert.notEqual(checkDeletable('/usr/local'), null);
 });
