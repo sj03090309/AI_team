@@ -7,8 +7,8 @@ import {
   getPresets,
   getQuota,
   getRun,
+  getStages,
   getTasks,
-  previewPlan,
   type AskTurn,
   type AssistantAction,
   type PresetSummary,
@@ -247,14 +247,18 @@ function stagesForRun(
 }
 
 /**
- * The stage list an 'auto' run was built from. The scheduler composes it from
- * the task text with a deterministic planner, so asking the same planner gives
- * the same list. Null for named presets (already known) or when it can't say.
+ * The stage list an 'auto' run was built from, as the server has it (M59) —
+ * the run's own stage list, from the same planner the scheduler ran, task
+ * options and a follow-up's own words included. Re-planning `run.task` here
+ * used to judge a follow-up on its carried-over context and ignore 계획 먼저,
+ * so the office could show a team that never ran. Null for named presets
+ * (already known) or when it can't say.
  */
 async function plannedStagesFor(run: Run, presets: PresetSummary[]): Promise<string[] | null> {
   if (presets.some((p) => p.name === run.preset) || !run.preset.startsWith('auto')) return null;
   try {
-    return (await previewPlan(run.task)).stages;
+    const stages = await getStages(run.id);
+    return stages.length > 0 ? stages.map((s) => s.stage) : null;
   } catch {
     return null;
   }

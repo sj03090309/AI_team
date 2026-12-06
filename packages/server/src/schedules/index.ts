@@ -4,6 +4,7 @@ import { listDueSchedules, updateSchedule, type SchedulePatch } from '../db/sche
 import { insertTask } from '../db/tasks.js';
 import { validateWorkspacePath } from '../http/routes/shared.js';
 import { resolvePreset } from '../presets/index.js';
+import { precheckRequest } from '../presets/precheck.js';
 import { broadcast } from '../ws/hub.js';
 
 /**
@@ -22,8 +23,15 @@ const TICK_MS = 30_000;
 
 let timer: ReturnType<typeof setInterval> | undefined;
 
-/** Queues the schedule's work as an ordinary task, the way POST /api/tasks does. */
+/**
+ * Queues the schedule's work as an ordinary task, the way POST /api/tasks does.
+ *
+ * Nobody is at the keyboard to answer the submit-time check (M59), so what it
+ * finds is only written down — on the task, where its page shows it, and in
+ * the log — and the work goes ahead.
+ */
 export function queueTaskFromSchedule(schedule: Schedule): Task {
+  const precheck = precheckRequest(schedule.prompt, { engine: schedule.engine, workspacePath: schedule.workspacePath });
   const task = insertTask({
     id: randomUUID(),
     title: schedule.title ?? undefined,
@@ -33,7 +41,14 @@ export function queueTaskFromSchedule(schedule: Schedule): Task {
     engine: schedule.engine,
     isolated: schedule.isolated,
     planFirst: schedule.planFirst,
+    solo: schedule.solo,
+    precheck,
   });
+  if (precheck.length > 0) {
+    console.warn(
+      `[schedules] "${label(schedule)}" 예약 작업에 팀이 못 하는 부분이 있어 기록만 하고 진행해요 — ${precheck.map((w) => w.message).join(' / ')}`,
+    );
+  }
   broadcast({
     type: 'task-queued',
     taskId: task.id,

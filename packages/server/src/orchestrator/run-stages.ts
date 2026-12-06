@@ -14,7 +14,7 @@ import { deleteArtifactsByTypes, listArtifactsByRun } from '../db/artifacts.js';
 import { getRun, updateRunLastPauseReason } from '../db/runs.js';
 import { listRunCommits, listStageTimes, type RunCommit } from '../db/run-stages.js';
 import { getTaskByRunId, listTasksByWorkspace, updateTask } from '../db/tasks.js';
-import { planTask } from '../presets/compose.js';
+import { presetForTask } from '../presets/compose.js';
 import { resolvePreset } from '../presets/index.js';
 import {
   gitHasChanges,
@@ -56,11 +56,8 @@ export interface RunStageInspection {
 
 /** The stages this run goes through, in order — what the run-started event announces. */
 function plannedStages(run: Run, task: Task | undefined, artifacts: Artifact[]): PlannedStage[] {
-  const preset = task
-    ? task.preset === 'auto'
-      ? planTask(task.prompt, { planFirst: task.planFirst === true }).preset
-      : resolvePreset(task.preset)
-    : resolvePreset(run.preset);
+  // The scheduler's own planner, so the list on screen is the one that runs (M59).
+  const preset = task ? presetForTask(task) : resolvePreset(run.preset);
   if (preset) return preset.stages.map((s) => ({ stage: s.stage, produces: s.produces }));
 
   // The task is gone and the preset was composed per task ('auto-…'): rebuild

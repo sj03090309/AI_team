@@ -12,6 +12,7 @@ interface ScheduleRow {
   engine: TaskEngine;
   plan_first: number;
   isolated: number;
+  solo: number | null;
   repeat: ScheduleRepeat;
   time_of_day: string;
   weekday: number | null;
@@ -34,6 +35,7 @@ function rowToSchedule(row: ScheduleRow): Schedule {
     engine: row.engine,
     planFirst: row.plan_first === 1,
     isolated: row.isolated === 1,
+    solo: row.solo === 1,
     repeat: row.repeat,
     timeOfDay: row.time_of_day,
     weekday: row.weekday,
@@ -56,6 +58,7 @@ export interface InsertScheduleInput {
   engine?: TaskEngine;
   planFirst?: boolean;
   isolated?: boolean;
+  solo?: boolean;
   repeat: ScheduleRepeat;
   timeOfDay: string;
   weekday: number | null;
@@ -66,9 +69,9 @@ export function insertSchedule(input: InsertScheduleInput): Schedule {
   const now = new Date().toISOString();
   getDb()
     .prepare(
-      `INSERT INTO schedules (id, title, prompt, workspace_path, preset, engine, plan_first, isolated, repeat, time_of_day, weekday,
+      `INSERT INTO schedules (id, title, prompt, workspace_path, preset, engine, plan_first, isolated, solo, repeat, time_of_day, weekday,
          next_run_at, last_run_at, last_task_id, last_error, enabled, created_at, updated_at)
-       VALUES (@id, @title, @prompt, @workspacePath, @preset, @engine, @planFirst, @isolated, @repeat, @timeOfDay, @weekday,
+       VALUES (@id, @title, @prompt, @workspacePath, @preset, @engine, @planFirst, @isolated, @solo, @repeat, @timeOfDay, @weekday,
          @nextRunAt, NULL, NULL, NULL, 1, @now, @now)`,
     )
     .run({
@@ -80,6 +83,7 @@ export function insertSchedule(input: InsertScheduleInput): Schedule {
       engine: input.engine ?? DEFAULT_TASK_ENGINE,
       planFirst: input.planFirst ? 1 : 0,
       isolated: input.isolated ? 1 : 0,
+      solo: input.solo ? 1 : 0,
       repeat: input.repeat,
       timeOfDay: input.timeOfDay,
       weekday: input.repeat === 'weekly' ? input.weekday : null,
@@ -125,6 +129,7 @@ export interface SchedulePatch {
   engine?: TaskEngine;
   planFirst?: boolean;
   isolated?: boolean;
+  solo?: boolean;
   repeat?: ScheduleRepeat;
   timeOfDay?: string;
   weekday?: number | null;
@@ -143,6 +148,7 @@ const COLUMN: Record<keyof SchedulePatch, string> = {
   engine: 'engine',
   planFirst: 'plan_first',
   isolated: 'isolated',
+  solo: 'solo',
   repeat: 'repeat',
   timeOfDay: 'time_of_day',
   weekday: 'weekday',

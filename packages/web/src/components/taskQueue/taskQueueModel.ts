@@ -1,5 +1,5 @@
-import type { Task, TaskEngine, TaskStatus } from '@aiteam/shared';
-import type { EngineStatus, PlanPreview } from '../../api/client';
+import type { Task, TaskEngine, TaskPrecheck, TaskPrecheckRequest, TaskStatus } from '@aiteam/shared';
+import type { EngineStatus } from '../../api/client';
 import { roleKo, withParticle } from '../../agents';
 
 /** Sentinel select value that reveals the manual path input. */
@@ -172,7 +172,7 @@ export function planHint(input: {
   splitLines: boolean;
   lineCount: number;
   preset: string;
-  plan: PlanPreview | null;
+  plan: Pick<TaskPrecheck, 'stages'> | null;
   engine: TaskEngine;
 }): string {
   const { splitLines, lineCount, preset, plan, engine } = input;
@@ -187,6 +187,39 @@ export function planHint(input: {
               : `${plan.stages.map((s) => roleKo(s)).join(' → ')} 순서로 일할 것 같아요`
           } (${engine === 'codex' ? 'Codex' : 'Claude Code'}로).`
         : '적어주시면 누가 맡을지 여기서 알려드려요.';
+}
+
+/**
+ * The submit-time check's input as one string (M59): a result is only trusted
+ * for exactly the card it was asked about, so a warning shown for an older
+ * wording never stands in for the text being handed over now.
+ */
+export function precheckKey(input: TaskPrecheckRequest): string {
+  return JSON.stringify([
+    input.prompt.trim(),
+    input.preset ?? 'auto',
+    input.planFirst === true,
+    input.solo === true,
+    input.workspacePath?.trim() ?? '',
+    input.engine ?? '',
+  ]);
+}
+
+/**
+ * What 계획 먼저 확인 says under its switch — it reads differently when 혼자
+ * 빠르게 is on too, because together they mean "plan, then one engineer".
+ */
+export function planFirstHint(solo: boolean): string {
+  return solo
+    ? '혼자 빠르게와 같이 켜면, 기획자가 계획만 먼저 보여드리고 괜찮다고 하시면 한 명이 바로 만들어요. 테스트·검토는 없어요.'
+    : '팀이 계획부터 세워서 보여드려요. 괜찮다고 하시면 그때 만들기 시작해요.';
+}
+
+/** What 혼자 빠르게 says next to its switch, or why it can't be used with this card. */
+export function soloHint(preset: string): string {
+  return preset !== 'auto'
+    ? '직접 고른 팀 구성에는 쓰이지 않아요.'
+    : '한 명만 바로 일해요. 기획·테스트·검토를 건너뛰어 빠르고 사용량이 적어요.';
 }
 
 /**

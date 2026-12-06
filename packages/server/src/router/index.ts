@@ -1,4 +1,5 @@
 import type { Difficulty, ModelIdMap, ModelTier } from '@aiteam/shared';
+import { stripCodeRefs } from '../presets/signals.js';
 
 /** Tiers ordered from most to least capable — used for downgrade stepping. */
 const TIER_ORDER: readonly ModelTier[] = ['opus', 'sonnet', 'haiku'];
@@ -113,9 +114,15 @@ const HEAVY_HINT =
  *
  * Only stages that WRITE code act on 'heavy' (see pipeline) — verification
  * and planning stay on Sonnet, where they're already strong.
+ *
+ * `taskPrompt` must be the owner's own request (M59) — for a follow-up, the
+ * new words only. The context a follow-up carries (earlier request, file
+ * list, last review) is routinely past 600 characters and put a one-line
+ * "…커밋해줘" on Opus. Names don't count either: a file in migrations/ is not
+ * a migration job.
  */
 export function assessWorkload(taskPrompt: string, specChars = 0): Workload {
-  if (HEAVY_HINT.test(taskPrompt)) return 'heavy';
+  if (HEAVY_HINT.test(stripCodeRefs(taskPrompt))) return 'heavy';
   if (taskPrompt.length > 600) return 'heavy';
   if (specChars > 2800) return 'heavy';
   return 'light';

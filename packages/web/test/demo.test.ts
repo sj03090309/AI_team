@@ -359,6 +359,30 @@ describe('demo: buttons change the data and send matching events', () => {
     assert.ok(bad.body.error.length > 0);
   });
 
+  test('submit-time check and 혼자 빠르게 (M59)', async () => {
+    const { engine } = quietEngine();
+    const pushy = await call(engine, 'POST', '/api/tasks/precheck', { prompt: '로그인 고치고 푸시해줘', solo: true });
+    assert.equal(pushy.status, 200);
+    assert.equal(pushy.body.stages.length, 1);
+    assert.deepEqual(pushy.body.warnings.map((w: { code: string }) => w.code), ['push']);
+    const planned = await call(engine, 'POST', '/api/tasks/precheck', { prompt: '로그인 고쳐줘', solo: true, planFirst: true });
+    assert.equal(planned.body.stages[0], 'pm');
+    assert.equal(planned.body.stages.length, 2);
+    assert.deepEqual(planned.body.warnings, []);
+    const named = await call(engine, 'POST', '/api/tasks/precheck', { prompt: '빌드 고쳐줘', preset: 'build-fix', solo: true });
+    assert.equal(named.body.kind, null);
+    assert.ok(named.body.stages.length > 1, '직접 고른 팀은 혼자 빠르게를 무시한다');
+    assert.equal((await call(engine, 'POST', '/api/tasks/precheck', { prompt: ' ' })).status, 400);
+
+    const created = await call(engine, 'POST', '/api/tasks', { prompt: '오타 고쳐줘', workspacePath: '/demo/blog', solo: true });
+    assert.equal(created.body.solo, true);
+    const batch = await call(engine, 'POST', '/api/tasks/batch', { prompts: ['하나'], workspacePath: '/demo/blog', solo: true });
+    assert.equal(batch.body.tasks[0].solo, true);
+    const off = await call(engine, 'PATCH', `/api/tasks/${created.body.id}`, { solo: false });
+    assert.equal(off.body.solo, false);
+    assert.equal((await call(engine, 'PATCH', `/api/tasks/${TASK}`, { solo: true })).status, 409);
+  });
+
   test('batch, patch, delete, follow-up', async () => {
     const { engine, events } = quietEngine();
     const batch = await call(engine, 'POST', '/api/tasks/batch', { prompts: ['하나', '둘'], workspacePath: '/demo/blog' });

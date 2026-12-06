@@ -26,7 +26,7 @@ import type {
 import type { DemoEngine } from './engine';
 import { type Ctx, cancelTask, windowOf } from './lifecycle';
 import { demoGetPhoneNotify, demoPutPhoneNotify, demoTestPhoneNotify } from './phone';
-import { planFor } from './plan';
+import { demoWarnings, planFor } from './plan';
 import {
   createDemoSchedule,
   deleteDemoSchedule,
@@ -118,6 +118,7 @@ interface NewTaskInput {
   engine?: unknown;
   planFirst?: boolean;
   isolated?: boolean;
+  solo?: boolean;
   parentTaskId?: string;
 }
 
@@ -140,6 +141,7 @@ function addTask(call: Call, input: NewTaskInput): Task {
     engine,
     planFirst: input.planFirst ?? false,
     isolated: input.isolated ?? false,
+    solo: input.solo ?? false,
     holdReason: null,
     createdAt: at,
     updatedAt: at,
@@ -375,6 +377,7 @@ const createTask: Handler = (call) => {
     engine: call.body.engine,
     planFirst: call.body.planFirst === true,
     isolated: call.body.isolated === true,
+    solo: call.body.solo === true,
   });
   call.engine.emit([queuedEvent(task)]);
   return ok(task, 201);
@@ -386,28 +389,33 @@ const createBatch: Handler = (call) => {
   if (prompts.length === 0) return fail(400, '맡길 일을 한 줄에 하나씩 적어주세요.');
   if (!workspacePath) return fail(400, '어느 폴더에서 일할지 골라주세요.');
   const tasks = prompts.map((prompt) =>
-    addTask(call, { prompt, workspacePath, preset: text(call.body.preset), engine: call.body.engine }),
+    addTask(call, { prompt, workspacePath, preset: text(call.body.preset), engine: call.body.engine, solo: call.body.solo === true }),
   );
   call.engine.emit(tasks.map(queuedEvent));
   return ok({ tasks }, 201);
 };
 
-const planPreview: Handler = ({ state, body }) => {
+/** The demo's stand-in for POST /api/tasks/precheck: a rough team guess, and the one warning visitors are likely to try. */
+const precheck: Handler = ({ state, body }) => {
   const prompt = text(body.prompt);
   if (!prompt) return fail(400, '무엇을 할지 먼저 적어주세요.');
+  const warnings = demoWarnings(prompt);
+  const preset = text(body.preset) || 'auto';
+  if (preset !== 'auto') {
+    const named = PRESETS.find((p) => p.name === preset);
+    return ok({ kind: null, size: null, reason: '직접 고른 팀 구성 그대로 해요.', stages: named?.stages.map((s) => s.stage) ?? [], warnings });
+  }
   // A request the demo already knows keeps the team it really has.
   const known = Object.values(state.runs).find((r) => r.task === prompt);
-  const plan = planFor(prompt);
-  if (known && state.stages[known.id]) {
-    return ok({ ...plan, stages: state.stages[known.id].map((s) => s.stage) });
-  }
-  return ok({ kind: plan.kind, size: plan.size, reason: plan.reason, stages: plan.stages });
+  const plan = planFor(prompt, { solo: body.solo === true, planFirst: body.planFirst === true });
+  const stages = known && state.stages[known.id] ? state.stages[known.id].map((s) => s.stage) : plan.stages;
+  return ok({ kind: plan.kind, size: plan.size, reason: plan.reason, stages, warnings });
 };
 
 const patchTask: Handler = ({ engine, state, params, body, ctx }) => {
   const task = taskById(state, params[0]);
   if (!task) return notFoundTask(params[0]);
-  const onlyPending = ['prompt', 'planFirst', 'isolated'].some((k) => k in body);
+  const onlyPending = ['prompt', 'planFirst', 'isolated', 'solo'].some((k) => k in body);
   if (onlyPending && task.status !== 'pending') {
     return fail(409, '아직 시작하기 전인 일만 내용을 바꿀 수 있어요.');
   }
@@ -423,6 +431,7 @@ const patchTask: Handler = ({ engine, state, params, body, ctx }) => {
   if (typeof body.position === 'number') task.position = body.position;
   if (typeof body.planFirst === 'boolean') task.planFirst = body.planFirst;
   if (typeof body.isolated === 'boolean') task.isolated = body.isolated;
+  if (typeof body.solo === 'boolean') task.solo = body.solo;
   task.updatedAt = iso(ctx.now());
   engine.emit([updatedEvent(task)]);
   return ok(task);
@@ -783,7 +792,7 @@ const routes: Array<[string, RegExp, Handler]> = [
   ['POST', new RegExp(`^/tasks/${ID}/revise-plan$`), revisePlan],
   ['GET', new RegExp(`^/tasks/${ID}/delete-info$`), deleteInfo],
   ['POST', new RegExp(`^/tasks/${ID}/delete-workspace$`), deleteWorkspace],
-  ['POST', /^\/plan-preview$/, planPreview],
+  ['POST', /^\/tasks\/precheck$/, precheck],
   ['GET', /^\/workspaces$/, workspaces],
   ['GET', /^\/quota$/, quota],
   ['GET', /^\/forecast$/, forecast],

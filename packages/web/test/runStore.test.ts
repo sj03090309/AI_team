@@ -304,6 +304,18 @@ describe('hydrate', () => {
     assert.equal(s.activityLog[0].text, '서버 담당이 일하는 중이에요');
   });
 
+  test('an auto run shows the stages the server planned for it, not a re-plan of its text (M59)', async () => {
+    const calls = stubFetch((url) => {
+      if (url === '/api/runs/auto1') return json(makeRun({ id: 'auto1', preset: 'auto', task: '긴 맥락 '.repeat(200) }));
+      if (url === '/api/runs/auto1/artifacts') return json({ artifacts: [] });
+      if (url === '/api/runs/auto1/stages') return json({ stages: [{ stage: 'frontend', status: 'pending' }] });
+      return undefined;
+    });
+    await store().viewRun('auto1');
+    assert.deepEqual(store().stages.map((x) => x.stage), ['frontend']);
+    assert.ok(!calls.some((c) => c.method === 'POST'), '미리보기를 다시 계산하지 않는다');
+  });
+
   test('still marks the store hydrated when the server is down', async () => {
     stubFetch(() => json({}, 500));
     useRunStore.setState({ hydrated: false });

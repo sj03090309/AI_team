@@ -9,6 +9,7 @@ import {
 } from '@aiteam/shared';
 import { listArtifactsByRun } from '../../db/artifacts.js';
 import { getTask } from '../../db/tasks.js';
+import { precheckRequest } from '../../presets/precheck.js';
 import { validateWorkspacePath } from './shared.js';
 import { acceptAsIs, followUpTitleBase, hasNewerTaskInFolder, queueFollowUpTask } from './tasks.js';
 
@@ -73,10 +74,23 @@ export function registerReviewCommentRoutes(app: FastifyInstance): void {
     const { comments, note } = parsed.data;
     // Queued before the accept's first await: a double click now meets the
     // newer-task guard instead of queueing the same comments twice.
+    //
+    // One engineer, always (M59): every comment already names the file and
+    // line, so a planner, tests and a review on top would cost more than the
+    // fix. The engineer is picked from the commented files (screen or server).
+    // The submit-time check reads only what the owner wrote — the quoted code
+    // lines are the project's, not a request.
     const task = queueFollowUpTask(
       parent,
       formatReviewComments(comments, note),
       `${followUpTitleBase(parent)} — 리뷰 코멘트 ${comments.length}개 반영`,
+      {
+        solo: true,
+        precheck: precheckRequest([...comments.map((c) => c.text), note ?? ''].join('\n'), {
+          engine: parent.engine,
+          workspacePath: parent.workspacePath,
+        }),
+      },
     );
 
     let result: ReviewCommentsResponse = { task, acceptedParent: false, prUrl: null, publishError: null };

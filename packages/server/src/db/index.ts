@@ -92,6 +92,7 @@ function runMigrationsWithBackup(database: Database.Database): void {
   if (needsTasksIsolationMigration(database)) pending.push(migrateTasksAddIsolation);
   // Same reason (and same position): plain ADD COLUMNs go after every rebuild.
   if (needsTasksPlanGateMigration(database)) pending.push(migrateTasksAddPlanGate);
+  if (needsTaskJudgingMigration(database)) pending.push(migrateAddTaskJudging);
   if (pending.length === 0) return;
 
   // Only snapshot when a migration will actually run — not on every boot.
@@ -170,6 +171,42 @@ function needsTasksPlanGateMigration(database: Database.Database): boolean {
   if (columns.length === 0) return false;
   const have = new Set(columns.map((c) => c.name));
   return TASKS_PLAN_GATE_COLUMNS.some(([name]) => !have.has(name));
+}
+
+/**
+ * M59 작업 판정: `tasks.request` (the owner's own words of a follow-up, what
+ * the size/model decision reads), `tasks.solo` (혼자 빠르게), `tasks.precheck`
+ * (what the submit-time check found the team cannot do, as JSON) and
+ * `schedules.solo`. Each column is checked on its own, like the plan gate.
+ */
+const TASK_JUDGING_COLUMNS: Array<[table: 'tasks' | 'schedules', name: string, ddl: string]> = [
+  ['tasks', 'request', 'request TEXT'],
+  ['tasks', 'solo', 'solo INTEGER NOT NULL DEFAULT 0'],
+  ['tasks', 'precheck', 'precheck TEXT'],
+  ['schedules', 'solo', 'solo INTEGER NOT NULL DEFAULT 0'],
+];
+
+function missingTaskJudgingColumns(database: Database.Database): Array<[string, string]> {
+  const have = new Map<string, Set<string> | null>();
+  for (const table of ['tasks', 'schedules']) {
+    const columns = database.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+    // A table that doesn't exist yet gets every column from schema.sql.
+    have.set(table, columns.length > 0 ? new Set(columns.map((c) => c.name)) : null);
+  }
+  return TASK_JUDGING_COLUMNS.filter(([table, name]) => {
+    const cols = have.get(table);
+    return cols != null && !cols.has(name);
+  }).map(([table, , ddl]) => [table, ddl]);
+}
+
+function migrateAddTaskJudging(database: Database.Database): void {
+  for (const [table, ddl] of missingTaskJudgingColumns(database)) {
+    database.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
+  }
+}
+
+function needsTaskJudgingMigration(database: Database.Database): boolean {
+  return missingTaskJudgingColumns(database).length > 0;
 }
 
 /** M10: `tasks.parent_task_id` links a follow-up task to the task it continues. */

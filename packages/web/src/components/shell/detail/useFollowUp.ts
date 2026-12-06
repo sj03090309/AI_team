@@ -1,10 +1,15 @@
 import { useRef, useState } from 'react';
-import type { Task } from '@aiteam/shared';
-import { createFollowUp } from '../../../api/client';
+import type { PrecheckWarning, Task } from '@aiteam/shared';
+import { createFollowUp, precheckTask } from '../../../api/client';
 import { useRunStore } from '../../../store/runStore';
 import { openTask } from '../../../store/shellStore';
 import { plainError } from '../../journey/journeyModel';
 import { canFollowUp } from '../../taskQueue/taskQueueModel';
+
+/** The reply box's one line when the team can't do part of a follow-up (M59). */
+export function followUpWarning(warnings: readonly PrecheckWarning[]): string {
+  return `이건 팀이 못 해요: ${warnings.map((w) => w.message).join(' ')} 그래도 맡기려면 한 번 더 보내 주세요.`;
+}
 
 /**
  * "이어서 시키기": a new task that builds on this finished one's result. Only
@@ -16,6 +21,8 @@ export function useFollowUp(task: Task) {
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const [error, setError] = useState<string | null>(null);
+  /** The text whose warnings were already shown — sending it again means "그래도 맡길게요". */
+  const askedAbout = useRef<string | null>(null);
 
   /** True when the follow-up was queued (the box can clear itself). */
   async function send(text: string): Promise<boolean> {
@@ -29,6 +36,19 @@ export function useFollowUp(task: Task) {
     setBusy(true);
     setError(null);
     try {
+      // Submit-time check (M59), on the new words only: if the team can't do
+      // part of it, say so and let a second press with the same text go ahead.
+      // A failed check never holds the follow-up back.
+      if (askedAbout.current !== prompt) {
+        const check = await precheckTask({ prompt, engine: task.engine, workspacePath: task.workspacePath }).catch(
+          () => null,
+        );
+        if (check && check.warnings.length > 0) {
+          askedAbout.current = prompt;
+          setError(followUpWarning(check.warnings));
+          return false;
+        }
+      }
       const created = await createFollowUp(task.id, prompt);
       // Wait for the list to know the new task, or the pane would open onto "찾지 못했어요".
       await useRunStore.getState().loadTasks();

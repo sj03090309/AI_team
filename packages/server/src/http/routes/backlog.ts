@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { dismissOpenBacklog, getBacklogItem, listBacklog, updateBacklogStatus } from '../../db/backlog.js';
 import { insertTask } from '../../db/tasks.js';
+import { precheckRequest } from '../../presets/precheck.js';
 import { broadcast } from '../../ws/hub.js';
 import { validateWorkspacePath } from './shared.js';
 
@@ -37,6 +38,7 @@ export function registerBacklogRoutes(app: FastifyInstance): void {
       prompt: `${item.title}\n\n${item.detail}`,
       preset: 'auto',
       workspacePath: item.workspacePath,
+      precheck: precheckRequest(`${item.title}\n\n${item.detail}`, { workspacePath: item.workspacePath }),
     });
     updateBacklogStatus(id, 'queued', task.id);
 

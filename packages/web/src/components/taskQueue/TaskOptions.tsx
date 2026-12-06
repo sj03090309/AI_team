@@ -1,7 +1,48 @@
 import type { PresetSummary } from '../../api/client';
 import { ScheduleChoice } from '../schedules/ScheduleChoice';
 import type { ScheduleDraft } from '../schedules/scheduleModel';
-import { PRESET_KO } from './taskQueueModel';
+import { PRESET_KO, planFirstHint, soloHint } from './taskQueueModel';
+
+/**
+ * 혼자 빠르게 (M59), next to the "who will work on this" line: one engineer
+ * and nothing else. Only reshapes the automatic team, so it is off and says
+ * why when a team was picked by name.
+ */
+export function SoloToggle({
+  solo,
+  setSolo,
+  preset,
+  disabled,
+}: {
+  solo: boolean;
+  setSolo: (solo: boolean) => void;
+  /** The effective preset ('auto' when none was picked). */
+  preset: string;
+  disabled: boolean;
+}) {
+  const usable = preset === 'auto';
+  return (
+    <label
+      className="chip min-h-[32px] shrink-0 cursor-pointer gap-2 text-[13px]"
+      style={{ color: 'var(--text-2)', opacity: usable ? 1 : 0.6 }}
+      title={soloHint(preset)}
+    >
+      <input
+        type="checkbox"
+        className="h-4 w-4 shrink-0 rounded"
+        style={{ accentColor: 'var(--accent-fill)' }}
+        checked={solo && usable}
+        onChange={(e) => setSolo(e.target.checked)}
+        disabled={disabled || !usable}
+        aria-describedby="solo-toggle-hint"
+      />
+      혼자 빠르게
+      <span id="solo-toggle-hint" className="sr-only">
+        {soloHint(preset)}
+      </span>
+    </label>
+  );
+}
 
 /**
  * The options shown on the new-task card: plan first (M55), own workspace
@@ -10,6 +51,7 @@ import { PRESET_KO } from './taskQueueModel';
 export function TaskOptions({
   planFirst,
   setPlanFirst,
+  solo = false,
   isolated,
   setIsolated,
   schedule,
@@ -18,6 +60,8 @@ export function TaskOptions({
 }: {
   planFirst: boolean;
   setPlanFirst: (planFirst: boolean) => void;
+  /** 혼자 빠르게 is on — 계획 먼저 then means "plan, then one engineer" and says so (M59). */
+  solo?: boolean;
   isolated: boolean;
   setIsolated: (isolated: boolean) => void;
   /** ⑧ (M56) 지금 / 한 번 / 매일 / 매주 — anything but 지금 makes a schedule instead of a task. */
@@ -32,7 +76,7 @@ export function TaskOptions({
         onChange={setPlanFirst}
         disabled={submitting}
         label="계획 먼저 보고 시작"
-        hint="팀이 계획부터 세워서 보여드려요. 괜찮다고 하시면 그때 만들기 시작해요."
+        hint={planFirstHint(solo)}
       />
       <Switch
         checked={isolated}

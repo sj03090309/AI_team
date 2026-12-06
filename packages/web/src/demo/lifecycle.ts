@@ -44,7 +44,7 @@ export function startTask(ctx: Ctx, task: Task): WsEvent[] {
   let run: Run | undefined = task.runId ? state.runs[task.runId] : undefined;
 
   if (!run) {
-    const plan = planFor(task.prompt);
+    const plan = planFor(task.prompt, { solo: task.solo === true, planFirst: task.planFirst === true });
     const runId = `run-${task.id.replace(/^t-/, '')}`;
     run = {
       id: runId,

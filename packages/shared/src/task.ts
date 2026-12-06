@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { TaskHoldReason } from './features.js';
+import type { PrecheckWarning } from './precheck.js';
 
 /** Lifecycle status of a queued unattended-run task. 'cancelled' = the owner stopped it deliberately (M12). */
 export const taskStatusSchema = z.enum([
@@ -57,6 +58,21 @@ export interface Task {
    * other work in the same repository. Off = the old one-folder-one-queue way.
    */
   isolated?: boolean;
+  /**
+   * 혼자 빠르게 (M59): one engineer and nothing else — no planner, tests,
+   * review or security pass (the planner stays only with planFirst on).
+   * Only changes an 'auto' task; a preset picked by name is left as it is.
+   */
+  solo?: boolean;
+  /**
+   * What the owner wrote for THIS task when `prompt` carries more (M59): a
+   * follow-up's prompt starts with the earlier request, its files and the
+   * last review, which the agents need but which must not decide how big the
+   * new job is. Null/absent = `prompt` is the request itself.
+   */
+  request?: string | null;
+  /** What the submit-time check found the team cannot do (M59) — recorded, never blocking. */
+  precheck?: PrecheckWarning[];
   /** Set while a paused task waits on the owner (e.g. plan approval), not on a rate limit. */
   holdReason?: TaskHoldReason | null;
   createdAt: string;
