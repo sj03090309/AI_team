@@ -5,6 +5,7 @@ import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
+  DEFAULT_TASK_ENGINE,
   TASK_ENGINES,
   taskStatusSchema,
   type ArtifactType,
@@ -67,6 +68,7 @@ import { discoverWorkspaces } from '../workspaces/discover.js';
 import { checkDeletable, folderNameOf, githubUrlOf, moveToTrash } from '../workspaces/remove.js';
 import { getAuthHalt, resumeAfterAuthFix } from '../scheduler/index.js';
 import { codexStatus } from '../engine/codex-agent.js';
+import { claudeCodeStatus } from '../engine/login-status.js';
 import { getQuotaState } from '../db/quota.js';
 import { diskState } from '../power/disk.js';
 import { broadcast } from '../ws/hub.js';
@@ -117,7 +119,7 @@ const createTaskBodySchema = z.object({
   preset: z.string().optional(),
   workspacePath: z.string().min(1, 'workspacePath is required'),
   priority: z.number().optional(),
-  /** Claude Code or Codex (M51); Claude when omitted. */
+  /** Claude Code or Codex; Codex when omitted. */
   engine: z.enum(TASK_ENGINES).optional(),
 });
 
@@ -126,9 +128,10 @@ const createTaskBodySchema = z.object({
  * or signed in with a billed API key) — said at submit time, while the owner
  * is still at the keyboard, not as a failure at 3am.
  */
-function engineError(engine: TaskEngine | undefined): string | null {
-  if (engine !== 'codex') return null;
-  return codexStatus().reason;
+async function engineError(engine: TaskEngine | undefined): Promise<string | null> {
+  // The existing fake-engine test mode cannot reach a real model session.
+  if (process.env.AITEAM_TEST_FAKE_ENGINE === '1') return null;
+  return (engine ?? DEFAULT_TASK_ENGINE) === 'codex' ? (await codexStatus()).reason : (await claudeCodeStatus()).reason;
 }
 
 /** "~/projects/app" form for display — full absolute paths are noisy in a list. */
@@ -348,7 +351,7 @@ export function registerHttpRoutes(app: FastifyInstance): void {
     if (workspaceError) {
       return reply.code(400).send({ error: workspaceError });
     }
-    const unready = engineError(parsed.data.engine);
+    const unready = await engineError(parsed.data.engine);
     if (unready) return reply.code(400).send({ error: unready });
 
     const task = insertTask({
@@ -397,7 +400,7 @@ export function registerHttpRoutes(app: FastifyInstance): void {
 
     const workspaceError = validateWorkspacePath(parsed.data.workspacePath);
     if (workspaceError) return reply.code(400).send({ error: workspaceError });
-    const unready = engineError(parsed.data.engine);
+    const unready = await engineError(parsed.data.engine);
     if (unready) return reply.code(400).send({ error: unready });
 
     const prompts = parsed.data.prompts.map((p) => p.trim()).filter(Boolean);
@@ -502,6 +505,12 @@ export function registerHttpRoutes(app: FastifyInstance): void {
 
     const parent = getTask(id);
     if (!parent) return reply.code(404).send({ error: `Task "${id}" not found` });
+    if (parent.status !== 'completed') {
+      return reply.code(409).send({ error: '끝난 작업에서만 이어서 만들 수 있어요. 현재 작업이 끝난 뒤 다시 확인해 주세요.' });
+    }
+    if (listTasksByWorkspace(parent.workspacePath).some((task) => task.position > parent.position)) {
+      return reply.code(409).send({ error: '이 폴더에 더 최근 작업이 있어요. 목록을 새로 확인하고 마지막으로 끝난 작업에서 이어서 만들어 주세요.' });
+    }
 
     const workspaceError = validateWorkspacePath(parent.workspacePath);
     if (workspaceError) return reply.code(400).send({ error: workspaceError });
@@ -976,10 +985,11 @@ export function registerHttpRoutes(app: FastifyInstance): void {
   });
 
   /** Which coding agents can take work (M51) — the task form offers only these. */
-  app.get('/api/engines', async () => {
-    const codex = codexStatus();
+  app.get('/api/engines', async (request) => {
+    const refresh = (request.query as { refresh?: string }).refresh === '1';
+    const [codex, claude] = await Promise.all([codexStatus(refresh), claudeCodeStatus(refresh)]);
     return {
-      claude: { ready: true, reason: null },
+      claude: { ready: claude.ready, reason: claude.reason, installed: claude.installed, login: claude.login },
       codex: { ready: codex.ready, reason: codex.reason, login: codex.login },
     };
   });

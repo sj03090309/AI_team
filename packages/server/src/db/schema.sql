@@ -93,7 +93,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   -- Which coding agent runs it: 'claude' | 'codex' (M51).
-  engine TEXT NOT NULL DEFAULT 'claude'
+  engine TEXT NOT NULL DEFAULT 'codex'
 );
 
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);

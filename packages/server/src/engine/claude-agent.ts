@@ -3,8 +3,9 @@ import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { query, type Options, type SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { isCancelled, registerSession, unregisterSession } from './cancellation.js';
-import type { TaskEngine } from '@aiteam/shared';
+import { DEFAULT_TASK_ENGINE, type TaskEngine } from '@aiteam/shared';
 import { looksLikeSecretPath } from '../security/secret-paths.js';
+import { claudeCodeStatus } from './login-status.js';
 
 export type PermissionMode = Options['permissionMode'];
 
@@ -687,7 +688,7 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
     return fakeRunAgentStage(params);
   }
 
-  if (params.engine === 'codex') {
+  if ((params.engine ?? DEFAULT_TASK_ENGINE) === 'codex') {
     // Loaded on demand so the Claude path never pays for it (see codex-agent.ts).
     const { runCodexStage } = await import('./codex-agent.js');
     return runCodexStage(params);
@@ -719,6 +720,15 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
       transientError: false,
       maxTurnsReached: false,
       errorDetail: 'cancelled by owner before this stage started',
+    };
+  }
+
+  const availability = await claudeCodeStatus(true);
+  if (!availability.ready) {
+    return {
+      text: '', report: '', usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 },
+      totalCostUsd: 0, rateLimit: null, authError: true, isError: true, cancelled: false,
+      transientError: false, maxTurnsReached: false, errorDetail: availability.reason,
     };
   }
 

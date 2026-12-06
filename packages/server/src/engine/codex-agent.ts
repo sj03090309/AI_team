@@ -1,7 +1,6 @@
-import { readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { isCancelled, registerSession, unregisterSession } from './cancellation.js';
+import { codexCliLauncher, officialCodexLoginStatus, type CodexLogin } from './login-status.js';
+import { createIsolatedCodexLauncher } from './codex-runtime.js';
 import {
   assembleStageText,
   isTransientMessage,
@@ -91,6 +90,8 @@ export const UNATTENDED_DISABLED_FEATURES = [
   'image_generation',
   'skill_mcp_dependency_install',
   'in_app_local_automation',
+  'shell_snapshot',
+  'multi_agent',
 ] as const;
 
 type ThreadFactory = (settings: CodexThreadSettings) => Promise<CodexThreadLike>;
@@ -99,27 +100,47 @@ const sdkFactory: ThreadFactory = async (s) => {
   // Imported lazily: the server runs fine without Codex installed, and the
   // tests never load the 300MB binary.
   const { Codex } = await import('@openai/codex-sdk');
-  const mcpOff: Record<string, { enabled: boolean }> = {};
-  for (const name of s.disabledMcpServers) mcpOff[name] = { enabled: false };
   const featuresOff: Record<string, boolean> = {};
   for (const name of s.disabledFeatures) featuresOff[name] = false;
-  const codex = new Codex({
-    env: s.env,
-    config: {
-      features: featuresOff,
-      ...(s.disabledMcpServers.length > 0 ? { mcp_servers: mcpOff } : {}),
-    },
-  });
-  return codex.startThread({
-    workingDirectory: s.workingDirectory,
-    sandboxMode: s.sandboxMode,
-    approvalPolicy: 'never',
-    networkAccessEnabled: false,
-    webSearchMode: 'disabled',
-    skipGitRepoCheck: true,
-    modelReasoningEffort: s.modelReasoningEffort,
-    ...(s.model ? { model: s.model } : {}),
-  }) as unknown as CodexThreadLike;
+  const launcher = codexCliLauncher();
+  if (!launcher) throw new Error('Codex 실행 파일이 없어요. 의존성을 설치한 뒤 다시 시도해 주세요.');
+  const runtime = createIsolatedCodexLauncher(launcher);
+  try {
+    const codex = new Codex({
+      codexPathOverride: runtime.path,
+      env: s.env,
+      config: {
+        model_provider: 'openai',
+        forced_login_method: 'chatgpt',
+        project_doc_max_bytes: 0,
+        features: featuresOff,
+        mcp_servers: {},
+        skills: { include_instructions: false, bundled: { enabled: false } },
+      },
+    });
+    const thread = codex.startThread({
+      workingDirectory: s.workingDirectory,
+      sandboxMode: s.sandboxMode,
+      approvalPolicy: 'never',
+      networkAccessEnabled: false,
+      webSearchMode: 'disabled',
+      skipGitRepoCheck: true,
+      modelReasoningEffort: s.modelReasoningEffort,
+      ...(s.model ? { model: s.model } : {}),
+    }) as unknown as CodexThreadLike;
+    return {
+      async runStreamed(input, options) {
+        try {
+          const { events } = await thread.runStreamed(input, options);
+          return {
+            events: (async function* () {
+              try { yield* events; } finally { runtime.cleanup(); }
+            })(),
+          };
+        } catch (error) { runtime.cleanup(); throw error; }
+      },
+    };
+  } catch (error) { runtime.cleanup(); throw error; }
 };
 
 let threadFactory: ThreadFactory = sdkFactory;
@@ -129,44 +150,17 @@ export function setCodexThreadFactoryForTests(f: ThreadFactory | null): void {
   threadFactory = f ?? sdkFactory;
 }
 
-const CODEX_HOME = () => process.env.CODEX_HOME ?? join(homedir(), '.codex');
-
 /**
- * How Codex is signed in, read from its own auth file (never logged).
+ * How Codex is signed in, reported by the official CLI status command.
+ * Authentication caches and token values are never opened by this app.
  * 'chatgpt' = plan allowance; 'apikey' = per-token billing, refused here.
  */
-export function codexLoginMode(): 'chatgpt' | 'apikey' | 'none' {
-  try {
-    const auth = JSON.parse(readFileSync(join(CODEX_HOME(), 'auth.json'), 'utf8')) as {
-      OPENAI_API_KEY?: string | null;
-      tokens?: unknown;
-      auth_mode?: string;
-    };
-    if (auth.auth_mode === 'apikey' || (auth.OPENAI_API_KEY && !auth.tokens)) return 'apikey';
-    if (auth.tokens || auth.auth_mode === 'chatgpt') return 'chatgpt';
-    return 'none';
-  } catch {
-    return 'none';
-  }
-}
-
-/** Top-level MCP server names in the owner's Codex config — each gets switched off. */
-export function configuredMcpServers(configText?: string): string[] {
-  let text = configText;
-  if (text === undefined) {
-    try {
-      text = readFileSync(join(CODEX_HOME(), 'config.toml'), 'utf8');
-    } catch {
-      return [];
-    }
-  }
-  const names = new Set<string>();
-  for (const m of text.matchAll(/^\s*\[mcp_servers\.([A-Za-z0-9_-]+)\]\s*$/gm)) names.add(m[1]);
-  return [...names];
+export function codexLoginMode(refresh = false): Promise<CodexLogin> {
+  return officialCodexLoginStatus(codexChildEnv(), refresh);
 }
 
 /** Variables the Codex child must never see: other engines' secrets and anything that would switch it to API billing. */
-const STRIPPED_ENV = /^(OPENAI_API_KEY|CODEX_API_KEY|ANTHROPIC_API_KEY|CLAUDE_CODE_OAUTH_TOKEN|GITHUB_TOKEN|GH_TOKEN)$/;
+const STRIPPED_ENV = /^(OPENAI_API_KEY|CODEX_API_KEY|CODEX_ACCESS_TOKEN|OPENAI_BASE_URL|OPENAI_API_BASE|CHATGPT_BASE_URL|ANTHROPIC_API_KEY|CLAUDE_CODE_OAUTH_TOKEN|GITHUB_TOKEN|GH_TOKEN)$/;
 
 export function codexChildEnv(source: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const env: Record<string, string> = {};
@@ -230,7 +224,7 @@ export async function runCodexStage(
 
   // The tripwire, like the Claude engine's Fable check: an API-key login
   // bills per token, which is everything this tool exists to avoid.
-  const login = codexLoginMode();
+  const login = await codexLoginMode(true);
   if (login !== 'chatgpt') {
     return {
       ...base,
@@ -240,7 +234,9 @@ export async function runCodexStage(
       errorDetail:
         login === 'apikey'
           ? 'Codex가 API 키로 로그인돼 있어요 — 토큰마다 과금되므로 쓰지 않아요. 터미널에서 codex login으로 ChatGPT 계정 로그인으로 바꿔 주세요'
-          : 'Codex 로그인이 없어요 — 터미널에서 codex login으로 ChatGPT 계정에 로그인해 주세요',
+          : login === 'unknown'
+            ? 'Codex 로그인 상태를 확인하지 못했어요. codex login status를 확인한 뒤 다시 시도해 주세요'
+            : 'Codex 로그인이 없어요 — 터미널에서 codex login으로 ChatGPT 계정에 로그인해 주세요',
     };
   }
 
@@ -248,14 +244,14 @@ export async function runCodexStage(
   const thread = await threadFactory({
     workingDirectory: cwd,
     sandboxMode: permissionMode === 'plan' ? 'read-only' : 'workspace-write',
-    model: process.env.CODEX_MODEL || undefined,
+    model: process.env.CODEX_MODEL?.trim() || undefined,
     modelReasoningEffort:
       effortEnv === 'low' || effortEnv === 'medium' || effortEnv === 'high'
         ? effortEnv
         : params.tier === 'opus'
           ? 'high'
           : 'medium',
-    disabledMcpServers: configuredMcpServers(),
+    disabledMcpServers: [],
     disabledFeatures: UNATTENDED_DISABLED_FEATURES,
     env: codexChildEnv(),
   });
@@ -371,7 +367,7 @@ export async function runCodexStage(
 export interface CodexStatus {
   /** The SDK (and its bundled CLI) is installed in this server. */
   installed: boolean;
-  login: 'chatgpt' | 'apikey' | 'none';
+  login: CodexLogin;
   /** Safe to queue work on: installed and signed in with a plan, not an API key. */
   ready: boolean;
   /** Plain-Korean reason when not ready. */
@@ -379,23 +375,24 @@ export interface CodexStatus {
 }
 
 /** Whether Codex can take work right now — the dashboard greys the choice out when not. */
-export function codexStatus(): CodexStatus {
+export async function codexStatus(refresh = false): Promise<CodexStatus> {
   // The SDK is ESM-only (its exports have no "require" condition), so a
   // createRequire().resolve() always says "missing" — resolve it as an import.
   let installed = false;
   try {
-    import.meta.resolve('@openai/codex-sdk');
-    installed = true;
+    installed = codexCliLauncher() != null;
   } catch {
     installed = false;
   }
-  const login = codexLoginMode();
+  const login = await codexLoginMode(refresh);
   const reason = !installed
     ? 'Codex가 설치돼 있지 않아요 (pnpm --filter @aiteam/server add @openai/codex-sdk)'
     : login === 'apikey'
       ? 'Codex가 API 키로 로그인돼 있어요 — 과금되므로 쓰지 않아요. codex login으로 ChatGPT 로그인으로 바꿔 주세요'
       : login === 'none'
-        ? 'Codex 로그인이 없어요 — 터미널에서 codex login'
-        : null;
+        ? 'Codex 로그인이 없어요 — 터미널에서 codex login으로 ChatGPT 계정에 로그인한 뒤 다시 확인해 주세요'
+        : login === 'unknown'
+          ? 'Codex 로그인 상태를 확인하지 못했어요. 터미널에서 codex login status를 확인한 뒤 다시 눌러 주세요'
+          : null;
   return { installed, login, ready: reason == null, reason };
 }

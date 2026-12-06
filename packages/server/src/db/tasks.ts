@@ -1,4 +1,4 @@
-import type { Task, TaskEngine, TaskStatus } from '@aiteam/shared';
+import { DEFAULT_TASK_ENGINE, type Task, type TaskEngine, type TaskStatus } from '@aiteam/shared';
 import { getDb } from './index.js';
 
 interface TaskRow {
@@ -44,7 +44,7 @@ export interface CreateTaskInput {
   priority?: number;
   /** Set for a follow-up task that continues a finished one. */
   parentTaskId?: string | null;
-  /** Coding agent to run it on (M51); defaults to Claude Code. */
+  /** Coding agent to run it on; defaults to Codex for new work. */
   engine?: TaskEngine;
 }
 
@@ -72,7 +72,7 @@ export function insertTask(input: CreateTaskInput): Task {
       workspacePath: input.workspacePath,
       priority: input.priority ?? 0,
       parentTaskId: input.parentTaskId ?? null,
-      engine: input.engine ?? 'claude',
+      engine: input.engine ?? DEFAULT_TASK_ENGINE,
       position,
       createdAt: now,
       updatedAt: now,

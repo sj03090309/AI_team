@@ -23,21 +23,9 @@ function requireEnvNumber(name: string, fallback: number): number {
   return parsed;
 }
 
-function requireEnvString(name: string): string {
-  const raw = process.env[name];
-  if (!raw) {
-    throw new Error(
-      `Env var ${name} is required. Run \`claude setup-token\` to generate a Claude Pro/Max OAuth ` +
-        `token and set it as ${name} in .env — API key billing is not used by this app.`,
-    );
-  }
-  return raw;
-}
-
-// The Claude Agent SDK authenticates via CLAUDE_CODE_OAUTH_TOKEN (Claude
-// Pro/Max subscription login, $0 marginal cost per query). Fail fast and
-// clearly at boot if it's missing, rather than failing silently mid-run.
-requireEnvString('CLAUDE_CODE_OAUTH_TOKEN');
+// Each provider is checked when selected. A Codex-only install must be able
+// to start without a Claude credential; Claude Code may also use its own
+// supported CLI login instead of an environment OAuth token.
 
 // If ANTHROPIC_API_KEY is also present in the environment, the SDK prefers
 // it over the OAuth token and silently switches to metered API billing — so
@@ -86,7 +74,7 @@ export const config = {
    * boolean-only flag avoids the secret ever flowing through a `config`
    * object that some future code might log or serialize wholesale.
    */
-  hasClaudeCodeOAuthToken: true,
+  hasClaudeCodeOAuthToken: Boolean(process.env.CLAUDE_CODE_OAUTH_TOKEN),
   port: requireEnvNumber('PORT', 8787),
   webPort: requireEnvNumber('WEB_PORT', 5173),
   // Anchored to the server package rather than the working directory, which is

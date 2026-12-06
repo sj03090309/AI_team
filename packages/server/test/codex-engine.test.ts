@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -20,17 +20,13 @@ const codexHome = join(dir, 'codex-home');
 mkdirSync(codexHome, { recursive: true });
 process.env.CODEX_HOME = codexHome;
 
-function setLogin(mode: 'chatgpt' | 'apikey' | 'none'): void {
-  const auth =
-    mode === 'chatgpt'
-      ? { auth_mode: 'chatgpt', OPENAI_API_KEY: null, tokens: { access_token: 'x' } }
-      : mode === 'apikey'
-        ? { auth_mode: 'apikey', OPENAI_API_KEY: 'sk-test' }
-        : {};
-  writeFileSync(join(codexHome, 'auth.json'), JSON.stringify(auth));
-}
-
 const codex = await import('../src/engine/codex-agent.js');
+const loginStatus = await import('../src/engine/login-status.js');
+function setLogin(mode: 'chatgpt' | 'apikey' | 'none'): void {
+  loginStatus.setLoginStatusRunnerForTests((_command, args) => args.includes('--json')
+    ? { status: 0, stdout: JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty' }), stderr: '' }
+    : { status: mode === 'none' ? 1 : 0, stdout: '', stderr: mode === 'chatgpt' ? 'Logged in using ChatGPT' : mode === 'apikey' ? 'Logged in using an API key' : 'Not logged in' });
+}
 type Settings = Parameters<Parameters<typeof codex.setCodexThreadFactoryForTests>[0] & object>[0];
 
 function scripted(events: object[], seen: Settings[] = []) {
@@ -89,18 +85,14 @@ test('기획·검토 차례는 읽기 전용 샌드박스에서 돈다', async (
   assert.equal(seen[0].modelReasoningEffort, 'medium');
 });
 
-test('설정된 MCP 서버는 전부 끄고, 비밀값은 Codex에 넘기지 않는다', async () => {
+test('개인 MCP 설정을 읽지 않고, 비밀값은 Codex에 넘기지 않는다', async () => {
   setLogin('chatgpt');
-  writeFileSync(
-    join(codexHome, 'config.toml'),
-    '[mcp_servers.node_repl]\ncommand = "x"\n[mcp_servers.node_repl.env]\nA = "1"\n[mcp_servers.contextos]\ncommand = "y"\n',
-  );
   process.env.OPENAI_API_KEY = 'sk-should-not-leak';
   process.env.GITHUB_TOKEN = 'ghp-should-not-leak';
   try {
     const seen = scripted([{ type: 'turn.completed', usage: { input_tokens: 1, cached_input_tokens: 0, output_tokens: 1 } }]);
     await codex.runCodexStage({ ...baseParams, permissionMode: 'acceptEdits' });
-    assert.deepEqual(seen[0].disabledMcpServers.sort(), ['contextos', 'node_repl']);
+    assert.deepEqual(seen[0].disabledMcpServers, [], '개인 설정의 서버 이름도 수집하지 않는다');
     for (const f of ['hooks', 'plugins', 'apps', 'browser_use', 'computer_use', 'memories']) {
       assert.ok(seen[0].disabledFeatures.includes(f), `${f}는 무인 실행에서 꺼져야 한다`);
     }
@@ -125,7 +117,7 @@ test('API 키로 로그인된 Codex는 과금이라 아예 돌리지 않는다',
   assert.equal(started, false);
   assert.equal(r.authError, true, '로그인 문제로 멈춰야 한다 — 기다린다고 풀리지 않는다');
   assert.match(r.errorDetail ?? '', /API 키/);
-  assert.equal(codex.codexStatus().ready, false);
+  assert.equal((await codex.codexStatus()).ready, false);
 });
 
 test('사용량 한도 메시지는 한도 신호로, 리셋 시각은 메시지에서 읽는다', async () => {
@@ -192,7 +184,7 @@ test('Codex가 한도에 걸려 쉬는 동안에도 Claude 작업은 돈다 (그
   assert.equal(getQuotaState('claude').sleeping, false, '각자 다른 줄에 기록된다');
 
   const codexTask = insertTask({ id: randomUUID(), prompt: 'Codex 일', preset: 'build-fix', workspacePath: initWorkspace(), engine: 'codex' });
-  const claudeTask = insertTask({ id: randomUUID(), prompt: 'Claude 일', preset: 'build-fix', workspacePath: initWorkspace() });
+  const claudeTask = insertTask({ id: randomUUID(), prompt: 'Claude 일', preset: 'build-fix', workspacePath: initWorkspace(), engine: 'claude' });
 
   startScheduler();
   try {
@@ -207,6 +199,9 @@ test('Codex가 한도에 걸려 쉬는 동안에도 Claude 작업은 돈다 (그
 });
 
 test('Codex를 고를 수 없는 상태면 작업 등록에서 바로 알려준다', async () => {
+  const previousFake = process.env.AITEAM_TEST_FAKE_ENGINE;
+  delete process.env.AITEAM_TEST_FAKE_ENGINE;
+  try {
   const app = Fastify();
   registerHttpRoutes(app);
   await app.ready();
@@ -231,9 +226,13 @@ test('Codex를 고를 수 없는 상태면 작업 등록에서 바로 알려준�
   assert.equal(engines.json().codex.ready, true);
   const quota = await app.inject({ method: 'GET', url: '/api/quota' });
   assert.equal(quota.json().codex.sleeping, false);
+  } finally {
+    if (previousFake === undefined) delete process.env.AITEAM_TEST_FAKE_ENGINE;
+    else process.env.AITEAM_TEST_FAKE_ENGINE = previousFake;
+  }
 });
 
-test('엔진을 안 고르면 Claude다', () => {
+test('새 작업에서 엔진을 안 고르면 Codex다', () => {
   const t = insertTask({ id: randomUUID(), prompt: '기본', preset: 'auto', workspacePath: dir });
-  assert.equal(t.engine, 'claude');
+  assert.equal(t.engine, 'codex');
 });

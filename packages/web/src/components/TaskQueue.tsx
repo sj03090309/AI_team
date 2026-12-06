@@ -37,17 +37,29 @@ const DeleteWorkspaceDialog = lazy(() =>
 const MANUAL = '__manual__';
 /** Remembers the last picked folder so the next task defaults to it. */
 const LAST_WORKSPACE_KEY = 'aiteam.lastWorkspace';
-/** Remembers which coding agent the owner last chose (M51). */
-const LAST_ENGINE_KEY = 'aiteam.engine';
+/** Remembering a folder must never turn a successful queue request into a failure. */
+function rememberWorkspace(path: string): void {
+  try {
+    localStorage.setItem(LAST_WORKSPACE_KEY, path);
+  } catch {
+    // Storage may be full or disabled; the task is already queued on the server.
+  }
+}
+
+/** v2 starts with Codex; choices made after this default change are remembered. */
+const LAST_ENGINE_KEY = 'aiteam.engine.v2';
 
 /** On-screen names for the two coding agents. */
-export const ENGINE_LABEL: Record<TaskEngine, string> = { claude: 'Claude Code', codex: 'Codex' };
+export const ENGINE_LABEL: Record<TaskEngine, string> = {
+  claude: 'Claude Code · Claude 로그인으로 사용',
+  codex: 'Codex · ChatGPT 로그인으로 사용',
+};
 
 function rememberedEngine(): TaskEngine {
   try {
-    return localStorage.getItem(LAST_ENGINE_KEY) === 'codex' ? 'codex' : 'claude';
+    return localStorage.getItem(LAST_ENGINE_KEY) === 'claude' ? 'claude' : 'codex';
   } catch {
-    return 'claude';
+    return 'codex';
   }
 }
 
@@ -146,16 +158,29 @@ export function TaskQueue() {
   /** Which coding agent does this task (M51). */
   const [engine, setEngine] = useState<TaskEngine>(rememberedEngine);
   const [engines, setEngines] = useState<Record<TaskEngine, EngineStatus> | null>(null);
+  const [checkingEngine, setCheckingEngine] = useState(true);
+  const [engineCheck, setEngineCheck] = useState(0);
+  const [engineError, setEngineError] = useState<string | null>(null);
   useEffect(() => {
-    getEngines()
+    let cancelled = false;
+    setCheckingEngine(true);
+    setEngineError(null);
+    getEngines(engineCheck > 0)
       .then((e) => {
-        setEngines(e);
-        // Remembered Codex but it can't work right now — fall back rather
-        // than leave the form pointed at something that will refuse.
-        if (!e.codex.ready) setEngine('claude');
+        if (!cancelled) setEngines(e);
       })
-      .catch(() => setEngines(null));
-  }, []);
+      .catch(() => {
+        if (cancelled) return;
+        setEngines(null);
+        setEngineError('AI 로그인 상태를 가져오지 못했어요. aiteam이 켜져 있는지 확인한 뒤 다시 시도해 주세요.');
+      })
+      .finally(() => {
+        if (!cancelled) setCheckingEngine(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [engineCheck]);
   function pickEngine(next: TaskEngine) {
     setEngine(next);
     try {
@@ -168,6 +193,7 @@ export function TaskQueue() {
   /** "한 줄에 하나씩" — split the textarea into one task per line (M15). */
   const [splitLines, setSplitLines] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const submitInFlight = useRef(false);
   /** Task id whose prompt is being edited inline (pending tasks only). */
   const [editFor, setEditFor] = useState<string | null>(null);
   const [editText, setEditText] = useState('');
@@ -181,6 +207,7 @@ export function TaskQueue() {
   // Folder pick-list: previously used paths + git repos found under home, so
   // an absolute path never has to be hunted down and typed by hand.
   const [workspaces, setWorkspaces] = useState<WorkspaceOptions>({ recent: [], discovered: [] });
+  const [workspaceLoadState, setWorkspaceLoadState] = useState<'loading' | 'loaded' | 'error'>('loading');
   const [manualPath, setManualPath] = useState(false);
 
   // "기능 추가": which finished task the inline follow-up box is open for.
@@ -359,10 +386,14 @@ export function TaskQueue() {
         const all = [...options.recent, ...options.discovered];
         const preferred = all.find((w) => w.path === remembered) ?? all[0];
         if (preferred) setWorkspacePath((current) => current || preferred.path);
+        setWorkspaceLoadState('loaded');
       })
       .catch(() => {
         // Discovery is a convenience — fall back to typing the path.
-        if (!cancelled) setManualPath(true);
+        if (!cancelled) {
+          setWorkspaceLoadState('error');
+          setManualPath(true);
+        }
       });
     return () => {
       cancelled = true;
@@ -393,6 +424,7 @@ export function TaskQueue() {
   }, [prompt, effectivePreset]);
 
   async function handleAdd() {
+    if (submitInFlight.current) return;
     if (!prompt.trim()) {
       setError('무엇을 만들지 적어주세요.');
       return;
@@ -401,6 +433,15 @@ export function TaskQueue() {
       setError('어느 폴더에서 작업할지 골라주세요.');
       return;
     }
+    if (checkingEngine || !engines?.[engine]?.ready) {
+      setError(
+        checkingEngine
+          ? '선택한 AI의 로그인 상태를 확인하고 있어요. 잠시 뒤 다시 맡겨 주세요.'
+          : engineError ?? engines?.[engine]?.reason ?? '선택한 AI에 로그인한 뒤 상태를 다시 확인해 주세요.',
+      );
+      return;
+    }
+    submitInFlight.current = true;
     setSubmitting(true);
     setError(null);
     try {
@@ -421,7 +462,7 @@ export function TaskQueue() {
           preset: effectivePreset || undefined,
           engine,
         });
-        localStorage.setItem(LAST_WORKSPACE_KEY, workspacePath.trim());
+        rememberWorkspace(workspacePath.trim());
         setTitle('');
         setPrompt('');
         setUrgent(false);
@@ -440,7 +481,7 @@ export function TaskQueue() {
       // Keep the folder selected — queueing several tasks against one project
       // is the normal case, and re-picking it every time is the annoyance
       // this picker exists to remove.
-      localStorage.setItem(LAST_WORKSPACE_KEY, workspacePath.trim());
+      rememberWorkspace(workspacePath.trim());
       setTitle('');
       setPrompt('');
       setUrgent(false);
@@ -448,12 +489,24 @@ export function TaskQueue() {
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
+      submitInFlight.current = false;
       setSubmitting(false);
     }
   }
 
   async function handleFollowUp(taskId: string) {
+    if (submitInFlight.current) return;
     if (!followUpText.trim()) return;
+    const currentTasks = useRunStore.getState().tasks;
+    const parent = currentTasks.find((task) => task.id === taskId);
+    if (
+      !parent || parent.status !== 'completed' ||
+      currentTasks.some((task) => task.workspacePath === parent.workspacePath && task.position > parent.position)
+    ) {
+      setError('이 폴더에 더 최근 작업이 있어요. 최신 작업을 완료한 뒤 그 결과에서 이어서 맡겨 주세요.');
+      return;
+    }
+    submitInFlight.current = true;
     setSubmitting(true);
     setError(null);
     try {
@@ -464,6 +517,7 @@ export function TaskQueue() {
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
+      submitInFlight.current = false;
       setSubmitting(false);
     }
   }
@@ -532,7 +586,7 @@ export function TaskQueue() {
                           plan.stages.length === 1
                             ? `${withParticle(roleKo(plan.stages[0]), '이', '가')} 맡을 것 같아요`
                             : `${plan.stages.map((s) => roleKo(s)).join(' → ')} 순서로 일할 것 같아요`
-                        }${engine === 'codex' ? ' (Codex로)' : ''}.`
+                        } (${engine === 'codex' ? 'Codex' : 'Claude Code'}로).`
                       : '적어주시면 누가 맡을지 여기서 알려드려요.'}
               </span>
             </p>
@@ -586,7 +640,7 @@ export function TaskQueue() {
               disabled={submitting}
             >
               {workspaces.recent.length === 0 && workspaces.discovered.length === 0 && (
-                <option value="">프로젝트를 찾는 중…</option>
+                <option value="">{workspaceLoadState === 'loading' ? '프로젝트를 찾는 중…' : '프로젝트가 없어요 · 직접 입력을 선택하세요'}</option>
               )}
               {workspaces.recent.length > 0 && (
                 <optgroup label="최근 사용">
@@ -625,38 +679,83 @@ export function TaskQueue() {
           )}
         </div>
 
-        {/* Which coding agent does the work (M51). Each runs on its own
-            subscription with its own usage limit, so one running out never
-            stops the other's tasks. */}
-        <div className="flex flex-wrap items-center gap-2.5">
-          <span className="w-full h-label sm:w-auto">누가 작업할까요?</span>
-          <div className="tabs shrink-0" role="radiogroup" aria-label="작업할 AI">
-            {(['claude', 'codex'] as const).map((e) => {
-              const status = engines?.[e];
-              const disabled = submitting || (e === 'codex' && !status?.ready);
-              return (
-                <button
-                  key={e}
-                  type="button"
-                  role="radio"
-                  className="tab whitespace-nowrap px-4"
-                  aria-checked={engine === e}
-                  aria-selected={engine === e}
-                  onClick={() => pickEngine(e)}
-                  disabled={disabled}
-                  title={status?.reason ?? (e === 'codex' ? 'ChatGPT 구독으로 일해요' : 'Claude 구독으로 일해요')}
-                >
-                  {ENGINE_LABEL[e]}
-                </button>
-              );
-            })}
+        {workspaceLoadState === 'error' && (
+          <p className="text-[12px] leading-relaxed" style={{ color: 'var(--warn)' }} role="status">
+            프로젝트 목록을 불러오지 못했어요. 폴더 주소를 직접 입력해 주세요.
+          </p>
+        )}
+        {workspaceLoadState === 'loaded' && workspaces.recent.length === 0 && workspaces.discovered.length === 0 && (
+          <p className="text-[12px] leading-relaxed" style={{ color: 'var(--text-3)' }} role="status">
+            프로젝트가 없어요. 만들 폴더 주소를 직접 입력해 주세요.
+          </p>
+        )}
+
+        <fieldset className="min-w-0" aria-describedby="task-engine-status">
+          <legend className="h-label mb-2">어떤 AI로 작업할까요?</legend>
+          <div className="tabs flex-col sm:flex-row" role="radiogroup" aria-label="작업할 AI">
+            {(['codex', 'claude'] as const).map((e) => (
+              <button
+                key={e}
+                type="button"
+                role="radio"
+                className="tab min-h-11 whitespace-normal px-3 text-left"
+                aria-checked={engine === e}
+                tabIndex={engine === e ? 0 : -1}
+                aria-selected={engine === e}
+                onClick={() => pickEngine(e)}
+                onKeyDown={(event) => {
+                  if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
+                    event.preventDefault();
+                    pickEngine(e === 'codex' ? 'claude' : 'codex');
+                    const group = event.currentTarget.parentElement;
+                    const target = group?.querySelector<HTMLButtonElement>(`[data-engine="${e === 'codex' ? 'claude' : 'codex'}"]`);
+                    target?.focus();
+                  }
+                }}
+                data-engine={e}
+                disabled={submitting}
+                title={e === 'codex' ? '현재 ChatGPT 구독의 Codex CLI로 작업해요.' : '현재 Claude 로그인의 Claude Code로 작업해요.'}
+              >
+                <span aria-hidden="true">{engine === e ? '●' : '○'}</span>
+                {ENGINE_LABEL[e]}
+              </button>
+            ))}
           </div>
-          {engines && !engines.codex.ready && (
-            <span className="text-[12px]" style={{ color: 'var(--text-4)' }}>
-              Codex: {engines.codex.reason}
-            </span>
-          )}
-        </div>
+          <div
+            id="task-engine-status"
+            className="mt-3 flex flex-col gap-2 p-3 text-[12px] leading-relaxed"
+            style={{ borderRadius: 'var(--r-md)', background: 'var(--surface-2)' }}
+            role="status"
+            aria-live="polite"
+          >
+            <p style={{ color: 'var(--text-2)' }}>
+              현재 선택: <strong>{engine === 'codex' ? 'Codex · ChatGPT 로그인' : 'Claude Code · Claude 로그인'}</strong>
+            </p>
+            <p style={{ color: !checkingEngine && !engines?.[engine]?.ready ? 'var(--warn)' : 'var(--text-3)' }}>
+              {checkingEngine
+                ? '설치와 로그인 상태를 확인하고 있어요…'
+                : engineError ?? (engines?.[engine]?.ready
+                    ? '로그인 확인됨 · 이 AI로 새 할 일을 맡길 수 있어요.'
+                    : engines?.[engine]?.reason ?? '연결 상태를 확인하지 못했어요. 다시 확인해 주세요.')}
+            </p>
+            {!checkingEngine && !engineError && !engines?.[engine]?.ready && (
+              <p style={{ color: 'var(--text-3)' }}>
+                {engine === 'codex' ? 'Codex의 설치와 ChatGPT 로그인을' : 'Claude Code의 설치와 Claude 로그인을'} 확인한 뒤, 아래 버튼으로 상태를 다시 확인해 주세요.
+              </p>
+            )}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span style={{ color: 'var(--text-4)' }}>설치·로그인 상태 확인이며 실제 작업 테스트 결과는 아니에요.</span>
+              <button
+                type="button"
+                className="btn-ghost shrink-0"
+                onClick={() => setEngineCheck((n) => n + 1)}
+                disabled={checkingEngine || submitting}
+              >
+                {checkingEngine ? '확인 중…' : '로그인 상태 다시 확인'}
+              </button>
+            </div>
+          </div>
+        </fieldset>
 
         <div className="flex flex-wrap items-center justify-between gap-3">
           <button
@@ -675,8 +774,8 @@ export function TaskQueue() {
             type="button"
             className="btn-primary shrink-0"
             onClick={handleAdd}
-            disabled={submitting}
-            title="⌘/Ctrl + Enter 로도 맡길 수 있어요"
+            disabled={submitting || checkingEngine || !engines?.[engine]?.ready}
+            title={engines?.[engine]?.ready ? '⌘/Ctrl + Enter 로도 맡길 수 있어요' : '선택한 AI의 로그인을 먼저 확인해 주세요'}
           >
             {submitting ? '맡기는 중…' : '일 맡기기'}
           </button>
@@ -1135,7 +1234,7 @@ export function TaskQueue() {
               </button>
             </div>
 
-            {followUpFor === task.id && (
+            {followUpFor === task.id && task.status === 'completed' && latestPerWorkspace.has(task.id) && (
               <div
                 className="anim-rise mt-3 flex flex-wrap items-start gap-2.5 pl-3.5"
                 style={{ borderLeft: '2px solid var(--accent-dim)' }}

@@ -1,4 +1,4 @@
-import type { QuotaState, TaskEngine } from '@aiteam/shared';
+import { DEFAULT_TASK_ENGINE, type QuotaState, type TaskEngine } from '@aiteam/shared';
 import { getDb } from './index.js';
 
 /**
@@ -56,7 +56,7 @@ function ensureRow(id: string): void {
 }
 
 /** Reads an engine's quota_state row (creating the default row on first access). Claude by default. */
-export function getQuotaState(engine: TaskEngine = 'claude'): QuotaState {
+export function getQuotaState(engine: TaskEngine = DEFAULT_TASK_ENGINE): QuotaState {
   const id = ROW_ID[engine];
   ensureRow(id);
   const row = getDb().prepare('SELECT * FROM quota_state WHERE id = ?').get(id) as QuotaRow;
@@ -76,7 +76,7 @@ export interface QuotaStatePatch {
 }
 
 /** Partial update of an engine's quota_state row — only fields present in `patch` change. */
-export function updateQuotaState(patch: QuotaStatePatch, engine: TaskEngine = 'claude'): QuotaState {
+export function updateQuotaState(patch: QuotaStatePatch, engine: TaskEngine = DEFAULT_TASK_ENGINE): QuotaState {
   const current = getQuotaState(engine);
   const next: QuotaState = {
     windowTokensUsed: patch.windowTokensUsed ?? current.windowTokensUsed,
@@ -145,7 +145,7 @@ export function updateQuotaState(patch: QuotaStatePatch, engine: TaskEngine = 'c
  * NOTE: must not be called from getQuotaState(). updateQuotaState() reads
  * current state first, so a rollover-on-read would recurse forever.
  */
-export function rolloverWindowIfElapsed(engine: TaskEngine = 'claude'): QuotaState {
+export function rolloverWindowIfElapsed(engine: TaskEngine = DEFAULT_TASK_ENGINE): QuotaState {
   const current = getQuotaState(engine);
   const now = Date.now();
   const resetPassed =
@@ -173,7 +173,7 @@ export function rolloverWindowIfElapsed(engine: TaskEngine = 'claude'): QuotaSta
 }
 
 /** Increments window_tokens_used, setting window_started_at on first use. Called from wallet/index.ts on every recorded stage usage. */
-export function incrementWindowTokens(delta: number, engine: TaskEngine = 'claude'): QuotaState {
+export function incrementWindowTokens(delta: number, engine: TaskEngine = DEFAULT_TASK_ENGINE): QuotaState {
   // Roll first, so spend after a reset lands in the new window, not the old one.
   const current = rolloverWindowIfElapsed(engine);
   return updateQuotaState(

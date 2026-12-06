@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  DEFAULT_TASK_ENGINE,
   stageKo,
   verdictGist,
   type ArtifactType,
@@ -199,7 +200,7 @@ function collectBacklogItems(
  */
 export async function runPipeline(params: RunPipelineParams): Promise<RunPipelineResult> {
   const { runId, task, preset, workspacePath } = params;
-  const engine: TaskEngine = params.engine ?? 'claude';
+  const engine: TaskEngine = params.engine ?? DEFAULT_TASK_ENGINE;
   const emit: (event: WsEvent) => void = params.onEvent ?? (() => {});
 
   const run = getRun(runId);
@@ -392,7 +393,12 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     }
 
     // Hard policy: never Fable, never haiku — Sonnet floor, Opus ceiling.
-    const { tier, modelId } = enforceModelPolicy(chosenTier, config.models);
+    const { tier, modelId: claudeModelId } = enforceModelPolicy(chosenTier, config.models);
+    // The routing tier is shared, but a Codex session never runs on the
+    // Claude model id. Do not invent the SDK's unspecified default model.
+    const modelId = engine === 'codex'
+      ? process.env.CODEX_MODEL?.trim() || 'codex-cli-default'
+      : claudeModelId;
     if (tier !== resolved.tier) {
       console.log(`[pipeline] stage "${stageDef.stage}" model: ${resolved.tier} -> ${tier} (workload policy)`);
     }

@@ -439,6 +439,9 @@ function narrate(e: WsEvent): { icon: string; text: string } | null {
   }
 }
 
+// Only the latest requested record may take over the detail view.
+let runViewRequest = 0;
+
 export const useRunStore = create<RunStoreState>((set, get) => ({
   presets: [],
   currentRun: null,
@@ -538,20 +541,27 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
   viewedRunId: null,
 
   viewRun: async (runId: string) => {
-    const [run, artifacts] = await Promise.all([getRun(runId), getArtifacts(runId)]);
-    if (!run) return;
-    const planned = await plannedStagesFor(run, get().presets);
-    set({
-      currentRun: toCurrentRun(run),
-      stages: stagesForRun(run, artifacts, get().presets, planned),
-      artifacts,
-      viewedRunId: runId,
-      haltReason: null,
-      // The live feed narrates *now*; mixed into an old run's record it would
-      // read as part of that night.
-      activityLog: [],
-      chatTab: 'team',
-    });
+    const request = ++runViewRequest;
+    try {
+      const [run, artifacts] = await Promise.all([getRun(runId), getArtifacts(runId)]);
+      if (!run || request !== runViewRequest) return;
+      const planned = await plannedStagesFor(run, get().presets);
+      if (request !== runViewRequest) return;
+      set({
+        currentRun: toCurrentRun(run),
+        stages: stagesForRun(run, artifacts, get().presets, planned),
+        artifacts,
+        selectedArtifactId: null,
+        viewedRunId: runId,
+        haltReason: null,
+        // An old record must not inherit the live feed or another record's selection.
+        activityLog: [],
+        chatTab: 'team',
+      });
+    } catch (err) {
+      if (request !== runViewRequest) return;
+      throw err;
+    }
   },
 
   /**
@@ -563,6 +573,7 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
    * run.currentStage is the one in progress).
    */
   hydrate: async () => {
+    const initialViewRequest = runViewRequest;
     // `hydrated` gates the loading placeholders, so it has to flip even when
     // this throws (server down) — otherwise a failed first fetch leaves the
     // dashboard shimmering forever instead of showing its real empty state.
@@ -618,6 +629,7 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
     } else if (run.status === 'completed') {
       seed.push(entry('🎉', '지난 일을 끝냈어요'));
     }
+    if (initialViewRequest !== runViewRequest) return;
     set({
       currentRun: toCurrentRun(run),
       stages,
@@ -687,6 +699,7 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
 
     switch (event.type) {
       case 'run-started': {
+        runViewRequest += 1;
         set({
           currentRun: {
             id: event.runId,
@@ -755,7 +768,9 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
         const runId = get().currentRun?.id;
         if (runId && runId === event.runId) {
           getArtifacts(runId)
-            .then((artifacts) => set({ artifacts }))
+            .then((artifacts) => {
+              if (get().currentRun?.id === runId) set({ artifacts });
+            })
             .catch(() => {
               // Non-fatal: the artifact list will just be stale until the next successful refetch.
             });

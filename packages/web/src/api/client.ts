@@ -262,9 +262,9 @@ export interface EngineStatus {
 }
 
 /** GET /api/engines — which coding agents can take work right now (M51). */
-export async function getEngines(): Promise<Record<TaskEngine, EngineStatus>> {
-  const res = await fetch(`${API_BASE}/engines`);
-  if (!res.ok) throw new Error(`Failed to fetch engines (HTTP ${res.status})`);
+export async function getEngines(refresh = false): Promise<Record<TaskEngine, EngineStatus>> {
+  const res = await fetch(`${API_BASE}/engines${refresh ? '?refresh=1' : ''}`);
+  if (!res.ok) throw new Error(`AI 로그인 상태를 확인하지 못했어요 (HTTP ${res.status})`);
   return (await res.json()) as Record<TaskEngine, EngineStatus>;
 }
 

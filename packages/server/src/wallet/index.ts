@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { ModelTier, Run, TaskEngine } from '@aiteam/shared';
+import { DEFAULT_TASK_ENGINE, type ModelTier, type Run, type TaskEngine } from '@aiteam/shared';
 import type { StageUsage } from '../engine/claude-agent.js';
 import { insertLedgerEntry, type LedgerEntry } from '../db/ledger.js';
 import { incrementWindowTokens } from '../db/quota.js';
@@ -69,7 +69,7 @@ export function recordUsage(input: RecordUsageInput): RecordUsageResult {
   // M8: every stage call counts toward the current Claude rate-limit window,
   // regardless of whether the call itself succeeded, was rate-limited, or
   // errored — tokens were spent either way. See db/quota.ts.
-  incrementWindowTokens(totalTokens, input.engine ?? 'claude');
+  incrementWindowTokens(totalTokens, input.engine ?? DEFAULT_TASK_ENGINE);
 
   return { ledgerEntry, run: { ...run, tokensUsed, costUsedUsd } };
 }
