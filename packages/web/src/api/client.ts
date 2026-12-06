@@ -1,4 +1,17 @@
-import type { Artifact, ArtifactType, QuotaState, Run, Task, TaskEngine, TaskStatus } from '@aiteam/shared';
+import type {
+  ActivityEntry,
+  Artifact,
+  ArtifactType,
+  Forecast,
+  QuotaState,
+  RollbackResult,
+  Run,
+  StageRecord,
+  SteerNote,
+  Task,
+  TaskEngine,
+  TaskStatus,
+} from '@aiteam/shared';
 
 const API_BASE = '/api';
 
@@ -85,6 +98,10 @@ export interface CreateTaskInput {
   priority?: number;
   /** Claude Code or Codex (M51). */
   engine?: TaskEngine;
+  /** ④ Stop after the plan and wait for the owner's OK (M55). */
+  planFirst?: boolean;
+  /** ① Run in its own git worktree, beside other work in the same repo (M55). */
+  isolated?: boolean;
 }
 
 async function parseErrorMessage(res: Response, fallback: string): Promise<string> {
@@ -167,6 +184,9 @@ export interface PatchTaskInput {
   priority?: number;
   position?: number;
   status?: TaskStatus;
+  /** Only while the task is still 'pending' (M55). */
+  planFirst?: boolean;
+  isolated?: boolean;
 }
 
 /** PATCH /api/tasks/:id */
@@ -534,4 +554,67 @@ export async function mergeRunPr(runId: string): Promise<void> {
   if (!res.ok) {
     throw new Error(await parseErrorMessage(res, `머지 실패 (HTTP ${res.status})`));
   }
+}
+
+// --- M55: activity, steering, forecast, stages, plan approval, rollback ---
+
+async function postJson<T>(path: string, body: unknown, fallback: string): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body ?? {}),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res, `${fallback} (HTTP ${res.status})`));
+  return (await res.json()) as T;
+}
+
+/** GET /api/runs/:id/activity — what the agents touched, oldest first. Empty for runs before M55. */
+export async function getActivity(runId: string, limit = 200): Promise<ActivityEntry[]> {
+  const res = await fetch(`${API_BASE}/runs/${runId}/activity?limit=${limit}`);
+  if (res.status === 404) return [];
+  if (!res.ok) throw new Error(`작업 기록을 불러오지 못했어요 (HTTP ${res.status})`);
+  return ((await res.json()) as { entries: ActivityEntry[] }).entries;
+}
+
+/** GET /api/runs/:id/steer */
+export async function getSteerNotes(runId: string): Promise<SteerNote[]> {
+  const res = await fetch(`${API_BASE}/runs/${runId}/steer`);
+  if (res.status === 404) return [];
+  if (!res.ok) throw new Error(`끼어들기 메모를 불러오지 못했어요 (HTTP ${res.status})`);
+  return ((await res.json()) as { notes: SteerNote[] }).notes;
+}
+
+/** POST /api/runs/:id/steer — handed to the next stage that starts. */
+export function steerRun(runId: string, text: string): Promise<SteerNote> {
+  return postJson<SteerNote>(`/runs/${runId}/steer`, { text }, '끼어들기를 보내지 못했어요');
+}
+
+/** GET /api/forecast */
+export async function getForecast(): Promise<Forecast> {
+  const res = await fetch(`${API_BASE}/forecast`);
+  if (!res.ok) throw new Error(`끝나는 시각을 계산하지 못했어요 (HTTP ${res.status})`);
+  return (await res.json()) as Forecast;
+}
+
+/** GET /api/runs/:id/stages */
+export async function getStages(runId: string): Promise<StageRecord[]> {
+  const res = await fetch(`${API_BASE}/runs/${runId}/stages`);
+  if (res.status === 404) return [];
+  if (!res.ok) throw new Error(`단계를 불러오지 못했어요 (HTTP ${res.status})`);
+  return ((await res.json()) as { stages: StageRecord[] }).stages;
+}
+
+/** POST /api/runs/:id/rollback — reverts (never rewrites) the commits made after `toStage`. */
+export function rollbackRun(runId: string, toStage: string): Promise<RollbackResult> {
+  return postJson<RollbackResult>(`/runs/${runId}/rollback`, { toStage }, '되돌리지 못했어요');
+}
+
+/** POST /api/tasks/:id/approve-plan — the plan is fine, carry on (an optional note goes along as a steer note). */
+export function approvePlan(taskId: string, note?: string): Promise<{ approved: boolean }> {
+  return postJson(`/tasks/${taskId}/approve-plan`, note ? { note } : {}, '계획을 승인하지 못했어요');
+}
+
+/** POST /api/tasks/:id/revise-plan — redo the plan with this feedback, then wait again. */
+export function revisePlan(taskId: string, feedback: string): Promise<{ revising: boolean }> {
+  return postJson(`/tasks/${taskId}/revise-plan`, { feedback }, '계획 수정을 맡기지 못했어요');
 }

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { TaskHoldReason } from './features.js';
 
 /** Lifecycle status of a queued unattended-run task. 'cancelled' = the owner stopped it deliberately (M12). */
 export const taskStatusSchema = z.enum([
@@ -46,6 +47,18 @@ export interface Task {
   parentTaskId: string | null;
   /** Which coding agent does the work (M51). Each has its own usage limit. */
   engine: TaskEngine;
+  /**
+   * ④ (M55) Stop after the planner's spec and wait for the owner to approve
+   * it before any code is written. Optional so older rows/clients still fit.
+   */
+  planFirst?: boolean;
+  /**
+   * ① (M55) Run in its own git worktree, so it can go at the same time as
+   * other work in the same repository. Off = the old one-folder-one-queue way.
+   */
+  isolated?: boolean;
+  /** Set while a paused task waits on the owner (e.g. plan approval), not on a rate limit. */
+  holdReason?: TaskHoldReason | null;
   createdAt: string;
   updatedAt: string;
 }

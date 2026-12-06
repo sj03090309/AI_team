@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { artifactTypeSchema } from './artifacts.js';
 import { runStatusSchema, stageStatusSchema } from './run.js';
 import { taskStatusSchema } from './task.js';
+import { activityEventSchema, steerConsumedEventSchema } from './features.js';
 
 /** Emitted once when a run begins. */
 export const runStartedEventSchema = z.object({
@@ -261,5 +262,7 @@ export const wsEventSchema = z.discriminatedUnion('type', [
   taskCancelRequestedEventSchema,
   studiedEventSchema,
   backlogUpdatedEventSchema,
+  activityEventSchema,
+  steerConsumedEventSchema,
 ]);
 export type WsEvent = z.infer<typeof wsEventSchema>;
