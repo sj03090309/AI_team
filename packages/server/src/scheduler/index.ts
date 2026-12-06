@@ -2,7 +2,7 @@ import { TASK_ENGINES, type Task, type TaskEngine, type TaskStatus, type WsEvent
 import { config } from '../config.js';
 import { getQuotaState, rolloverWindowIfElapsed, updateQuotaState } from '../db/quota.js';
 import { listRuns, updateRunStatus } from '../db/runs.js';
-import { findNextTask, lastTaskActivityAt, listTasks, updateTask } from '../db/tasks.js';
+import { findNextTask, holdTaskForPlan, lastTaskActivityAt, listTasks, updateTask } from '../db/tasks.js';
 import { notifyDesktop } from '../notify/desktop.js';
 import { diskState } from '../power/disk.js';
 import { setKeepAwake } from '../power/keep-awake.js';
@@ -410,7 +410,15 @@ async function runTask(task: Task): Promise<void> {
     workspacePath: task.workspacePath,
     onEvent: broadcast,
     engine: task.engine,
+    holdAfterPlan: task.planFirst === true,
   });
+
+  // Stopped for the owner, not for a rate limit (M55-④): no sleep, no backoff,
+  // and — through the hold — no automatic resume until they approve.
+  if (result.status === 'paused' && result.hold) {
+    holdForOwner(task);
+    return;
+  }
 
   if (result.status === 'paused') {
     handlePause(task, runId, result);
@@ -476,6 +484,26 @@ async function runTask(task: Task): Promise<void> {
   }
 
   emitQuotaUpdated();
+}
+
+/**
+ * Parks a task on the owner's plan approval (M55-④). The hold is what keeps
+ * findNextTask() from handing it back (see db/tasks.ts) — it survives restarts
+ * because it lives on the row, not in this process.
+ */
+function holdForOwner(task: Task): void {
+  const held = holdTaskForPlan(task.id);
+  if (!held) {
+    // Removed from the list while its planner was working; nothing left to hold.
+    console.warn(`[scheduler] task ${task.id}: 계획 확인을 기다리려 했지만 작업이 목록에서 사라졌어요`);
+    return;
+  }
+  emitTaskUpdated(task.id, 'paused');
+  console.log(`[scheduler] task ${task.id}: 기획이 끝나 오너의 계획 승인을 기다려요`);
+  // Overnight nobody is watching the page; this is the one task state that
+  // needs a person before anything else can happen to it. No sound — it is a
+  // request, not a failure.
+  notifyDesktop(taskLabel(task), '계획이 나왔어요 — 읽어 보고 승인해 주세요 📝');
 }
 
 /** Short human name for a task, for notification subtitles. */

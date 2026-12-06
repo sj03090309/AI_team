@@ -8,6 +8,7 @@ import {
   type Run,
   type RunStatus,
   type TaskEngine,
+  type TaskHoldReason,
   type WsEvent,
 } from '@aiteam/shared';
 import { loadAgentDefinition } from '../agents/loader.js';
@@ -35,8 +36,10 @@ import { assessWorkload, enforceModelPolicy, resolveModel } from '../router/inde
 import { renderPrinciplesForPrompt } from '../owner/profile.js';
 import { addLessons, extractLessons, renderLessonsForPrompt } from '../owner/lessons.js';
 import { renderTrendsForPrompt } from '../owner/trends.js';
+import { appendOwnerNote, consumePlanNote, peekPlanNote, PLAN_PAUSE_REASON } from './plan-gate.js';
 import { CODE_ARTIFACTS, publishIfApproved } from './publish.js';
 import { maybeScheduleRework, verdictNeedsRework } from './rework.js';
+import { stageCheckpoint, withStageLog } from './stage-log.js';
 import { recordUsage } from '../wallet/index.js';
 
 // Re-exported so callers that import these from pipeline.ts keep working.
@@ -80,6 +83,14 @@ export interface RunPipelineParams {
   onEvent?: (event: WsEvent) => void;
   /** Coding agent for every stage of this run (M51). Claude by default. */
   engine?: TaskEngine;
+  /**
+   * M55-④ "계획 먼저": stop right after the planning stage (the one that
+   * produces the 'plan' spec) finishes, before any later stage starts. Only a
+   * planning stage that actually RAN in this invocation stops the run — one
+   * skipped on resume already had its say, which is what keeps an approved
+   * plan from stopping the run a second time.
+   */
+  holdAfterPlan?: boolean;
 }
 
 export interface RunPipelineResult {
@@ -105,6 +116,12 @@ export interface RunPipelineResult {
    * so a night of work can't report eight successes when three were rejected.
    */
   verdict?: 'approved' | 'rejected';
+  /**
+   * Set with status 'paused' when the run stopped for the owner rather than for
+   * a rate limit (M55-④). The scheduler must park the task on this hold instead
+   * of sleeping and retrying — nothing resumes it until the owner approves.
+   */
+  hold?: TaskHoldReason;
 }
 
 /**
@@ -182,7 +199,8 @@ function collectBacklogItems(
 export async function runPipeline(params: RunPipelineParams): Promise<RunPipelineResult> {
   const { runId, task, preset, workspacePath } = params;
   const engine: TaskEngine = params.engine ?? DEFAULT_TASK_ENGINE;
-  const emit: (event: WsEvent) => void = params.onEvent ?? (() => {});
+  // Every stage event also lands in stage_times (M55-⑦) — see stage-log.ts.
+  const emit = withStageLog(runId, params.onEvent ?? (() => {}));
 
   const run = getRun(runId);
   if (!run) {
@@ -429,11 +447,17 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     const trends = renderTrendsForPrompt(stageDef.stage);
     if (trends) stageSystemPrompt = `${stageSystemPrompt}\n\n${trends}`;
 
-    const { systemPrompt, promptText } = buildAgentInput({
+    const built = buildAgentInput({
       systemPrompt: stageSystemPrompt,
       task,
       parentArtifacts,
     });
+    const { systemPrompt } = built;
+    // M55-④: the owner's note from approving/revising the plan rides along with
+    // the first stage that really runs afterwards, and is cleared only once that
+    // stage finishes — a stage cut short by a rate limit gets it again.
+    const planNote = peekPlanNote(runId);
+    const promptText = appendOwnerNote(built.promptText, planNote);
 
     const baseSha = headSha;
 
@@ -509,7 +533,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
       afterUsageRun.tokenBudget > 0 &&
       runawayTokens > afterUsageRun.tokenBudget * RUNAWAY_BUDGET_MULTIPLIER
     ) {
-      gitCheckpoint(workspacePath, `[wip] ${stageDef.stage} (stopped: over budget)`);
+      stageCheckpoint(runId, workspacePath, stageDef.stage, `[wip] ${stageDef.stage} (stopped: over budget)`);
       emit({
         type: 'stage-completed',
         runId,
@@ -534,7 +558,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     // stops where it was asked to, not with uncommitted changes sitting in
     // the workspace.
     if (result.cancelled) {
-      gitCheckpoint(workspacePath, `[wip] ${stageDef.stage} (cancelled)`);
+      stageCheckpoint(runId, workspacePath, stageDef.stage, `[wip] ${stageDef.stage} (cancelled)`);
       emit({
         type: 'stage-completed',
         runId,
@@ -553,7 +577,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     // Auth failure: not resolved by waiting, so this is a hard stop (distinct
     // from a rate limit, which pauses and can resume later — see M8).
     if (result.authError) {
-      gitCheckpoint(workspacePath, `[wip] ${stageDef.stage} (stopped: auth error)`);
+      stageCheckpoint(runId, workspacePath, stageDef.stage, `[wip] ${stageDef.stage} (stopped: auth error)`);
       emit({
         type: 'stage-completed',
         runId,
@@ -574,7 +598,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     // Rate limit: pause, resumable later. Still checkpoint whatever partial
     // work exists so nothing sits uncommitted.
     if (result.rateLimit && result.rateLimit.status !== 'allowed') {
-      gitCheckpoint(workspacePath, `[wip] ${stageDef.stage} (paused: rate limited)`);
+      stageCheckpoint(runId, workspacePath, stageDef.stage, `[wip] ${stageDef.stage} (paused: rate limited)`);
       const resetsAt = result.rateLimit.resetsAt ?? undefined;
       emit({
         type: 'stage-completed',
@@ -605,7 +629,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     // work that just needed to be retried. Pause with no resetsAt so the
     // scheduler's exponential backoff (1m/5m/15m/30m/60m) picks it back up.
     if (result.isError && result.transientError) {
-      gitCheckpoint(workspacePath, `[wip] ${stageDef.stage} (paused: connection lost)`);
+      stageCheckpoint(runId, workspacePath, stageDef.stage, `[wip] ${stageDef.stage} (paused: connection lost)`);
       emit({
         type: 'stage-completed',
         runId,
@@ -632,7 +656,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
 
     // Any other failure (execution error, etc).
     if (result.isError && !softStop) {
-      gitCheckpoint(workspacePath, `[wip] ${stageDef.stage} (stopped: error)`);
+      stageCheckpoint(runId, workspacePath, stageDef.stage, `[wip] ${stageDef.stage} (stopped: error)`);
       emit({
         type: 'stage-completed',
         runId,
@@ -651,7 +675,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     }
 
     // Clean success: make the official stage-completion checkpoint.
-    const { committed } = gitCheckpoint(workspacePath, `[${stageDef.stage}] ${task}`);
+    const { committed } = stageCheckpoint(runId, workspacePath, stageDef.stage, `[${stageDef.stage}] ${task}`);
     const afterSha = gitHeadSha(workspacePath);
     const { filesChanged, patch } = committed ? gitDiff(workspacePath, baseSha, afterSha) : { filesChanged: [] as string[], patch: '' };
     headSha = afterSha;
@@ -680,6 +704,8 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
               truncate(report, summaryCapFor(stageDef.produces)) +
               (filesChanged.length > 0 ? `\n\n(Workspace files touched: ${filesChanged.join(', ')})` : '') +
               softNote,
+            // Which commit this stage left behind, for the stage list (M55-⑦).
+            ...(committed ? { commitSha: afterSha } : {}),
           };
 
     const artifactId = randomUUID();
@@ -742,6 +768,20 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     }
 
     maybeScheduleRework(stages, artifactsByType, stageDef, payload);
+
+    if (planNote) consumePlanNote(runId);
+
+    // 계획 먼저 (M55-④): the planner just finished and there is more to do — stop
+    // here and let the owner read the spec before any code is written. The run
+    // is left exactly as a rate-limit pause leaves it (artifacts and commits in
+    // place), so approving is just the ordinary resume.
+    if (params.holdAfterPlan && stageDef.produces === 'plan' && stageIndex < stages.length - 1) {
+      updateRunCurrentStage(runId, stages[stageIndex + 1].stage);
+      updateRunStatus(runId, 'paused');
+      updateRunLastPauseReason(runId, PLAN_PAUSE_REASON);
+      emit({ type: 'run-halted', runId, reason: PLAN_PAUSE_REASON, haltedAt: new Date().toISOString() });
+      return { runId, status: 'paused', reason: PLAN_PAUSE_REASON, hold: 'plan-approval' };
+    }
   }
 
   updateRunCurrentStage(runId, null);

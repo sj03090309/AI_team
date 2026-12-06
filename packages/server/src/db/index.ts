@@ -89,6 +89,8 @@ function runMigrationsWithBackup(database: Database.Database): void {
   // Last on purpose: the tasks table rebuilds above copy an explicit
   // twelve-column list, so a column added before them would be dropped.
   if (needsTasksEngineMigration(database)) pending.push(migrateTasksAddEngine);
+  // Same reason (and same position): plain ADD COLUMNs go after every rebuild.
+  if (needsTasksPlanGateMigration(database)) pending.push(migrateTasksAddPlanGate);
   if (pending.length === 0) return;
 
   // Only snapshot when a migration will actually run — not on every boot.
@@ -120,6 +122,33 @@ function migrateTasksAddEngine(database: Database.Database): void {
 function needsTasksEngineMigration(database: Database.Database): boolean {
   const columns = database.prepare('PRAGMA table_info(tasks)').all() as Array<{ name: string }>;
   return columns.length > 0 && !columns.some((c) => c.name === 'engine');
+}
+
+/**
+ * M55-④: `tasks.plan_first` (stop after the plan), `tasks.hold_reason` (why a
+ * paused task waits on the owner) and `tasks.plan_note` (the owner's note,
+ * handed to the next stage once). Each column is checked on its own so a
+ * half-applied earlier attempt cannot make the next boot fail.
+ */
+const TASKS_PLAN_GATE_COLUMNS: Array<[name: string, ddl: string]> = [
+  ['plan_first', 'plan_first INTEGER NOT NULL DEFAULT 0'],
+  ['hold_reason', 'hold_reason TEXT'],
+  ['plan_note', 'plan_note TEXT'],
+];
+
+function migrateTasksAddPlanGate(database: Database.Database): void {
+  const columns = database.prepare('PRAGMA table_info(tasks)').all() as Array<{ name: string }>;
+  const have = new Set(columns.map((c) => c.name));
+  for (const [name, ddl] of TASKS_PLAN_GATE_COLUMNS) {
+    if (!have.has(name)) database.exec(`ALTER TABLE tasks ADD COLUMN ${ddl}`);
+  }
+}
+
+function needsTasksPlanGateMigration(database: Database.Database): boolean {
+  const columns = database.prepare('PRAGMA table_info(tasks)').all() as Array<{ name: string }>;
+  if (columns.length === 0) return false;
+  const have = new Set(columns.map((c) => c.name));
+  return TASKS_PLAN_GATE_COLUMNS.some(([name]) => !have.has(name));
 }
 
 /** M10: `tasks.parent_task_id` links a follow-up task to the task it continues. */
