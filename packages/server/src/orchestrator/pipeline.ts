@@ -49,7 +49,7 @@ import { renderTrendsForPrompt } from '../owner/trends.js';
 import { appendOwnerNote, consumePlanNote, peekPlanNote, PLAN_PAUSE_REASON } from './plan-gate.js';
 import { CODE_ARTIFACTS, publishIfApproved } from './publish.js';
 import { maybeScheduleRework, verdictNeedsRework } from './rework.js';
-import { stageCheckpoint, withStageLog } from './stage-log.js';
+import { stageCheckpoint, stageCommitMessage, withStageLog } from './stage-log.js';
 import { recordUsage } from '../wallet/index.js';
 import { getWorkspaceSettings } from '../db/workspace-settings.js';
 import { appendFolderSettings, prepareFreshRun } from './folder-prep.js';
@@ -864,14 +864,14 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     }
 
     // Clean success: make the official stage-completion checkpoint.
-    // Subject = the owner's own words: a follow-up's prompt opens with the earlier
+    // In the owner's own words: a follow-up's prompt opens with the earlier
     // context ("## 이어서 하는 작업입니다…"), and these commits land in the owner's
     // history when the result is brought into their folder (M59-E).
     const { committed } = stageCheckpoint(
       runId,
       workspacePath,
       stageDef.stage,
-      `[${stageDef.stage}] ${params.request?.trim() || task}`,
+      stageCommitMessage(stageDef.stage, params.request?.trim() || task),
     );
     const afterSha = gitHeadSha(workspacePath);
     // From where this stage began — its first attempt, when it was resumed — so

@@ -30,6 +30,25 @@ export function withStageLog(runId: string, emit: (event: WsEvent) => void): (ev
   };
 }
 
+/** Longest subject line before it is cut with "…". */
+const COMMIT_SUBJECT_MAX = 100;
+
+/**
+ * The message of a stage's finishing commit: `[stage] <first line>` as the
+ * subject, and — when the request has more than that one line — the whole
+ * request as the body. A many-line request used to become one very long
+ * subject (git joins the first paragraph's lines), and since 내 폴더에 반영
+ * these commits sit in the owner's own history (M59). A leading markdown
+ * heading mark ("## ") is not part of the subject.
+ */
+export function stageCommitMessage(stage: string, text: string): string {
+  const whole = text.trim();
+  const firstLine = whole.split('\n').find((line) => line.trim() !== '')?.trim() ?? '';
+  const plain = firstLine.replace(/^#+\s*/, '');
+  const subject = plain.length > COMMIT_SUBJECT_MAX ? `${plain.slice(0, COMMIT_SUBJECT_MAX - 1).trimEnd()}…` : plain;
+  return whole === subject ? `[${stage}] ${subject}` : `[${stage}] ${subject}\n\n${whole}`;
+}
+
 /**
  * gitCheckpoint() for a stage, plus a note of the commit it made. The note is
  * what lets a rollback revert exactly this run's commits (including the

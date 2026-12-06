@@ -23,6 +23,7 @@ process.env.AITEAM_TEST_BIG_DIFF = '1';
 const Fastify = (await import('fastify')).default;
 const { registerHttpRoutes } = await import('../src/http/routes.js');
 const { createRun, runPipeline } = await import('../src/orchestrator/pipeline.js');
+const { stageCommitMessage } = await import('../src/orchestrator/stage-log.js');
 const { getDb } = await import('../src/db/index.js');
 const { getRun, markRunPrMerged, updateRunStatus } = await import('../src/db/runs.js');
 const { insertTask, getTask, updateTask } = await import('../src/db/tasks.js');
@@ -319,4 +320,39 @@ test('단계 커밋 제목은 주인이 쓴 말 — 이어서 작업의 앞 맥�
   const subjects = git(workspacePath, 'log', '--format=%s').split('\n').filter((s) => /^\[(pm|devops|techlead)\] /.test(s));
   assert.ok(subjects.length > 0);
   for (const s of subjects) assert.match(s, new RegExp(`^\\[\\w+\\] ${request}$`));
+});
+
+test('단계 커밋 메시지: 제목은 첫 줄만, 여러 줄 요청은 통째로 본문에 — 긴 첫 줄은 자르고 "## "는 뺀다 (M59)', () => {
+  assert.equal(stageCommitMessage('backend', '버튼 색 바꿔줘'), '[backend] 버튼 색 바꿔줘');
+  assert.equal(stageCommitMessage('backend', '  버튼 색 바꿔줘\n'), '[backend] 버튼 색 바꿔줘');
+
+  const many = '사진 속 코드명을 파일에 적어 주세요.\n1. 먼저 물어보세요.\n2. 첫 줄에 적으세요.';
+  assert.equal(
+    stageCommitMessage('backend', many),
+    `[backend] 사진 속 코드명을 파일에 적어 주세요.\n\n${many}`,
+  );
+
+  assert.equal(stageCommitMessage('pm', '## 목표\n로그인 화면'), '[pm] 목표\n\n## 목표\n로그인 화면');
+  assert.equal(stageCommitMessage('pm', '\n\n첫 줄은 빈 줄 다음\n둘째'), '[pm] 첫 줄은 빈 줄 다음\n\n첫 줄은 빈 줄 다음\n둘째');
+
+  const long = '가'.repeat(150);
+  const msg = stageCommitMessage('qa', long);
+  const subject = msg.split('\n')[0];
+  assert.equal(subject, `[qa] ${'가'.repeat(99)}…`);
+  assert.ok(msg.endsWith(`\n\n${long}`), '잘린 첫 줄은 본문에 온전히 남는다');
+});
+
+test('여러 줄로 맡긴 작업: git 제목은 첫 줄, 나머지는 본문으로 남는다 (M59)', async () => {
+  const prompt = '코드명을 파일에 적어 주세요.\n1. 결과 파일 이름은 codename.txt\n2. 테스트는 계속 통과';
+  const workspacePath = initWorkspace();
+  const run = createRun({ task: prompt, preset, tokenBudget: 200_000 });
+  const result = await runPipeline({ runId: run.id, task: prompt, preset, workspacePath });
+  assert.equal(result.status, 'completed');
+  const shas = git(workspacePath, 'log', '--format=%H %s').split('\n').filter((l) => / \[(pm|devops|techlead)\] /.test(l));
+  assert.ok(shas.length > 0);
+  for (const line of shas) {
+    const sha = line.split(' ')[0];
+    assert.match(git(workspacePath, 'log', '-1', '--format=%s', sha), /^\[\w+\] 코드명을 파일에 적어 주세요\.$/);
+    assert.match(git(workspacePath, 'log', '-1', '--format=%b', sha), /1\. 결과 파일 이름은 codename\.txt\n2\. 테스트는 계속 통과/);
+  }
 });
