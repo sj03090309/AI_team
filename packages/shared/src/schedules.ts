@@ -21,6 +21,8 @@ export interface Schedule {
   engine: TaskEngine;
   planFirst: boolean;
   isolated: boolean;
+  /** 혼자 빠르게 (M59) — handed to every task the schedule queues. */
+  solo: boolean;
   repeat: ScheduleRepeat;
   /** "HH:MM" local time. */
   timeOfDay: string;
@@ -50,6 +52,7 @@ export const createScheduleSchema = z
     engine: z.enum(TASK_ENGINES).optional(),
     planFirst: z.boolean().optional(),
     isolated: z.boolean().optional(),
+    solo: z.boolean().optional(),
     repeat: z.enum(SCHEDULE_REPEATS, { errorMap: () => ({ message: '반복은 한 번·매일·매주 중 하나예요' }) }),
     timeOfDay: timeOfDaySchema,
     weekday: weekdaySchema.nullable().optional(),
@@ -69,6 +72,7 @@ export const updateScheduleSchema = z.object({
   engine: z.enum(TASK_ENGINES).optional(),
   planFirst: z.boolean().optional(),
   isolated: z.boolean().optional(),
+  solo: z.boolean().optional(),
   repeat: z.enum(SCHEDULE_REPEATS).optional(),
   timeOfDay: timeOfDaySchema.optional(),
   weekday: weekdaySchema.nullable().optional(),

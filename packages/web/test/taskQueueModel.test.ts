@@ -7,8 +7,11 @@ import {
   latestTaskPerWorkspace,
   LAST_ENGINE_KEY,
   minutesSince,
+  planFirstHint,
   planHint,
+  precheckKey,
   rememberedEngine,
+  soloHint,
   rememberWorkspace,
   LAST_WORKSPACE_KEY,
   splitPromptLines,
@@ -108,6 +111,32 @@ describe('planHint', () => {
 
   test('without a plan yet it explains what will appear', () => {
     assert.equal(planHint(base), '적어주시면 누가 맡을지 여기서 알려드려요.');
+  });
+
+  test('혼자 빠르게: the plan from the check names the one engineer', () => {
+    assert.equal(planHint({ ...base, plan: { stages: ['backend'] } }), '서버 담당이 맡을 것 같아요 (Codex로).');
+  });
+});
+
+describe('submit-time check (M59)', () => {
+  const card = { prompt: '커밋 푸시해줘', preset: 'auto', planFirst: false, solo: false, workspacePath: '/w', engine: 'claude' as const };
+
+  test('the key changes with anything that changes the answer, and ignores outer spaces', () => {
+    assert.equal(precheckKey(card), precheckKey({ ...card, prompt: '  커밋 푸시해줘\n' }));
+    assert.equal(precheckKey({ prompt: 'x' }), precheckKey({ prompt: 'x', preset: 'auto', planFirst: false, solo: false }));
+    for (const change of [{ prompt: '커밋만 해줘' }, { solo: true }, { planFirst: true }, { preset: 'build-fix' }, { workspacePath: '/v' }, { engine: 'codex' as const }]) {
+      assert.notEqual(precheckKey({ ...card, ...change }), precheckKey(card), JSON.stringify(change));
+    }
+  });
+
+  test('계획 먼저 explains what it means together with 혼자 빠르게', () => {
+    assert.match(planFirstHint(false), /계획부터/);
+    assert.match(planFirstHint(true), /기획자가 계획만 먼저.*한 명이 바로/);
+  });
+
+  test('혼자 빠르게 says why it is off for a named team', () => {
+    assert.match(soloHint('auto'), /한 명만/);
+    assert.match(soloHint('build-fix'), /직접 고른 팀 구성에는 쓰이지 않아요/);
   });
 });
 

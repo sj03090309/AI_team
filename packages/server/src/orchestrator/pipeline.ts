@@ -80,6 +80,11 @@ export interface RunPipelineParams {
   /** Id of an existing 'running' run row — create it first via createRun(). */
   runId: string;
   task: string;
+  /**
+   * The owner's own words when `task` carries more (a follow-up's earlier
+   * context) — what the Opus/Sonnet choice is judged on (M59). Omitted = `task`.
+   */
+  request?: string;
   preset: MissionPreset;
   /** Absolute path to an existing git repository the agents will actually read/write in. */
   workspacePath: string;
@@ -350,7 +355,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     if (CODE_ARTIFACTS.has(stageDef.produces)) {
       const spec = artifactsByType.get('plan');
       const specChars = ((spec?.payload as { summary?: string } | null)?.summary ?? '').length;
-      if (assessWorkload(task, specChars) === 'heavy') chosenTier = 'opus';
+      if (assessWorkload(params.request ?? task, specChars) === 'heavy') chosenTier = 'opus';
     }
 
     // Hard policy: never Fable, never haiku — Sonnet floor, Opus ceiling.

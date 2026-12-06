@@ -15,6 +15,8 @@ import type {
   SteerNote,
   Task,
   TaskEngine,
+  TaskPrecheck,
+  TaskPrecheckRequest,
   TaskStatus,
   CaptureKind,
   PutWorkspaceSettingsBody,
@@ -112,6 +114,8 @@ export interface CreateTaskInput {
   planFirst?: boolean;
   /** ① Run in its own git worktree, beside other work in the same repo (M55). */
   isolated?: boolean;
+  /** 혼자 빠르게 — one engineer, nothing else (M59). */
+  solo?: boolean;
 }
 
 async function parseErrorMessage(res: Response, fallback: string): Promise<string> {
@@ -177,6 +181,7 @@ export async function createTasksBatch(input: {
   engine?: TaskEngine;
   planFirst?: boolean;
   isolated?: boolean;
+  solo?: boolean;
 }): Promise<Task[]> {
   const res = await fetch(`${API_BASE}/tasks/batch`, {
     method: 'POST',
@@ -199,6 +204,8 @@ export interface PatchTaskInput {
   /** Only while the task is still 'pending' (M55). */
   planFirst?: boolean;
   isolated?: boolean;
+  /** Only while the task is still 'pending' (M59). */
+  solo?: boolean;
 }
 
 /** PATCH /api/tasks/:id */
@@ -237,24 +244,22 @@ export async function acceptTask(
   return (await res.json()) as { accepted: boolean; prUrl: string | null; publishError: string | null };
 }
 
-// --- auto pipeline preview ---
+// --- submit-time check (M59) ---
 
-export interface PlanPreview {
-  kind: 'ui' | 'backend' | 'fullstack' | 'build';
-  size: 'small' | 'medium' | 'large';
-  reason: string;
-  stages: string[];
-}
-
-/** POST /api/plan-preview — which teammates 'auto' would assign to this prompt. */
-export async function previewPlan(prompt: string, planFirst = false): Promise<PlanPreview> {
-  const res = await fetch(`${API_BASE}/plan-preview`, {
+/**
+ * POST /api/tasks/precheck — who would work on this (the scheduler's own
+ * planner, so it is the team that runs) and what the team can't do. Rules
+ * only, no model call: cheap enough to ask on every pause in typing.
+ */
+export async function precheckTask(input: TaskPrecheckRequest): Promise<TaskPrecheck> {
+  const res = await fetch(`${API_BASE}/tasks/precheck`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(planFirst ? { prompt, planFirst } : { prompt }),
+    body: JSON.stringify(input),
   });
-  if (!res.ok) throw new Error(`Failed to preview plan (HTTP ${res.status})`);
-  return (await res.json()) as PlanPreview;
+  if (!res.ok) throw new Error(await parseErrorMessage(res, `미리 점검하지 못했어요 (HTTP ${res.status})`));
+  const body = (await res.json()) as TaskPrecheck;
+  return { ...body, warnings: body.warnings ?? [] };
 }
 
 // --- workspace pick-list ---

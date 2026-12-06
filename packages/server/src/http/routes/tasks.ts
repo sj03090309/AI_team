@@ -4,9 +4,11 @@ import { z } from 'zod';
 import {
   DEFAULT_TASK_ENGINE,
   TASK_ENGINES,
+  taskPrecheckRequestSchema,
   taskStatusSchema,
   type ArtifactType,
   type DiffPayload,
+  type PrecheckWarning,
   type Task,
   type TaskEngine,
   type TaskStatus,
@@ -32,11 +34,11 @@ import {
   updateTask,
 } from '../../db/tasks.js';
 import { cancelRun } from '../../engine/cancellation.js';
-import { buildFollowUpPrompt } from '../../orchestrator/followup.js';
+import { buildFollowUpPrompt, followUpRequestOf } from '../../orchestrator/followup.js';
 import { publishRun } from '../../orchestrator/pipeline.js';
 import { cleanupWorktreePath } from '../../orchestrator/worktree.js';
-import { planTask } from '../../presets/compose.js';
 import { resolvePreset } from '../../presets/index.js';
+import { precheckRequest, previewTask } from '../../presets/precheck.js';
 import { githubEnabled } from '../../git/github.js';
 import { codexStatus } from '../../engine/codex-agent.js';
 import { claudeCodeStatus } from '../../engine/login-status.js';
@@ -85,6 +87,8 @@ const createTaskBodySchema = z.object({
   isolated: z.boolean().optional(),
   /** M55-④: stop after the planner's spec and wait for the owner's OK. */
   planFirst: z.boolean().optional(),
+  /** M59 혼자 빠르게: one engineer, nothing else. */
+  solo: z.boolean().optional(),
 });
 
 /**
@@ -118,6 +122,8 @@ const updateTaskBodySchema = z.object({
   isolated: z.boolean().optional(),
   /** Like `prompt`, only while the task is still 'pending' (M55-④) — see the PATCH handler. */
   planFirst: z.boolean().optional(),
+  /** Like `planFirst`, only while the task is still 'pending' (M59). */
+  solo: z.boolean().optional(),
 });
 
 /** Several tasks queued from one paste — see POST /api/tasks/batch. */
@@ -128,6 +134,7 @@ const batchTaskBodySchema = z.object({
   engine: z.enum(TASK_ENGINES).optional(),
   isolated: z.boolean().optional(),
   planFirst: z.boolean().optional(),
+  solo: z.boolean().optional(),
 });
 
 /**
@@ -155,17 +162,29 @@ export function hasNewerTaskInFolder(parent: Task): boolean {
  * the owner's line-comment review (M56-②): the earlier request, its files and
  * the last verdict are prepended; same folder, same engine, preset auto.
  * Callers check the status, the newer-task guard and the folder first.
+ *
+ * The new words are kept apart as `request` (M59): the team is sized on them,
+ * not on the context in front — and the submit-time check reads them too,
+ * unless the caller already checked the owner's own words (`precheck`).
  */
-export function queueFollowUpTask(parent: Task, request: string, title: string): Task {
+export function queueFollowUpTask(
+  parent: Task,
+  request: string,
+  title: string,
+  opts: { solo?: boolean; precheck?: PrecheckWarning[] } = {},
+): Task {
   const task = insertTask({
     id: randomUUID(),
     title,
     prompt: buildFollowUpPrompt(parent, request),
+    request,
     preset: 'auto',
     workspacePath: parent.workspacePath,
     parentTaskId: parent.id,
     // Continue on the same engine the earlier work was done with.
     engine: parent.engine,
+    solo: opts.solo,
+    precheck: opts.precheck ?? precheckRequest(request, { engine: parent.engine, workspacePath: parent.workspacePath }),
   });
 
   broadcast({
@@ -253,6 +272,13 @@ export function registerTaskRoutes(app: FastifyInstance): void {
       engine: parsed.data.engine,
       isolated: parsed.data.isolated,
       planFirst: parsed.data.planFirst,
+      solo: parsed.data.solo,
+      // Recorded either way (M59): the card already asked the owner, and the
+      // task's page keeps showing what was flagged.
+      precheck: precheckRequest(parsed.data.prompt, {
+        engine: parsed.data.engine,
+        workspacePath: parsed.data.workspacePath,
+      }),
     });
 
     const event: WsEvent = {
@@ -308,6 +334,8 @@ export function registerTaskRoutes(app: FastifyInstance): void {
         engine: parsed.data.engine,
         isolated: parsed.data.isolated,
         planFirst: parsed.data.planFirst,
+        solo: parsed.data.solo,
+        precheck: precheckRequest(prompt, { engine: parsed.data.engine, workspacePath: parsed.data.workspacePath }),
       }),
     );
 
@@ -348,21 +376,17 @@ export function registerTaskRoutes(app: FastifyInstance): void {
   });
 
   /**
-   * Live preview of the pipeline 'auto' would build for a given prompt, so
-   * the form can show which teammates will work on it before it's queued —
-   * automatic shouldn't mean opaque.
+   * 제출 전 점검 (M59): which teammates will work on it and what the team
+   * cannot do, for the new-task card to show while the owner is still typing.
+   * The same planner the scheduler runs (planForTask), so the preview is the
+   * team that actually runs; the warnings never block — they ask.
    */
-  app.post('/api/plan-preview', async (request, reply) => {
-    const body = request.body as { prompt?: unknown; planFirst?: unknown };
-    const prompt = typeof body?.prompt === 'string' ? body.prompt.trim() : '';
-    if (!prompt) return reply.code(400).send({ error: 'prompt is required' });
-    const plan = planTask(prompt, { planFirst: body?.planFirst === true });
-    return {
-      kind: plan.kind,
-      size: plan.size,
-      reason: plan.reason,
-      stages: plan.preset.stages.map((s) => s.stage),
-    };
+  app.post('/api/tasks/precheck', async (request, reply) => {
+    const parsed = taskPrecheckRequestSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.issues[0]?.message ?? 'Invalid request body', issues: parsed.error.issues });
+    }
+    return previewTask(parsed.data);
   });
 
   /**
@@ -559,7 +583,13 @@ export function registerTaskRoutes(app: FastifyInstance): void {
     // stored request describing something other than what the artifacts and
     // git commits actually came from. Only work that hasn't started is safe
     // to reword.
-    if (parsed.data.prompt !== undefined || parsed.data.isolated !== undefined || parsed.data.planFirst !== undefined) {
+    let rejudged: { request: string | null; precheck: PrecheckWarning[] } | undefined;
+    if (
+      parsed.data.prompt !== undefined ||
+      parsed.data.isolated !== undefined ||
+      parsed.data.planFirst !== undefined ||
+      parsed.data.solo !== undefined
+    ) {
       const existing = getTask(id);
       if (!existing) return reply.code(404).send({ error: `Task "${id}" not found` });
       if (existing.status !== 'pending') {
@@ -571,12 +601,27 @@ export function registerTaskRoutes(app: FastifyInstance): void {
               ? '아직 시작하지 않은 일만 내용을 고칠 수 있어요'
               : parsed.data.isolated !== undefined
                 ? '아직 시작하지 않은 일만 따로 떼어 할지 바꿀 수 있어요'
-                : '아직 시작하지 않은 일만 계획 확인 여부를 바꿀 수 있어요',
+                : parsed.data.solo !== undefined
+                  ? '아직 시작하지 않은 일만 혼자 빠르게 할지 바꿀 수 있어요'
+                  : '아직 시작하지 않은 일만 계획 확인 여부를 바꿀 수 있어요',
         });
+      }
+      // Reworded (M59): judge the new wording. A follow-up's edit box shows the
+      // whole prompt, context included — its own words are still the part after
+      // the "이번에 추가로" heading; with that heading gone the whole text is the request.
+      if (parsed.data.prompt !== undefined) {
+        const request = existing.request != null ? followUpRequestOf(parsed.data.prompt) : null;
+        rejudged = {
+          request,
+          precheck: precheckRequest(request ?? parsed.data.prompt, {
+            engine: existing.engine,
+            workspacePath: existing.workspacePath,
+          }),
+        };
       }
     }
 
-    const task = updateTask(id, parsed.data);
+    const task = updateTask(id, { ...parsed.data, ...rejudged });
     if (!task) {
       return reply.code(404).send({ error: `Task "${id}" not found` });
     }

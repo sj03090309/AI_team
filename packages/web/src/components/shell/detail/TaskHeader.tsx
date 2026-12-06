@@ -2,6 +2,7 @@ import { useState, type CSSProperties } from 'react';
 import type { Run, Task } from '@aiteam/shared';
 import { headline } from '../../../format';
 import { folderName, taskStatusView } from '../../journey/journeyModel';
+import { PrecheckNotice } from '../../taskQueue/PrecheckNotice';
 import { ENGINE_LABEL, STATUS_TOKEN } from '../../taskQueue/taskQueueModel';
 import { ACTION_COPY } from './actionCopy';
 import { ActionButton } from './ActionButton';
@@ -109,6 +110,11 @@ export function TaskHeader({
                   계획 먼저 확인
                 </span>
               )}
+              {task.solo && (
+                <span className="chip" title="담당 한 명만 바로 일해요. 기획·테스트·검토는 건너뛰어요.">
+                  혼자 빠르게
+                </span>
+              )}
               {pr?.url && (
                 <a
                   href={pr.url}
@@ -141,6 +147,10 @@ export function TaskHeader({
           </div>
         )}
       </div>
+
+      {/* What was flagged when it was handed over (M59) — for a scheduled task,
+          the only place the owner hears about it. */}
+      {task.precheck && task.precheck.length > 0 && <PrecheckNotice warnings={task.precheck} mode="record" />}
 
       {editing && (
         <EditPrompt

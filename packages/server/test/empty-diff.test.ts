@@ -21,7 +21,7 @@ process.env.AITEAM_TEST_FAKE_ENGINE = '1';
 process.env.AITEAM_TEST_NOOP_STAGE = 'backend';
 
 const { createRun, runPipeline, runChangedFiles } = await import('../src/orchestrator/pipeline.js');
-const { planTask } = await import('../src/presets/compose.js');
+const { composePipeline, planTask } = await import('../src/presets/compose.js');
 const { listArtifactsByRun } = await import('../src/db/artifacts.js');
 
 function initWorkspace(): string {
@@ -36,8 +36,13 @@ const PROMPT =
   'gh repo sync 블록 제거 및 -u 플래그 추가\n\nhooks/session-end.js lines 228, 232-245. gh repo sync가 pull 방향이므로 제거하고, git push에 -u 추가해 upstream tracking 설정.';
 
 test('바뀐 코드가 없으면 보안 점검은 건너뛰고, 팀장 확인은 그대로 한다', async () => {
-  const { preset } = planTask(PROMPT);
-  assert.ok(preset.stages.some((s) => s.produces === 'security-review'), '이 작업엔 보안 담당이 붙는다');
+  // M59: this exact request (file + line numbers) is now one engineer with no
+  // security pass — the planner no longer reads "session" out of a file name
+  // (see compose.test.ts). The pipeline behaviour under test needs a security
+  // and a lead stage, so the team is spelled out here.
+  assert.ok(!planTask(PROMPT).preset.stages.some((s) => s.produces === 'security-review'), '파일 이름만으로는 보안 담당이 붙지 않는다');
+  const preset = composePipeline('backend', 'medium', true);
+  assert.ok(preset.stages.some((s) => s.produces === 'security-review'));
 
   const run = createRun({ task: PROMPT, preset, tokenBudget: 200_000 });
   const result = await runPipeline({ runId: run.id, task: PROMPT, preset, workspacePath: initWorkspace() });

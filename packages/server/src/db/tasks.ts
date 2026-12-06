@@ -1,6 +1,8 @@
 import {
   DEFAULT_TASK_ENGINE,
+  PRECHECK_CODES,
   TASK_HOLD_REASONS,
+  type PrecheckWarning,
   type Task,
   type TaskEngine,
   type TaskHoldReason,
@@ -24,6 +26,9 @@ interface TaskRow {
   worktree_path: string | null;
   plan_first: number | null;
   hold_reason: string | null;
+  request: string | null;
+  solo: number | null;
+  precheck: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -43,6 +48,9 @@ function rowToTask(row: TaskRow): Task {
     engine: row.engine === 'codex' ? 'codex' : 'claude',
     isolated: row.isolated === 1,
     planFirst: row.plan_first === 1,
+    solo: row.solo === 1,
+    request: row.request ?? null,
+    precheck: parsePrecheck(row.precheck),
     // A value this build does not know (a newer version wrote it) reads as "no hold".
     holdReason: (TASK_HOLD_REASONS as readonly string[]).includes(row.hold_reason ?? '')
       ? (row.hold_reason as TaskHoldReason)
@@ -50,6 +58,28 @@ function rowToTask(row: TaskRow): Task {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
+}
+
+/** The stored warning list; anything unreadable (or a code this build doesn't know) is dropped, never thrown. */
+function parsePrecheck(raw: string | null): PrecheckWarning[] {
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (w): w is PrecheckWarning =>
+        w != null &&
+        typeof w === 'object' &&
+        (PRECHECK_CODES as readonly string[]).includes((w as PrecheckWarning).code) &&
+        typeof (w as PrecheckWarning).message === 'string',
+    );
+  } catch {
+    return [];
+  }
+}
+
+function storePrecheck(warnings: readonly PrecheckWarning[] | undefined): string | null {
+  return warnings && warnings.length > 0 ? JSON.stringify(warnings) : null;
 }
 
 export interface CreateTaskInput {
@@ -67,6 +97,12 @@ export interface CreateTaskInput {
   isolated?: boolean;
   /** M55-④: stop after the planner's spec and wait for the owner's OK. */
   planFirst?: boolean;
+  /** M59 혼자 빠르게: one engineer only. */
+  solo?: boolean;
+  /** M59: the owner's own words when `prompt` carries a follow-up's context. */
+  request?: string | null;
+  /** M59: what the submit-time check found the team cannot do. */
+  precheck?: PrecheckWarning[];
 }
 
 function nextPosition(): number {
@@ -82,8 +118,8 @@ export function insertTask(input: CreateTaskInput): Task {
   const position = nextPosition();
   getDb()
     .prepare(
-      `INSERT INTO tasks (id, title, prompt, preset, workspace_path, priority, position, status, run_id, parent_task_id, engine, isolated, plan_first, created_at, updated_at)
-       VALUES (@id, @title, @prompt, @preset, @workspacePath, @priority, @position, 'pending', NULL, @parentTaskId, @engine, @isolated, @planFirst, @createdAt, @updatedAt)`,
+      `INSERT INTO tasks (id, title, prompt, preset, workspace_path, priority, position, status, run_id, parent_task_id, engine, isolated, plan_first, solo, request, precheck, created_at, updated_at)
+       VALUES (@id, @title, @prompt, @preset, @workspacePath, @priority, @position, 'pending', NULL, @parentTaskId, @engine, @isolated, @planFirst, @solo, @request, @precheck, @createdAt, @updatedAt)`,
     )
     .run({
       id: input.id,
@@ -96,6 +132,9 @@ export function insertTask(input: CreateTaskInput): Task {
       engine: input.engine ?? DEFAULT_TASK_ENGINE,
       isolated: input.isolated ? 1 : 0,
       planFirst: input.planFirst ? 1 : 0,
+      solo: input.solo ? 1 : 0,
+      request: input.request?.trim() || null,
+      precheck: storePrecheck(input.precheck),
       position,
       createdAt: now,
       updatedAt: now,
@@ -144,6 +183,12 @@ export interface UpdateTaskInput {
   isolated?: boolean;
   /** Only changed while a task is still 'pending' — enforced in the route. */
   planFirst?: boolean;
+  /** Only changed while a task is still 'pending' — enforced in the route. */
+  solo?: boolean;
+  /** Re-derived with `prompt` when the owner rewords a pending task; null = judge `prompt` itself. */
+  request?: string | null;
+  /** Re-checked with `prompt`. */
+  precheck?: PrecheckWarning[];
 }
 
 /** Partial update — only fields present in `input` are changed. Returns undefined if the task doesn't exist. */
@@ -160,6 +205,9 @@ export function updateTask(id: string, input: UpdateTaskInput): Task | undefined
     runId: input.runId !== undefined ? input.runId : existing.runId,
     isolated: (input.isolated ?? existing.isolated ?? false) ? 1 : 0,
     planFirst: (input.planFirst ?? existing.planFirst) ? 1 : 0,
+    solo: (input.solo ?? existing.solo) ? 1 : 0,
+    request: input.request !== undefined ? input.request?.trim() || null : (existing.request ?? null),
+    precheck: input.precheck !== undefined ? storePrecheck(input.precheck) : storePrecheck(existing.precheck),
     // A hold only means something on a paused task. Any other status — cancelled,
     // retried, completed — ends it, so a stale hold can never make a task that
     // is supposed to run (or is finished) look like it is waiting for the owner.
@@ -169,7 +217,7 @@ export function updateTask(id: string, input: UpdateTaskInput): Task | undefined
 
   getDb()
     .prepare(
-      `UPDATE tasks SET title = @title, prompt = @prompt, priority = @priority, position = @position, status = @status, run_id = @runId, isolated = @isolated, plan_first = @planFirst, hold_reason = @holdReason, updated_at = @updatedAt WHERE id = @id`,
+      `UPDATE tasks SET title = @title, prompt = @prompt, priority = @priority, position = @position, status = @status, run_id = @runId, isolated = @isolated, plan_first = @planFirst, solo = @solo, request = @request, precheck = @precheck, hold_reason = @holdReason, updated_at = @updatedAt WHERE id = @id`,
     )
     .run({ id, ...next, updatedAt: new Date().toISOString() });
 

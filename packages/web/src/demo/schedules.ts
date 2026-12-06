@@ -31,7 +31,7 @@ function nextIso(rule: Pick<Schedule, 'repeat' | 'timeOfDay' | 'weekday'>, now: 
 
 function seed(now: number): Schedule[] {
   const at = iso(now - 30 * DAY);
-  const base = { preset: 'auto', planFirst: false, isolated: false, lastError: null, enabled: true, createdAt: at, updatedAt: at };
+  const base = { preset: 'auto', planFirst: false, isolated: false, solo: false, lastError: null, enabled: true, createdAt: at, updatedAt: at };
   const nightly: Schedule = {
     ...base,
     id: 'sch-demo-1',
@@ -109,6 +109,7 @@ export function createDemoSchedule(state: DemoState, now: number, body: unknown)
     engine: b.engine ?? 'codex',
     planFirst: b.planFirst ?? false,
     isolated: b.isolated ?? false,
+    solo: b.solo ?? false,
     repeat: b.repeat,
     timeOfDay: b.timeOfDay,
     weekday,
@@ -139,6 +140,7 @@ export function patchDemoSchedule(state: DemoState, now: number, id: string, bod
   if (b.engine !== undefined) s.engine = b.engine;
   if (b.planFirst !== undefined) s.planFirst = b.planFirst;
   if (b.isolated !== undefined) s.isolated = b.isolated;
+  if (b.solo !== undefined) s.solo = b.solo;
   if (b.repeat !== undefined) s.repeat = b.repeat;
   if (b.timeOfDay !== undefined) s.timeOfDay = b.timeOfDay;
   if (b.weekday !== undefined) s.weekday = b.weekday;

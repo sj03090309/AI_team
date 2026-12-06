@@ -61,6 +61,20 @@ export function buildFollowUpPrompt(parent: Task, newRequest: string): string {
     }
   }
 
-  sections.push(`## 이번에 추가로 해야 할 일\n${newRequest.trim()}`);
+  sections.push(`${FOLLOW_UP_REQUEST_HEADING}\n${newRequest.trim()}`);
   return sections.join('\n\n');
+}
+
+/** Where a follow-up prompt's new request starts — everything above it is carried-over context. */
+export const FOLLOW_UP_REQUEST_HEADING = '## 이번에 추가로 해야 할 일';
+
+/**
+ * The owner's own words in a follow-up prompt (M59): what comes after the last
+ * FOLLOW_UP_REQUEST_HEADING. Null when the heading is gone (the owner rewrote
+ * the whole thing) or nothing follows it.
+ */
+export function followUpRequestOf(prompt: string): string | null {
+  const at = prompt.lastIndexOf(`${FOLLOW_UP_REQUEST_HEADING}\n`);
+  if (at < 0) return null;
+  return prompt.slice(at + FOLLOW_UP_REQUEST_HEADING.length + 1).trim() || null;
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type MutableRefObject } from 'react';
-import { createSchedule, createTask, createTasksBatch, previewPlan, type PlanPreview } from '../../api/client';
+import type { TaskPrecheck, TaskPrecheckRequest } from '@aiteam/shared';
+import { createSchedule, createTask, createTasksBatch, precheckTask } from '../../api/client';
 import {
   DEFAULT_SCHEDULE_DRAFT,
   draftRule,
@@ -10,11 +11,13 @@ import { useScheduleTick } from '../schedules/scheduleTick';
 import { useRunStore } from '../../store/runStore';
 import { openTask } from '../../store/shellStore';
 import { EnginePicker } from './EnginePicker';
-import { AdvancedOptions, TaskOptions } from './TaskOptions';
+import { PrecheckNotice } from './PrecheckNotice';
+import { AdvancedOptions, SoloToggle, TaskOptions } from './TaskOptions';
 import { WorkspacePicker } from './WorkspacePicker';
 import {
   engineSubmitBlock,
   planHint,
+  precheckKey,
   rememberWorkspace,
   splitPromptLines,
   URGENT_PRIORITY,
@@ -104,6 +107,8 @@ export function TaskComposer({
   const [planFirst, setPlanFirst] = useState(false);
   /** ① Run in its own workspace beside other work in the same repository (M55). */
   const [isolated, setIsolated] = useState(false);
+  /** 혼자 빠르게 — one engineer, nothing else (M59). */
+  const [solo, setSolo] = useState(false);
   /** "한 줄에 하나씩" — split the text into one task per line (M15). */
   const [splitLines, setSplitLines] = useState(false);
   /** The rarely touched settings, folded away. */
@@ -127,26 +132,40 @@ export function TaskComposer({
 
   const effectivePreset = preset || 'auto';
 
-  // Live "who will work on this" preview. Automatic assignment shouldn't be a
-  // black box — the operator sees the team before queueing. Debounced because
-  // it fires on every keystroke in the prompt box.
-  const [plan, setPlan] = useState<PlanPreview | null>(null);
+  // Live "who will work on this" preview plus the submit-time check (M59),
+  // one request to the scheduler's own planner. Automatic assignment shouldn't
+  // be a black box, and "this part the team can't do" is worth hearing while
+  // the owner is still typing. Debounced because it fires on every keystroke.
+  const checkInput: TaskPrecheckRequest = {
+    prompt: prompt.trim(),
+    preset: effectivePreset,
+    planFirst,
+    solo: solo && effectivePreset === 'auto',
+    workspacePath: workspacePath.trim() || undefined,
+    engine,
+  };
+  const key = precheckKey(checkInput);
+  const [checked, setChecked] = useState<{ key: string; result: TaskPrecheck } | null>(null);
   useEffect(() => {
-    if (effectivePreset !== 'auto' || !prompt.trim()) {
-      setPlan(null);
+    if (!checkInput.prompt) {
+      setChecked(null);
       return;
     }
     let cancelled = false;
     const timer = setTimeout(() => {
-      previewPlan(prompt.trim(), planFirst)
-        .then((p) => !cancelled && setPlan(p))
-        .catch(() => !cancelled && setPlan(null));
+      precheckTask(checkInput)
+        .then((result) => !cancelled && setChecked({ key, result }))
+        .catch(() => !cancelled && setChecked(null));
     }, 350);
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [prompt, effectivePreset, planFirst]);
+    // `key` is checkInput, serialised — the object itself is new every render.
+  }, [key]);
+  const current = checked?.key === key ? checked.result : null;
+  const plan = effectivePreset === 'auto' ? current : null;
+  const warnings = current?.warnings ?? [];
 
   const engineBlock = engineSubmitBlock(checkingEngine, engines?.[engine], engineError);
 
@@ -170,6 +189,17 @@ export function TaskComposer({
     setError(null);
     setDoneNote(null);
     try {
+      // The check has to have been seen for exactly this card (M59). Typed and
+      // sent before the debounced check came back: ask now, and if the team
+      // can't do part of it, stop here — the card now asks, and the next press
+      // (그래도 맡기기) hands it over. Never blocks beyond that: a failed check
+      // lets the task through.
+      if (checked?.key !== key) {
+        const fresh = await precheckTask(checkInput).catch(() => null);
+        if (fresh) setChecked({ key, result: fresh });
+        if (fresh && fresh.warnings.length > 0) return;
+      }
+
       // 예약: 지금 큐에 넣지 않고, 정해진 시각에 서버가 넣도록 예약만 만든다 (M56-⑧).
       if (scheduling) {
         const rule = draftRule(schedule);
@@ -189,6 +219,7 @@ export function TaskComposer({
           engine,
           planFirst: planFirst || undefined,
           isolated: isolated || undefined,
+          solo: checkInput.solo || undefined,
           repeat: rule.repeat,
           timeOfDay: rule.timeOfDay,
           weekday: rule.weekday ?? null,
@@ -200,6 +231,7 @@ export function TaskComposer({
         setUrgent(false);
         setPlanFirst(false);
         setIsolated(false);
+        setSolo(false);
         setSchedule({ ...schedule, when: 'now' });
         bumpSchedules();
         return;
@@ -220,6 +252,7 @@ export function TaskComposer({
           engine,
           planFirst: planFirst || undefined,
           isolated: isolated || undefined,
+          solo: checkInput.solo || undefined,
         };
         const created = await createTasksBatch(batch);
         rememberWorkspace(workspacePath.trim());
@@ -228,6 +261,7 @@ export function TaskComposer({
         setUrgent(false);
         setPlanFirst(false);
         setIsolated(false);
+        setSolo(false);
         await loadTasks();
         setDoneNote(`${created.length}개의 일을 줄마다 따로 맡겼어요. 왼쪽 목록에서 볼 수 있어요.`);
         return;
@@ -242,6 +276,7 @@ export function TaskComposer({
         engine,
         planFirst: planFirst || undefined,
         isolated: isolated || undefined,
+        solo: checkInput.solo || undefined,
       });
       // Keep the folder selected — queueing several tasks against one project
       // is the normal case, and re-picking it every time is the annoyance
@@ -291,22 +326,34 @@ export function TaskComposer({
           }}
           disabled={submitting}
         />
-        {/* Who picks this up shouldn't be a black box — say it in a sentence, but
-            only once there is something to say it about. */}
-        {hasText && (
-          <p
-            className="flex min-w-0 items-start gap-2 text-[13px] leading-relaxed"
-            style={{ color: plan || effectivePreset !== 'auto' ? 'var(--text-2)' : 'var(--text-3)' }}
-          >
-            <span aria-hidden="true" style={{ opacity: 0.65 }}>
-              {splitLines ? '≡' : '›'}
-            </span>
-            <span className="min-w-0 break-words">
-              {planHint({ splitLines, lineCount, preset: effectivePreset, plan, engine })}
-              {!splitLines && lineCount > 1 && ' 줄이 여러 개예요 — 자세한 설정에서 “한 줄에 하나씩”을 켜면 줄마다 따로 맡겨요.'}
-            </span>
-          </p>
-        )}
+        {/* Who picks this up shouldn't be a black box — say it in a sentence,
+            once there is something to say it about. 혼자 빠르게 sits right
+            beside it, since it is that sentence it changes (M59). */}
+        <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+          <div className="flex min-w-0 flex-1 basis-[240px] flex-col gap-1">
+            {hasText && (
+              <p
+                className="flex min-w-0 items-start gap-2 text-[13px] leading-relaxed"
+                style={{ color: plan || effectivePreset !== 'auto' ? 'var(--text-2)' : 'var(--text-3)' }}
+              >
+                <span aria-hidden="true" style={{ opacity: 0.65 }}>
+                  {splitLines ? '≡' : '›'}
+                </span>
+                <span className="min-w-0 break-words">
+                  {planHint({ splitLines, lineCount, preset: effectivePreset, plan, engine })}
+                  {!splitLines && lineCount > 1 && ' 줄이 여러 개예요 — 자세한 설정에서 “한 줄에 하나씩”을 켜면 줄마다 따로 맡겨요.'}
+                </span>
+              </p>
+            )}
+            {hasText && plan?.reason && !splitLines && (
+              <p className="break-words pl-[18px] text-[13px] leading-relaxed" style={{ color: 'var(--text-3)' }}>
+                {plan.reason}
+              </p>
+            )}
+          </div>
+          <SoloToggle solo={solo} setSolo={setSolo} preset={effectivePreset} disabled={submitting} />
+        </div>
+        {hasText && <PrecheckNotice warnings={warnings} mode="ask" />}
       </div>
 
       <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,320px),1fr))] gap-5">
@@ -334,6 +381,7 @@ export function TaskComposer({
       <TaskOptions
         planFirst={planFirst}
         setPlanFirst={setPlanFirst}
+        solo={checkInput.solo === true}
         isolated={isolated}
         setIsolated={setIsolated}
         schedule={schedule}
@@ -409,7 +457,11 @@ export function TaskComposer({
           disabled={submitDisabled}
           title={engines?.[engine]?.ready ? undefined : '선택한 AI의 로그인을 먼저 확인해 주세요'}
         >
-          {submitting ? (scheduling ? '예약하는 중…' : '맡기는 중…') : scheduling ? '예약하기' : '맡기기'}
+          {submitting
+            ? scheduling
+              ? '예약하는 중…'
+              : '맡기는 중…'
+            : `${hasText && warnings.length > 0 ? '그래도 ' : ''}${scheduling ? '예약하기' : '맡기기'}`}
         </button>
       </div>
     </div>

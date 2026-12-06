@@ -1,4 +1,6 @@
 import type { MissionPreset, StageDefinition } from './feature-dev.js';
+import { resolvePreset } from './index.js';
+import { findCodeRefs, isPinpointRequest, layersOfFiles, stripCodeRefs } from './signals.js';
 
 /**
  * What the task is about — decides WHICH specialists are involved.
@@ -19,7 +21,10 @@ export interface TaskPlan {
   kind: TaskKind;
   size: TaskSize;
   preset: MissionPreset;
-  /** Human-readable reason, surfaced in the UI so the choice isn't a black box. */
+  /**
+   * Why this team, in one plain sentence for the owner (M59) — surfaced in
+   * the UI so the choice isn't a black box.
+   */
   reason: string;
 }
 
@@ -79,7 +84,9 @@ const SECURITY_HINT =
  * but exactly the code nobody should ship unreviewed — gets a real look.
  */
 export function needsSecurityReview(prompt: string, size: TaskSize): boolean {
-  return size === 'large' || SECURITY_HINT.test(prompt);
+  // Names are not the request (M59): a file called session-end.js or a
+  // public/ folder says nothing about what the change does.
+  return size === 'large' || SECURITY_HINT.test(stripCodeRefs(prompt));
 }
 
 /** Work that is genuinely architecture-sized regardless of how briefly it's phrased. */
@@ -91,40 +98,72 @@ const SMALL_HINT =
 
 /** Classifies what kind of work the prompt describes. */
 export function classifyKind(prompt: string): TaskKind {
-  if (isBuildTask(prompt) && !APP_HINT.test(prompt)) return 'build';
+  if (isBuildTask(prompt) && !APP_HINT.test(stripCodeRefs(prompt))) return 'build';
+
+  const plain = stripCodeRefs(prompt);
+  const weakHits = plain.match(BACKEND_WEAK)?.length ?? 0;
+  const backendWords = BACKEND_STRONG.test(plain) || weakHits >= 2;
+
+  // Named files say which side of the app the work is on more reliably than
+  // any keyword (M59): "Header.tsx 12행" is screen work even when the sentence
+  // around it mentions the dashboard.
+  const layers = layersOfFiles(findCodeRefs(prompt).files);
+  if (layers) {
+    const ui = layers.ui || UI_HINT.test(plain);
+    const backend = layers.backend || backendWords;
+    if (ui && backend) return 'fullstack';
+    return ui ? 'ui' : 'backend';
+  }
 
   // "캘린더 웹사이트를 만들어줘" names neither layer explicitly but obviously
   // needs both — an app-shaped ask is fullstack regardless of keywords.
-  if (APP_HINT.test(prompt)) return 'fullstack';
+  if (APP_HINT.test(plain)) return 'fullstack';
 
-  const ui = UI_HINT.test(prompt);
-  const weakHits = prompt.match(BACKEND_WEAK)?.length ?? 0;
-  const backend = BACKEND_STRONG.test(prompt) || weakHits >= 2;
-
-  if (ui && backend) return 'fullstack';
+  const ui = UI_HINT.test(plain);
+  if (ui && backendWords) return 'fullstack';
   if (ui) return 'ui';
-  if (backend || weakHits > 0) return 'backend';
   return 'backend';
 }
 
-/** Deliverables that are inherently multi-file, so never a one-engineer job. */
-const MULTIFILE_DELIVERABLE = /플러그인|plugin|익스텐션|extension|라이브러리|library|\bcli\b|패키지를 만들|npm 패키지/i;
+/**
+ * Deliverables that are inherently multi-file, so never a one-engineer job —
+ * but only when the request MAKES one. Mentioning an existing plugin ("…플러그인
+ * 연결해서 커밋해줘") is not building one; that wording alone used to send a
+ * 78-character follow-up through the seven-stage pipeline (M59).
+ */
+const DELIVERABLE_NOUN = String.raw`(?:플러그인|플러그\s?인|익스텐션|확장\s?프로그램|라이브러리|\bcli\b|npm\s?패키지|패키지)`;
+const MULTIFILE_DELIVERABLE = new RegExp(
+  [
+    String.raw`${DELIVERABLE_NOUN}(?:\s*(?:도구|툴|tool))?(?:\s|을|를|도|으로|로|하나|한\s?개|새로|새)*(?:만들|개발|구현|작성|생성|제작)`,
+    String.raw`(?:새|새로운)\s*${DELIVERABLE_NOUN}`,
+    String.raw`\b(?:create|build|make|write|implement|develop)\s+(?:(?:a|an|the|new|my|our|small|simple)\s+){0,3}(?:[\w-]+\s+)?(?:plugin|extension|library|cli|package)\b`,
+  ].join('|'),
+  'i',
+);
+
+/** Why a request got its size — turned into the owner-facing reason. */
+type SizeWhy = 'tiny' | 'architecture' | 'deliverable' | 'pinpoint' | 'app' | 'long' | 'short' | 'medium';
+
+function sizeOf(prompt: string): { size: TaskSize; why: SizeWhy } {
+  // Keyword checks read the request with file/function names taken out (M59).
+  const plain = stripCodeRefs(prompt);
+  if (SMALL_HINT.test(plain) && prompt.length < 160) return { size: 'small', why: 'tiny' };
+  if (LARGE_HINT.test(plain)) return { size: 'large', why: 'architecture' };
+  // A plugin/library/CLI means manifest + code + commands + tests even when
+  // phrased in one line — it must get the full team, not a lone engineer.
+  if (MULTIFILE_DELIVERABLE.test(plain)) return { size: 'large', why: 'deliverable' };
+  // The owner named the exact place (a file, a line, a function): one
+  // engineer goes straight there, however long the description (M59).
+  if (prompt.length <= 600 && isPinpointRequest(prompt)) return { size: 'small', why: 'pinpoint' };
+  if (APP_HINT.test(plain)) return { size: 'large', why: 'app' };
+  if (prompt.length > 600) return { size: 'large', why: 'long' };
+  if (prompt.length < 120) return { size: 'small', why: 'short' };
+  return { size: 'medium', why: 'medium' };
+}
 
 /** Estimates how much work the prompt implies. */
 export function classifySize(prompt: string): TaskSize {
-  if (SMALL_HINT.test(prompt) && prompt.length < 160) return 'small';
-  // A plugin/library/CLI means manifest + code + commands + tests even when
-  // phrased in one line — it must get the full team, not a lone engineer.
-  if (
-    LARGE_HINT.test(prompt) ||
-    APP_HINT.test(prompt) ||
-    MULTIFILE_DELIVERABLE.test(prompt) ||
-    prompt.length > 600
-  ) {
-    return 'large';
-  }
-  if (prompt.length < 120) return 'small';
-  return 'medium';
+  return sizeOf(prompt).size;
 }
 
 /* ----------------------------- stage builders ---------------------------- */
@@ -302,32 +341,120 @@ export function composePipeline(
   return { name: `auto-backend-${size}`, stages };
 }
 
-const KIND_KO: Record<TaskKind, string> = {
-  ui: 'UI 작업',
-  backend: '기능 개발',
-  fullstack: '풀스택 (백엔드+UI)',
-  build: '빌드/설정',
-};
-const SIZE_KO: Record<TaskSize, string> = {
-  small: 'small',
-  medium: '보통',
-  large: '큰 작업',
+/**
+ * 혼자 빠르게 (M59): the owner's own call that this job needs one engineer and
+ * nothing else — no planner, tests, review or security pass. With 계획 먼저
+ * on as well, the planner stays (the plan gate needs a plan to stop after)
+ * and still nothing comes after the engineer.
+ */
+export function composeSolo(kind: TaskKind, size: TaskSize, planFirst = false): MissionPreset {
+  const consumes: StageDefinition['consumes'] = planFirst ? ['plan'] : [];
+  // Room to work in proportion to the job: the owner may well pick this for
+  // something the sizer calls medium or large.
+  const turns = size === 'small' ? 24 : size === 'medium' ? 30 : 34;
+  const engineer =
+    kind === 'build' ? devops(consumes, 30) : kind === 'ui' ? frontend(consumes, turns) : backend(consumes, turns);
+  const lane = kind === 'build' ? 'build' : kind === 'ui' ? 'ui' : 'backend';
+  return {
+    name: `auto-${lane}-solo${planFirst ? '-plan' : ''}`,
+    stages: planFirst ? [pm(12), engineer] : [engineer],
+  };
+}
+
+const SIZE_REASON: Record<SizeWhy, string> = {
+  tiny: '오타·문구처럼 아주 작은 손질이라 한 명이 바로 해요.',
+  short: '짧고 간단한 일이라 한 명이 바로 해요.',
+  pinpoint: '고칠 곳(파일·줄·함수)을 콕 집어 주셔서 한 명이 바로 해요.',
+  medium: '보통 크기의 일이라 계획, 만들기, 검토 순서로 해요.',
+  architecture: '구조를 크게 바꾸는 일이라 팀 전체가 붙어요.',
+  deliverable: '플러그인·라이브러리처럼 새로 만드는 일이라 팀 전체가 붙어요.',
+  app: '사이트·앱처럼 화면과 기능이 다 필요한 일이라 팀 전체가 붙어요.',
+  long: '요청이 길고 할 일이 많아서 팀 전체가 붙어요.',
 };
 
+export interface PlanOptions {
+  /** M55-④ 계획 먼저: stop after the plan for the owner's OK. */
+  planFirst?: boolean;
+  /** M59 혼자 빠르게: one engineer only (plus the planner when planFirst is on). */
+  solo?: boolean;
+  /**
+   * M59: the text judged is only the owner's new words of a longer prompt (a
+   * follow-up carries the earlier request, files and review) — said in the
+   * reason so the owner knows the earlier context did not count.
+   */
+  followUp?: boolean;
+}
+
+/** What 혼자 빠르게 does, in the owner's words — also shown next to the switch. */
+export const SOLO_REASON = '혼자 빠르게를 켜서 한 명만 일해요. 기획·테스트·검토는 건너뛰어요.';
+export const SOLO_WITH_PLAN_REASON =
+  '혼자 빠르게와 계획 먼저 확인을 같이 켜서, 기획자가 계획을 보여드리고 괜찮다고 하시면 한 명이 바로 만들어요. 테스트·검토는 건너뛰어요.';
+
 /**
- * Classifies a task and builds its pipeline in one call.
+ * Classifies a request and builds its pipeline in one call.
+ *
+ * `request` is what the owner asked for in their own words — for a follow-up,
+ * the new request alone, never the context prepended to it (M59): a
+ * 78-character "…커밋해줘" used to be judged on its long preamble and got the
+ * whole team.
  *
  * `planFirst` (M55-④): the owner asked to read a plan before any code is
  * written, so a job that would otherwise go straight to one engineer is sized
  * up to 'medium' — the smallest shape with a planner. Without this the plan
  * gate has no plan stage to stop after and the option silently does nothing.
  */
-export function planTask(prompt: string, opts: { planFirst?: boolean } = {}): TaskPlan {
-  const kind = classifyKind(prompt);
-  const classified = classifySize(prompt);
-  const size: TaskSize = opts.planFirst && classified === 'small' ? 'medium' : classified;
-  const preset = composePipeline(kind, size, needsSecurityReview(prompt, size));
-  const who = preset.stages.map((s) => s.stage).join(' → ');
-  const sizeLabel = size === 'small' ? '작은 작업' : SIZE_KO[size];
-  return { kind, size, preset, reason: `${KIND_KO[kind]} · ${sizeLabel} → ${who}` };
+export function planTask(request: string, opts: PlanOptions = {}): TaskPlan {
+  const kind = classifyKind(request);
+  const { size: classified, why } = sizeOf(request);
+  const lead = opts.followUp ? '이어서 하는 일이라 새로 적은 요청만 보고 정했어요. ' : '';
+
+  if (opts.solo) {
+    const preset = composeSolo(kind, classified, opts.planFirst === true);
+    return { kind, size: classified, preset, reason: lead + (opts.planFirst ? SOLO_WITH_PLAN_REASON : SOLO_REASON) };
+  }
+
+  const bumped = opts.planFirst === true && classified === 'small';
+  const size: TaskSize = bumped ? 'medium' : classified;
+  const withSecurity = needsSecurityReview(request, size);
+  const preset = composePipeline(kind, size, withSecurity);
+  const main = bumped
+    ? '계획 먼저 확인을 켜서 기획자가 먼저 계획을 세우고, 만든 뒤 팀장이 검토해요.'
+    : kind === 'build' && size === 'small'
+      ? '빌드·설정을 고치는 작은 일이라 환경 담당이 바로 해요.'
+      : SIZE_REASON[why];
+  const securityNote = withSecurity && size !== 'large' ? ' 로그인·결제처럼 조심할 내용이 있어 보안 점검도 붙여요.' : '';
+  return { kind, size, preset, reason: lead + main + securityNote };
+}
+
+/** What the planner needs to know about a task. */
+export interface PlannableTask {
+  prompt: string;
+  /** The owner's own words when `prompt` carries more (a follow-up's context). */
+  request?: string | null;
+  preset: string;
+  planFirst?: boolean;
+  solo?: boolean;
+}
+
+/**
+ * The plan for an 'auto' task — THE one place a task's team is decided (M59).
+ * The scheduler, the stage list on screen and the composer's preview all come
+ * through here, so what the owner is shown is what actually runs.
+ */
+export function planForTask(task: PlannableTask): TaskPlan {
+  const own = task.request?.trim();
+  return planTask(own || task.prompt, {
+    planFirst: task.planFirst === true,
+    solo: task.solo === true,
+    followUp: Boolean(own),
+  });
+}
+
+/**
+ * The pipeline a task runs: composed for 'auto', looked up for a named preset
+ * (which the owner picked on purpose, so 혼자 빠르게 does not change it).
+ * Undefined when a named preset no longer exists.
+ */
+export function presetForTask(task: PlannableTask): MissionPreset | undefined {
+  return task.preset === 'auto' ? planForTask(task).preset : resolvePreset(task.preset);
 }

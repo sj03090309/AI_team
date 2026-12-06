@@ -103,7 +103,14 @@ CREATE TABLE IF NOT EXISTS tasks (
   -- plan_note는 승인/수정 요청에 붙인 말로, 다음에 실제로 도는 단계의 프롬프트에 한 번만 들어간다.
   plan_first INTEGER NOT NULL DEFAULT 0,
   hold_reason TEXT,
-  plan_note TEXT
+  plan_note TEXT,
+  -- M59 작업 판정: request는 오너가 이번에 새로 쓴 요청(이어서 작업은 prompt에
+  -- 이전 맥락이 붙으므로 크기·담당·모델 판정은 이것만 본다, NULL = prompt 그대로),
+  -- solo는 '혼자 빠르게'(담당 한 명만), precheck는 맡길 때 찾은 "팀이 못 하는 일"
+  -- 경고 목록(JSON 배열, 없으면 NULL).
+  request TEXT,
+  solo INTEGER NOT NULL DEFAULT 0,
+  precheck TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
@@ -244,6 +251,8 @@ CREATE TABLE IF NOT EXISTS schedules (
   engine TEXT NOT NULL,
   plan_first INTEGER NOT NULL DEFAULT 0,
   isolated INTEGER NOT NULL DEFAULT 0,
+  -- M59 혼자 빠르게: 예약이 넣는 작업마다 그대로 붙는다.
+  solo INTEGER NOT NULL DEFAULT 0,
   repeat TEXT NOT NULL CHECK (repeat IN ('once', 'daily', 'weekly')),
   time_of_day TEXT NOT NULL,
   weekday INTEGER,

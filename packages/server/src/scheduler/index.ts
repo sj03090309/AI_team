@@ -19,8 +19,7 @@ import { pickRoleToStudy, studyRole } from '../study/index.js';
 import { scoutForIdeas } from '../scout/index.js';
 import { createRun, runPipeline, type RunPipelineResult } from '../orchestrator/pipeline.js';
 import { ensureTaskWorktree } from '../orchestrator/worktree.js';
-import { planTask } from '../presets/compose.js';
-import { resolvePreset } from '../presets/index.js';
+import { presetForTask } from '../presets/compose.js';
 import { broadcast } from '../ws/hub.js';
 
 const POLL_INTERVAL_MS = 5_000;
@@ -452,9 +451,10 @@ function haltAuth(engine: TaskEngine, taskId: string | null, runId: string | nul
 }
 
 async function runTask(task: Task, cwd?: string, note?: string): Promise<void> {
-  // 'auto' composes a pipeline from the task text. Deterministic for a given
-  // prompt, so a resumed task rebuilds the identical stage list.
-  const preset = task.preset === 'auto' ? planTask(task.prompt, { planFirst: task.planFirst === true }).preset : resolvePreset(task.preset);
+  // 'auto' composes a pipeline from the owner's request (M59: a follow-up's
+  // new words, not its carried-over context). Deterministic for a given task,
+  // so a resumed task rebuilds the identical stage list.
+  const preset = presetForTask(task);
   if (!preset) {
     console.error(`[scheduler] task ${task.id} references unknown preset "${task.preset}"`);
     updateTask(task.id, { status: 'failed' });
@@ -486,6 +486,7 @@ async function runTask(task: Task, cwd?: string, note?: string): Promise<void> {
   const result = await runPipeline({
     runId,
     task: task.prompt,
+    request: task.request ?? undefined,
     preset,
     workspacePath: task.workspacePath,
     cwd,

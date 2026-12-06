@@ -1,3 +1,5 @@
+import type { PrecheckWarning } from '@aiteam/shared';
+
 /**
  * A rough guess at which teammates a request needs — the demo's stand-in for
  * the real planner behind "누가 맡을지 미리 보기". Keyword based, on purpose.
@@ -37,12 +39,25 @@ function stagesFor(kind: PlanKind, size: PlanSize): string[] {
   return ['pm', 'designer', 'backend', 'qa', 'techlead'];
 }
 
-export function planFor(prompt: string): PlanGuess {
+export function planFor(prompt: string, opts: { solo?: boolean; planFirst?: boolean } = {}): PlanGuess {
   const text = prompt.trim();
   const ui = UI_WORDS.test(text);
   const backend = BACKEND_WORDS.test(text);
   const kind: PlanKind = ui && backend ? 'fullstack' : ui ? 'ui' : 'backend';
   const size: PlanSize = text.length < 25 ? 'small' : text.length < 60 ? 'medium' : 'large';
+  // 혼자 빠르게 (M59): one engineer — after a planner only when 계획 먼저 is on too.
+  if (opts.solo) {
+    const engineer = kind === 'ui' ? 'frontend' : 'backend';
+    return {
+      kind,
+      size,
+      reason: opts.planFirst
+        ? '혼자 빠르게와 계획 먼저 확인을 같이 켜서, 기획자가 계획을 보여드리고 괜찮다고 하시면 한 명이 바로 만들어요.'
+        : '혼자 빠르게를 켜서 한 명만 일해요. 기획·테스트·검토는 건너뛰어요.',
+      stages: opts.planFirst ? ['pm', engineer] : [engineer],
+      preset: `auto-${kind === 'ui' ? 'ui' : 'backend'}-solo${opts.planFirst ? '-plan' : ''}`,
+    };
+  }
   return {
     kind,
     size,
@@ -50,4 +65,14 @@ export function planFor(prompt: string): PlanGuess {
     stages: stagesFor(kind, size),
     preset: `auto-${kind}-${size}`,
   };
+}
+
+/**
+ * The demo's take on the submit-time check (M59): only the case people try
+ * first — "push까지 해줘" — since the real rules live on the server.
+ */
+export function demoWarnings(prompt: string): PrecheckWarning[] {
+  return /\bgit\s+push\b|(?<![\w.-])(?:푸시|push)(?![\w-])(?!\s*(?:알림|notification))/i.test(prompt)
+    ? [{ code: 'push', message: '팀은 커밋까지만 하고 push(깃허브에 올리기)는 못 해요. 끝난 뒤 직접 올려 주세요.' }]
+    : [];
 }
