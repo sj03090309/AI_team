@@ -76,6 +76,8 @@ const GET_ENDPOINTS: Array<{ shape: string; urls: string[] }> = [
   { shape: '/runs/${runId}/steer', urls: [`/api/runs/${RUN}/steer`] },
   { shape: '/forecast', urls: ['/api/forecast'] },
   { shape: '/runs/${runId}/stages', urls: [`/api/runs/${RUN}/stages`, `/api/runs/${IDS.failedRun}/stages`] },
+  { shape: '/workspace-settings?path=${encodeURIComponent(path)}', urls: ['/api/workspace-settings?path=%2Fdemo%2Ftodo-app'] },
+  { shape: '/runs/${encodeURIComponent(runId)}/captures', urls: [`/api/runs/${RUN}/captures`] },
 ];
 
 describe('demo: GET endpoints', () => {

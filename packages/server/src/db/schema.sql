@@ -213,3 +213,15 @@ CREATE TABLE IF NOT EXISTS run_commits (
 );
 
 CREATE INDEX IF NOT EXISTS idx_run_commits_run ON run_commits(run_id, id);
+
+-- M56 ⑨ 폴더별 준비 설정: 오너가 폴더마다 정해 두는 준비 명령, 테스트 명령,
+-- 규칙, 미리보기(⑥ 화면 캡처용). 빈 문자열 = 설정 안 함.
+CREATE TABLE IF NOT EXISTS workspace_settings (
+  workspace_path TEXT PRIMARY KEY,
+  setup_command TEXT NOT NULL DEFAULT '',
+  test_command TEXT NOT NULL DEFAULT '',
+  rules TEXT NOT NULL DEFAULT '',
+  preview_command TEXT NOT NULL DEFAULT '',
+  preview_url TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL
+);

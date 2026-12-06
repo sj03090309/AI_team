@@ -8,6 +8,7 @@ import { registerStageRoutes } from './routes/stages.js';
 import { registerStatusRoutes } from './routes/status.js';
 import { registerTaskRoutes } from './routes/tasks.js';
 import { registerWorkspaceRoutes } from './routes/workspaces.js';
+import { registerWorkspaceSettingsRoutes } from './routes/workspace-settings.js';
 
 /**
  * Registers all HTTP routes on the given fastify instance.
@@ -33,4 +34,5 @@ export function registerHttpRoutes(app: FastifyInstance): void {
   registerAssistantRoutes(app);
   registerStatusRoutes(app);
   registerForecastRoutes(app);
+  registerWorkspaceSettingsRoutes(app);
 }
