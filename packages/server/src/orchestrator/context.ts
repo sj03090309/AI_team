@@ -1,4 +1,4 @@
-import type { ArtifactType, DiffPayload, PlanPayload, ReviewPayload } from '@aiteam/shared';
+import type { ArtifactType, DiffPayload } from '@aiteam/shared';
 
 /**
  * A parent artifact handed to an agent as context. This is the ONLY form of

@@ -200,6 +200,32 @@ async function fromLobsters(): Promise<ScoutItem[]> {
 /** Total items handed to the model. Enough to see a pattern, small enough to send. */
 const MAX_ITEMS = 36;
 
+export interface HarvestResult {
+  items: ScoutItem[];
+  /** One short line per source that failed, e.g. "github: fetch failed (ENOTFOUND)". */
+  failures: string[];
+  /**
+   * Every source failed. Almost always this machine being offline (asleep, or
+   * just woken and the network not back yet) rather than three sites going
+   * down at once — the caller retries later instead of treating it as a round.
+   */
+  allFailed: boolean;
+}
+
+/**
+ * A fetch error in one line. Node's `fetch failed` hides the real reason in
+ * `cause` (ENOTFOUND, ECONNREFUSED, …), which is the part worth logging.
+ */
+export function describeFetchError(err: unknown): string {
+  if (!(err instanceof Error)) return String(err);
+  const cause = (err as { cause?: unknown }).cause;
+  const code =
+    cause && typeof cause === 'object' && 'code' in cause && typeof cause.code === 'string'
+      ? cause.code
+      : null;
+  return code ? `${err.message} (${code})` : err.message;
+}
+
 /**
  * Reads every source, tolerating the ones that fail.
  *
@@ -213,24 +239,38 @@ const MAX_ITEMS = 36;
  * GitHub in every slot and silently deleted the other two, which is the entire
  * reason for having three. Ranking happens *within* a source, where the
  * numbers mean the same thing.
+ *
+ * Logs nothing itself: when the machine is offline all three fail together,
+ * and three identical lines per attempt was most of the scout's log output.
+ * The caller decides what is worth one line.
  */
-export async function harvest(): Promise<ScoutItem[]> {
-  const results = await Promise.allSettled([fromGithub(), fromHackerNews(), fromLobsters()]);
+export async function harvest(): Promise<HarvestResult> {
+  const sources = [
+    ['github', fromGithub],
+    ['hackernews', fromHackerNews],
+    ['lobsters', fromLobsters],
+  ] as const;
+  const results = await Promise.allSettled(sources.map(([, read]) => read()));
   const perSource = Math.ceil(MAX_ITEMS / results.length);
   const items: ScoutItem[] = [];
+  const failures: string[] = [];
 
-  for (const r of results) {
+  results.forEach((r, i) => {
     if (r.status === 'rejected') {
-      console.warn(`[scout] 출처 하나를 못 읽었어요: ${r.reason}`);
-      continue;
+      failures.push(`${sources[i][0]}: ${describeFetchError(r.reason)}`);
+      return;
     }
     items.push(
       ...r.value
-        .filter((i) => i.title.length > 0)
+        .filter((it) => it.title.length > 0)
         .sort((a, b) => b.score - a.score)
         .slice(0, perSource),
     );
-  }
+  });
 
-  return items.slice(0, MAX_ITEMS);
+  return {
+    items: items.slice(0, MAX_ITEMS),
+    failures,
+    allFailed: failures.length === sources.length,
+  };
 }

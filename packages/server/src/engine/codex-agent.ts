@@ -258,7 +258,7 @@ export async function runCodexStage(
 
   const ac = new AbortController();
   registerSession(runId, async () => ac.abort());
-  const timeoutMs = stageTimeoutMs();
+  const timeoutMs = params.timeoutMs ?? stageTimeoutMs();
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;

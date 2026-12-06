@@ -148,6 +148,10 @@ export async function studyRole(role: string): Promise<StudyResult | null> {
     // Studies are not runs, so there is no run row to cancel against; a fresh
     // id per study keeps the cancellation registry lookup well-defined.
     runId: `study:${role}:${Date.now()}`,
+    // The scheduler only starts a study when Claude's window is open (see
+    // scheduler/index.ts) — so it must also run there, not on the default
+    // task engine.
+    engine: 'claude',
   });
 
   // Book the spend against the rate-limit window even though there is no run
@@ -158,7 +162,7 @@ export async function studyRole(role: string): Promise<StudyResult | null> {
     result.usage.outputTokens +
     result.usage.cacheReadTokens +
     result.usage.cacheWriteTokens;
-  if (spent > 0) incrementWindowTokens(spent);
+  if (spent > 0) incrementWindowTokens(spent, 'claude');
 
   if (result.isError || result.cancelled) return null;
 

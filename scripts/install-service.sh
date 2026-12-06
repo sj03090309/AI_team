@@ -54,8 +54,11 @@ cat > "$PLIST" <<PLIST_EOF
 <plist version="1.0">
 <dict>
   <key>Label</key><string>$LABEL</string>
+  <!-- service-run.sh: 시작할 때 service.log가 5MB를 넘으면 service.log.1로 넘기고 실행합니다. -->
   <key>ProgramArguments</key>
   <array>
+    <string>/bin/bash</string>
+    <string>$ROOT/scripts/service-run.sh</string>
     <string>$PNPM</string>
     <string>--filter</string>
     <string>@aiteam/server</string>

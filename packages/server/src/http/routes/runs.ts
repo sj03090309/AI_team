@@ -1,0 +1,171 @@
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import type { WsEvent } from '@aiteam/shared';
+import { config, getGithubToken } from '../../config.js';
+import { listArtifactsByRun } from '../../db/artifacts.js';
+import { listLedgerByRun } from '../../db/ledger.js';
+import { findActiveRun, getRun, markRunPrMerged, updateRunStatus } from '../../db/runs.js';
+import { getTaskByRunId } from '../../db/tasks.js';
+import { createRun, runPipeline } from '../../orchestrator/pipeline.js';
+import { featureDevPreset } from '../../presets/feature-dev.js';
+import { listPresets, resolvePreset } from '../../presets/index.js';
+import { deleteBranch, isPullRequestMerged, mergePullRequest, parseOrigin } from '../../git/github.js';
+import { broadcast } from '../../ws/hub.js';
+
+const createRunBodySchema = z.object({
+  task: z.string().min(1, 'task is required'),
+  preset: z.string().optional(),
+  tokenBudget: z.number().positive().optional(),
+  // No costBudgetUsd: dollar-budget halting was removed in M6 (this runs on a
+  // subscription, so there is no per-token charge to cap) and the column only
+  // survives because it is NOT NULL — see orchestrator/pipeline.createRun.
+  // Accepting the field here advertised a knob that silently did nothing.
+});
+
+export function registerRunRoutes(app: FastifyInstance): void {
+  app.get('/api/presets', async () => {
+    return {
+      presets: listPresets().map((preset) => ({
+        name: preset.name,
+        stages: preset.stages.map((stage) => ({
+          stage: stage.stage,
+          consumes: stage.consumes,
+          produces: stage.produces,
+        })),
+      })),
+    };
+  });
+
+  app.post('/api/runs', async (request, reply) => {
+    const parsed = createRunBodySchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'Invalid request body', issues: parsed.error.issues });
+    }
+
+    const { task, tokenBudget } = parsed.data;
+    const presetName = parsed.data.preset ?? featureDevPreset.name;
+    const preset = resolvePreset(presetName);
+    if (!preset) {
+      return reply.code(400).send({ error: `Unknown preset "${presetName}"` });
+    }
+
+    const activeRun = findActiveRun();
+    if (activeRun) {
+      return reply.code(409).send({
+        error: 'A run is already in progress',
+        runId: activeRun.id,
+        status: activeRun.status,
+      });
+    }
+
+    // Create the run row synchronously (better-sqlite3 has no async gap) so
+    // we can return its id immediately, then start the pipeline in the
+    // background — do NOT await it here.
+    const run = createRun({ task, preset, tokenBudget });
+
+    // This direct-trigger path still targets the single configured
+    // workspace (config.workspacePath) — task-queue runs (POST /api/tasks)
+    // instead pin their own workspace_path per task, see scheduler/index.ts.
+    void runPipeline({
+      runId: run.id,
+      task,
+      preset,
+      workspacePath: config.workspacePath,
+      onEvent: broadcast,
+    }).catch((err: unknown) => {
+      // Safety net: runPipeline already handles expected failures internally
+      // (parse failure, budget halt) by updating run status and emitting an
+      // event. This only fires on a genuinely unexpected throw, so the
+      // server never crashes and the run never gets stuck in 'running'.
+      app.log.error(err, `runPipeline threw unexpectedly for run ${run.id}`);
+      updateRunStatus(run.id, 'failed');
+      const event: WsEvent = {
+        type: 'run-completed',
+        runId: run.id,
+        status: 'failed',
+        completedAt: new Date().toISOString(),
+      };
+      broadcast(event);
+    });
+
+    return reply.code(201).send({ runId: run.id });
+  });
+
+  app.get('/api/runs/:id', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const run = getRun(id);
+    if (!run) {
+      return reply.code(404).send({ error: `Run "${id}" not found` });
+    }
+    return run;
+  });
+
+  app.get('/api/runs/:id/artifacts', async (request) => {
+    const { id } = request.params as { id: string };
+    return { artifacts: listArtifactsByRun(id) };
+  });
+
+  app.get('/api/runs/:id/ledger', async (request) => {
+    const { id } = request.params as { id: string };
+    return { ledger: listLedgerByRun(id) };
+  });
+
+  /**
+   * One-click merge — "이제 올려줘".
+   *
+   * The pipeline only ever opens a PR; landing it on the default branch is an
+   * explicit human action, and this is that action. Squash-merges the PR the
+   * run created.
+   */
+  app.post('/api/runs/:id/merge', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const run = getRun(id);
+    if (!run) return reply.code(404).send({ error: `Run "${id}" not found` });
+    if (!run.prNumber) return reply.code(400).send({ error: '이 작업에는 올릴 PR이 없어요' });
+    // Already landed. Answering success without touching GitHub keeps a double
+    // click (or a stale tab) from turning into a second merge attempt on a
+    // closed PR, which GitHub answers with an error the owner cannot act on.
+    if (run.prMergedAt) return { merged: true, alreadyMerged: true, prUrl: run.prUrl };
+
+    const token = getGithubToken();
+    if (!token) return reply.code(400).send({ error: 'GITHUB_TOKEN이 설정되지 않았어요' });
+
+    // The PR belongs to the workspace of the task that owns this run.
+    const task = getTaskByRunId(id);
+    if (!task) return reply.code(404).send({ error: '이 실행의 작업을 찾을 수 없어요' });
+    const ref = parseOrigin(task.workspacePath);
+    if (!ref) return reply.code(400).send({ error: 'GitHub 원격(origin)이 없어요' });
+
+    // GitHub may already have it — either from a merge this app made before it
+    // recorded them (M34), or from a merge done by hand in the browser. Either
+    // way, attempting it again only produces an error the owner can't act on.
+    if ((await isPullRequestMerged(ref, token, run.prNumber)) === true) {
+      markRunPrMerged(id);
+      // Tidy its branch here too (M49). A PR whose commits landed through
+      // another PR is marked merged by GitHub itself, and this path used to
+      // return before the cleanup below — so those aiteam/... branches stayed
+      // on the remote forever.
+      if (run.prBranch) await deleteBranch(ref, token, run.prBranch);
+      return { merged: true, alreadyMerged: true, prUrl: run.prUrl };
+    }
+
+    try {
+      await mergePullRequest(ref, token, run.prNumber, `[AI팀] ${run.task.split('\n')[0].slice(0, 60)}`);
+    } catch (err) {
+      return reply.code(502).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+
+    // Write it down before anything else can fail. Until M34 this route
+    // recorded nothing at all, so the merge existed only on GitHub: refresh
+    // the page and "이대로 반영하기" was back, asking the owner to do a thing
+    // they had just done.
+    markRunPrMerged(id);
+
+    // Tidy up the branch this run pushed, now that its commits are on the
+    // default branch. Best-effort inside deleteBranch() — the merge already
+    // succeeded, so housekeeping must not turn it into an error response.
+    if (run.prBranch) await deleteBranch(ref, token, run.prBranch);
+
+    return { merged: true, prUrl: run.prUrl };
+  });
+}

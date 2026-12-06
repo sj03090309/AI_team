@@ -34,7 +34,6 @@ const UI_HINT =
 const BACKEND_STRONG =
   /\bapi\b|서버|백엔드|\bdb\b|데이터베이스|스키마|쿼리|엔드포인트|마이그레이션|backend|server|endpoint|database|sql/i;
 const BACKEND_WEAK = /인증|로그인|회원가입|라우트|모델|캐시|큐\b|세션|토큰|auth|login|session/gi;
-const BACKEND_HINT = new RegExp(`${BACKEND_STRONG.source}|${BACKEND_WEAK.source}`, 'i');
 const BUILD_HINT =
   /빌드|번들|의존성|패키지|설정 파일|tsconfig|eslint|prettier|ci\b|배포 설정|스크립트 오류|install|dependency|build (error|fail)|lint|webpack|vite 설정/i;
 /**

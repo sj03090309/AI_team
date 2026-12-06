@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 
@@ -94,8 +94,23 @@ function walk(dir: string, depth: number, found: DiscoveredWorkspace[]): void {
   }
 }
 
-function toWorkspace(path: string): DiscoveredWorkspace {
-  const home = homedir();
+/**
+ * The folder's real path: macOS disks are case-insensitive by default, so
+ * scanning both ~/Projects and ~/projects reached one repo under two spellings
+ * (and a symlinked root does the same). The canonical spelling is what gets
+ * deduplicated and stored, so a task's workspacePath compares equal to itself.
+ */
+function canonical(path: string): string {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return path;
+  }
+}
+
+function toWorkspace(found: string): DiscoveredWorkspace {
+  const path = canonical(found);
+  const home = canonical(homedir());
   return {
     path,
     name: basename(path),

@@ -1,0 +1,556 @@
+import { randomUUID } from 'node:crypto';
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import {
+  DEFAULT_TASK_ENGINE,
+  TASK_ENGINES,
+  taskStatusSchema,
+  type ArtifactType,
+  type DiffPayload,
+  type TaskEngine,
+  type TaskStatus,
+  type WsEvent,
+} from '@aiteam/shared';
+import { config } from '../../config.js';
+import { clearReworkArtifact, listArtifactsByRun } from '../../db/artifacts.js';
+import {
+  getRun,
+  getRunsByIds,
+  updateRunLastPauseReason,
+  updateRunStatus,
+  updateRunTokenBudget,
+} from '../../db/runs.js';
+import {
+  deleteTask,
+  getTask,
+  insertTask,
+  listBlockedTaskIds,
+  listTasks,
+  listTasksByWorkspace,
+  updateTask,
+} from '../../db/tasks.js';
+import { cancelRun } from '../../engine/cancellation.js';
+import { buildFollowUpPrompt } from '../../orchestrator/followup.js';
+import { publishRun } from '../../orchestrator/pipeline.js';
+import { planTask } from '../../presets/compose.js';
+import { resolvePreset } from '../../presets/index.js';
+import { githubEnabled } from '../../git/github.js';
+import { codexStatus } from '../../engine/codex-agent.js';
+import { claudeCodeStatus } from '../../engine/login-status.js';
+import { broadcast } from '../../ws/hub.js';
+import { validateWorkspacePath } from './shared.js';
+
+/** The slice of a run the queue renders — see GET /api/tasks. */
+interface RunBrief {
+  prNumber: number | null;
+  prUrl: string | null;
+  prMergedAt: string | null;
+  lastPauseReason: string | null;
+  /** Who is working on it right now (M50) — several folders can run at once. */
+  currentStage: string | null;
+}
+
+/** Artifact types whose payload is a git diff, newest last within a run. */
+const CODE_ARTIFACT_TYPES: ReadonlySet<ArtifactType> = new Set<ArtifactType>(['diff', 'ui-diff', 'rework']);
+
+/**
+ * Statuses a task can be put back in the queue from (M40).
+ *
+ * Named here because three places used to answer this question separately —
+ * the queue's button, the assistant's proposal validator, and this route — and
+ * they disagreed. The two that only *offer* the action listed 'needs-review';
+ * the one that actually *performs* it did not, so the button existed and did
+ * nothing. Whoever adds the next status should have exactly one line to change.
+ *
+ * 'completed' stays out: "여기에 더 만들기" is the door for finished work.
+ */
+const RETRYABLE_TASK_STATUSES: ReadonlySet<TaskStatus> = new Set<TaskStatus>([
+  'failed',
+  'cancelled',
+  'needs-review',
+]);
+
+const createTaskBodySchema = z.object({
+  title: z.string().optional(),
+  prompt: z.string().min(1, 'prompt is required'),
+  preset: z.string().optional(),
+  workspacePath: z.string().min(1, 'workspacePath is required'),
+  priority: z.number().optional(),
+  /** Claude Code or Codex; Codex when omitted. */
+  engine: z.enum(TASK_ENGINES).optional(),
+});
+
+/**
+ * Refuses Codex work while Codex can't take it (not installed, not signed in,
+ * or signed in with a billed API key) — said at submit time, while the owner
+ * is still at the keyboard, not as a failure at 3am.
+ */
+async function engineError(engine: TaskEngine | undefined): Promise<string | null> {
+  // The existing fake-engine test mode cannot reach a real model session.
+  if (process.env.AITEAM_TEST_FAKE_ENGINE === '1') return null;
+  return (engine ?? DEFAULT_TASK_ENGINE) === 'codex' ? (await codexStatus()).reason : (await claudeCodeStatus()).reason;
+}
+
+const followUpBodySchema = z.object({
+  prompt: z.string().min(1, '추가할 내용을 입력하세요'),
+  title: z.string().optional(),
+});
+
+const updateTaskBodySchema = z.object({
+  title: z.string().optional(),
+  priority: z.number().optional(),
+  position: z.number().optional(),
+  status: taskStatusSchema.optional(),
+  /**
+   * Editable only while the task is still 'pending' — see the PATCH handler.
+   * Once a run has started, the prompt is already baked into the artifacts and
+   * git history it produced, so changing it would make the record lie.
+   */
+  prompt: z.string().min(1).optional(),
+});
+
+/** Several tasks queued from one paste — see POST /api/tasks/batch. */
+const batchTaskBodySchema = z.object({
+  prompts: z.array(z.string().min(1)).min(1, '적어도 한 줄은 필요해요').max(50),
+  workspacePath: z.string().min(1, 'workspacePath is required'),
+  preset: z.string().optional(),
+  engine: z.enum(TASK_ENGINES).optional(),
+});
+
+export function registerTaskRoutes(app: FastifyInstance): void {
+  // --- M7 task queue (pure CRUD — the scheduler drains it independently) ---
+
+  app.post('/api/tasks', async (request, reply) => {
+    const parsed = createTaskBodySchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'Invalid request body', issues: parsed.error.issues });
+    }
+
+    // 'auto' (the default) means the runner picks the pipeline itself from
+    // the task text — the operator shouldn't have to know whether their ask
+    // is a UI job, a backend job, or both. Stored as 'auto' so the scheduler
+    // re-derives the same pipeline deterministically on resume.
+    const presetName = parsed.data.preset ?? 'auto';
+    if (presetName !== 'auto' && !resolvePreset(presetName)) {
+      return reply.code(400).send({ error: `Unknown preset "${presetName}"` });
+    }
+
+    const workspaceError = validateWorkspacePath(parsed.data.workspacePath);
+    if (workspaceError) {
+      return reply.code(400).send({ error: workspaceError });
+    }
+    const unready = await engineError(parsed.data.engine);
+    if (unready) return reply.code(400).send({ error: unready });
+
+    const task = insertTask({
+      id: randomUUID(),
+      title: parsed.data.title,
+      prompt: parsed.data.prompt,
+      preset: presetName,
+      workspacePath: parsed.data.workspacePath,
+      priority: parsed.data.priority,
+      engine: parsed.data.engine,
+    });
+
+    const event: WsEvent = {
+      type: 'task-queued',
+      taskId: task.id,
+      title: task.title,
+      status: task.status,
+      createdAt: task.createdAt,
+    };
+    broadcast(event);
+
+    return reply.code(201).send(task);
+  });
+
+  /**
+   * Queues several tasks from one paste — a line per task (M15).
+   *
+   * The overnight use this tool is built for means lining up a handful of jobs
+   * before bed, and doing that one textarea submit at a time is the single
+   * most repetitive thing in the UI. Order is preserved: insertTask() appends
+   * at the end of the queue, so the first line runs first.
+   *
+   * Validated once up front rather than per row — a half-queued batch, where
+   * some lines landed and some didn't, is worse than a clean rejection.
+   */
+  app.post('/api/tasks/batch', async (request, reply) => {
+    const parsed = batchTaskBodySchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'Invalid request body', issues: parsed.error.issues });
+    }
+
+    const presetName = parsed.data.preset ?? 'auto';
+    if (presetName !== 'auto' && !resolvePreset(presetName)) {
+      return reply.code(400).send({ error: `Unknown preset "${presetName}"` });
+    }
+
+    const workspaceError = validateWorkspacePath(parsed.data.workspacePath);
+    if (workspaceError) return reply.code(400).send({ error: workspaceError });
+    const unready = await engineError(parsed.data.engine);
+    if (unready) return reply.code(400).send({ error: unready });
+
+    const prompts = parsed.data.prompts.map((p) => p.trim()).filter(Boolean);
+    if (prompts.length === 0) {
+      return reply.code(400).send({ error: '내용이 있는 줄이 하나도 없어요' });
+    }
+
+    const created = prompts.map((prompt) =>
+      insertTask({
+        id: randomUUID(),
+        prompt,
+        preset: presetName,
+        workspacePath: parsed.data.workspacePath,
+        engine: parsed.data.engine,
+      }),
+    );
+
+    for (const task of created) {
+      broadcast({
+        type: 'task-queued',
+        taskId: task.id,
+        title: task.title,
+        status: task.status,
+        createdAt: task.createdAt,
+      });
+    }
+
+    return reply.code(201).send({ tasks: created });
+  });
+
+  app.get('/api/tasks', async () => {
+    // `blocked` is derived, not stored: it is simply "something earlier in this
+    // folder failed", which changes the moment that failure is retried or
+    // removed. Storing it would mean keeping a second copy of the truth in
+    // sync with the first. See db/tasks.listBlockedTaskIds.
+    const blocked = listBlockedTaskIds();
+    const tasks = listTasks();
+    // What the queue shows about each task's run — its PR and why it stopped —
+    // in the same response (M47). The dashboard used to ask for every run
+    // separately, one request per finished task on every load.
+    const runs: Record<string, RunBrief> = {};
+    for (const [id, run] of getRunsByIds(tasks.map((t) => t.runId).filter((id): id is string => id != null))) {
+      runs[id] = {
+        prNumber: run.prNumber,
+        prUrl: run.prUrl,
+        prMergedAt: run.prMergedAt,
+        lastPauseReason: run.lastPauseReason,
+        currentStage: run.currentStage,
+      };
+    }
+    return { tasks, blockedTaskIds: [...blocked], runs };
+  });
+
+  /**
+   * Live preview of the pipeline 'auto' would build for a given prompt, so
+   * the form can show which teammates will work on it before it's queued —
+   * automatic shouldn't mean opaque.
+   */
+  app.post('/api/plan-preview', async (request, reply) => {
+    const body = request.body as { prompt?: unknown };
+    const prompt = typeof body?.prompt === 'string' ? body.prompt.trim() : '';
+    if (!prompt) return reply.code(400).send({ error: 'prompt is required' });
+    const plan = planTask(prompt);
+    return {
+      kind: plan.kind,
+      size: plan.size,
+      reason: plan.reason,
+      stages: plan.preset.stages.map((s) => s.stage),
+    };
+  });
+
+  /**
+   * "이어서 작업": add a new feature on top of a finished task's result.
+   *
+   * The workspace still holds the code, but a bare prompt like "알림 기능도
+   * 넣어줘" reads as a fresh project — so the previous request, the files it
+   * produced, and the last review verdict are prepended as context. Runs in
+   * the same workspace, and links back via parentTaskId.
+   */
+  app.post('/api/tasks/:id/follow-up', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const parsed = followUpBodySchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'Invalid request body', issues: parsed.error.issues });
+    }
+
+    const parent = getTask(id);
+    if (!parent) return reply.code(404).send({ error: `Task "${id}" not found` });
+    if (parent.status !== 'completed') {
+      return reply.code(409).send({ error: '끝난 작업에서만 이어서 만들 수 있어요. 현재 작업이 끝난 뒤 다시 확인해 주세요.' });
+    }
+    if (listTasksByWorkspace(parent.workspacePath).some((task) => task.position > parent.position)) {
+      return reply.code(409).send({ error: '이 폴더에 더 최근 작업이 있어요. 목록을 새로 확인하고 마지막으로 끝난 작업에서 이어서 만들어 주세요.' });
+    }
+
+    const workspaceError = validateWorkspacePath(parent.workspacePath);
+    if (workspaceError) return reply.code(400).send({ error: workspaceError });
+
+    const task = insertTask({
+      id: randomUUID(),
+      title: parsed.data.title?.trim() || `${parent.title || '이전 작업'} — 이어서`,
+      prompt: buildFollowUpPrompt(parent, parsed.data.prompt),
+      preset: 'auto',
+      workspacePath: parent.workspacePath,
+      parentTaskId: parent.id,
+      // Continue on the same engine the earlier work was done with.
+      engine: parent.engine,
+    });
+
+    broadcast({
+      type: 'task-queued',
+      taskId: task.id,
+      title: task.title,
+      status: task.status,
+      createdAt: task.createdAt,
+    });
+    return reply.code(201).send(task);
+  });
+
+  /**
+   * Stops a task. M12 — nothing could interrupt a run once queued before this;
+   * the only way to stop a wrong task was to kill the whole server process.
+   *
+   * - 'pending'/'paused': nothing is in flight, so this is a synchronous,
+   *   immediate status flip.
+   * - 'running': the in-flight agent session gets interrupted right away if
+   *   one is actually registered (see engine/cancellation.ts), but the task
+   *   row itself doesn't flip to 'cancelled' synchronously — interrupting a
+   *   live SDK session isn't instant, and the pipeline is what finalizes the
+   *   status once it observes the cancellation. A 'task-cancel-requested'
+   *   broadcast fires immediately so the button can show "취소하는 중" without
+   *   lying about whether it already stopped.
+   */
+  app.post('/api/tasks/:id/cancel', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const task = getTask(id);
+    if (!task) return reply.code(404).send({ error: `Task "${id}" not found` });
+
+    if (task.status === 'completed' || task.status === 'failed' || task.status === 'cancelled') {
+      return reply.code(400).send({ error: '이미 끝난 일이라 취소할 수 없어요' });
+    }
+
+    if (task.status === 'pending' || task.status === 'paused') {
+      const updated = updateTask(id, { status: 'cancelled' });
+      broadcast({
+        type: 'task-updated',
+        taskId: id,
+        status: 'cancelled',
+        updatedAt: updated!.updatedAt,
+      });
+      return { cancelled: true };
+    }
+
+    // 'running': ask the in-flight session to stop, if there is one registered
+    // right now (there's a brief per-stage gap where none is — the pipeline
+    // catches that case too, via the same cancellation registry).
+    if (task.runId) cancelRun(task.runId);
+    broadcast({
+      type: 'task-cancel-requested',
+      taskId: id,
+      requestedAt: new Date().toISOString(),
+    });
+    return { cancelled: false, requested: true };
+  });
+
+  /**
+   * Puts a stopped task back in the queue (M13).
+   *
+   * Before this the only way to react to a failure was to retype the whole
+   * prompt as a new task — which also threw away every stage that HAD
+   * succeeded. So a retry resumes the existing run rather than starting over:
+   * the scheduler treats a 'paused' task that still has a runId as a resume
+   * (see scheduler/runTask), and runPipeline skips every stage whose artifact
+   * already exists. A run that died at the tech-lead step re-runs one stage,
+   * not seven.
+   *
+   * Only for tasks that actually stopped. 'completed' is excluded on purpose —
+   * "여기에 더 만들기" is the right door for finished work, and re-running a
+   * finished pipeline would just spend tokens re-deriving what is already
+   * committed.
+   *
+   * 'needs-review' belongs here too (M40). M17 added that status for work the
+   * tech lead rejected, the queue and the assistant both offer 다시 시도 on it
+   * — and this route kept answering 400. The button was there, the click did
+   * nothing, and the only trace was a status code in the log. Rejected work is
+   * exactly what a retry is for: the rework stage re-runs, every approved
+   * stage before it is skipped on its existing artifact.
+   */
+  app.post('/api/tasks/:id/retry', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const task = getTask(id);
+    if (!task) return reply.code(404).send({ error: `Task "${id}" not found` });
+
+    if (!RETRYABLE_TASK_STATUSES.has(task.status)) {
+      return reply.code(400).send({ error: '멈춘 일이나 봐달라고 한 일만 다시 시도할 수 있어요' });
+    }
+
+    // The folder can be gone (결과물 삭제) or renamed since the run stopped;
+    // requeueing onto a missing path would just fail again at the first stage.
+    const workspaceError = validateWorkspacePath(task.workspacePath);
+    if (workspaceError) return reply.code(400).send({ error: workspaceError });
+
+    const run = task.runId ? getRun(task.runId) : undefined;
+
+    if (run) {
+      // A run stopped by the runaway-budget guard is already over its cap, so
+      // resuming it as-is would trip that same check on the first stage and
+      // fail instantly. Retrying is an explicit "spend more on this", so grant
+      // fresh headroom on top of what was already spent instead of zeroing the
+      // usage counter (which would lose real accounting).
+      if (run.tokensUsed >= run.tokenBudget) {
+        updateRunTokenBudget(run.id, run.tokensUsed + config.defaultTokenBudget);
+      }
+
+      // Same reasoning, applied to the rework budget (M44). A rejected task
+      // whose one rework pass is already spent has every artifact on disk, so
+      // a resume skips every stage and lands back on 봐주세요 in two seconds —
+      // the button answers 200 and nothing happens. The one-pass cap is there
+      // to stop the pipeline ping-ponging on its own overnight; a person
+      // clicking 다시 시도 is not that loop, it is someone deciding to spend
+      // more. Give the engineer another turn at the reviewer's findings.
+      if (task.status === 'needs-review') {
+        clearReworkArtifact(run.id);
+      }
+
+      updateRunLastPauseReason(run.id, null);
+      updateRunStatus(run.id, 'paused');
+    }
+
+    // 'paused' + a runId is the resume signal; without a run row (the task
+    // failed before one existed, e.g. an unknown preset) it starts clean.
+    const updated = updateTask(id, {
+      status: 'paused',
+      runId: run ? task.runId : null,
+    });
+
+    broadcast({
+      type: 'task-updated',
+      taskId: id,
+      status: updated!.status,
+      updatedAt: updated!.updatedAt,
+    });
+    return { retrying: true, resumedRunId: run?.id ?? null };
+  });
+
+  /**
+   * "이대로 괜찮아요" — the owner accepts a 봐주세요 task as it is (M46).
+   *
+   * A rejected review used to leave exactly two doors: spend more tokens on a
+   * retry, or delete the row. But a lot of 조건부 승인 verdicts are a list of
+   * [사소] nits on work that is otherwise done (one real case: 84 tests
+   * passing, every acceptance criterion met, one CSS class name) — the owner
+   * reading that should be able to say "fine" and move on.
+   *
+   * Since the pipeline only publishes approved work, this is also where a
+   * rejected run gets its PR, when the folder has a GitHub origin. Publishing
+   * is best-effort: the task is accepted either way, and a push failure comes
+   * back as a message rather than undoing the owner's decision.
+   */
+  app.post('/api/tasks/:id/accept', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const task = getTask(id);
+    if (!task) return reply.code(404).send({ error: `Task "${id}" not found` });
+    if (task.status !== 'needs-review') {
+      return reply.code(400).send({ error: '팀장이 수정을 요구한 일(봐주세요)만 이대로 받아들일 수 있어요' });
+    }
+
+    const updated = updateTask(id, { status: 'completed' });
+    broadcast({ type: 'task-updated', taskId: id, status: 'completed', updatedAt: updated!.updatedAt });
+
+    let prUrl: string | null = null;
+    let publishError: string | null = null;
+    const run = task.runId ? getRun(task.runId) : undefined;
+    if (run && !run.prNumber && githubEnabled()) {
+      const artifacts = listArtifactsByRun(run.id);
+      // The newest code stage that actually changed something — an empty one
+      // would publish the folder's existing tip as a duplicate PR.
+      const code = [...artifacts]
+        .reverse()
+        .find((a) => CODE_ARTIFACT_TYPES.has(a.type) && ((a.payload as DiffPayload).filesChanged?.length ?? 0) > 0);
+      const review = [...artifacts].reverse().find((a) => a.type === 'review');
+      const commit = (code?.payload as DiffPayload | undefined)?.commitSha;
+      if (code && commit) {
+        try {
+          prUrl = await publishRun({
+            runId: run.id,
+            task: run.task,
+            workspacePath: task.workspacePath,
+            reviewText: (review?.payload as { summary?: string } | undefined)?.summary ?? '',
+            commit,
+            acceptedByOwner: true,
+          });
+        } catch (err) {
+          publishError = `받아들였지만 GitHub에 올리지는 못했어요: ${err instanceof Error ? err.message : String(err)}`;
+        }
+      }
+    }
+    return { accepted: true, prUrl, publishError };
+  });
+
+  app.patch('/api/tasks/:id', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const parsed = updateTaskBodySchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: 'Invalid request body', issues: parsed.error.issues });
+    }
+
+    // Rewriting the prompt of a task that has already run would leave the
+    // stored request describing something other than what the artifacts and
+    // git commits actually came from. Only work that hasn't started is safe
+    // to reword.
+    if (parsed.data.prompt !== undefined) {
+      const existing = getTask(id);
+      if (!existing) return reply.code(404).send({ error: `Task "${id}" not found` });
+      if (existing.status !== 'pending') {
+        return reply.code(400).send({ error: '아직 시작하지 않은 일만 내용을 고칠 수 있어요' });
+      }
+    }
+
+    const task = updateTask(id, parsed.data);
+    if (!task) {
+      return reply.code(404).send({ error: `Task "${id}" not found` });
+    }
+
+    const event: WsEvent = {
+      type: 'task-updated',
+      taskId: task.id,
+      status: task.status,
+      updatedAt: task.updatedAt,
+    };
+    broadcast(event);
+
+    return task;
+  });
+
+  app.delete('/api/tasks/:id', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    // Read the row before it's gone: the broadcast needs its last status, and
+    // the event schema requires one.
+    const existing = getTask(id);
+    // A running task still has a pipeline writing to it. Removing the row out
+    // from under it left the scheduler updating a task that no longer exists
+    // and the agents still working in the folder, with nothing on screen.
+    if (existing?.status === 'running') {
+      return reply.code(409).send({ error: '진행 중인 일은 먼저 취소한 뒤에 지울 수 있어요' });
+    }
+    const deleted = deleteTask(id);
+    if (!deleted) {
+      return reply.code(404).send({ error: `Task "${id}" not found` });
+    }
+
+    // Every other mutation announces itself, but this one used to delete
+    // silently — so a second open tab (or a phone left on the dashboard) kept
+    // showing the removed row until some unrelated event forced a refetch.
+    // 'task-updated' is the right carrier: every client handles it by
+    // refetching the list, which is exactly the correction needed here.
+    broadcast({
+      type: 'task-updated',
+      taskId: id,
+      status: existing?.status ?? 'failed',
+      updatedAt: new Date().toISOString(),
+    });
+    return reply.code(204).send();
+  });
+}

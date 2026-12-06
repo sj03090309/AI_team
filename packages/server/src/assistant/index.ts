@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { Task } from '@aiteam/shared';
+import { DEFAULT_TASK_ENGINE, type Task, type TaskEngine } from '@aiteam/shared';
 import { config } from '../config.js';
 import { incrementWindowTokens, rolloverWindowIfElapsed } from '../db/quota.js';
 import { getRun, getRunsByIds } from '../db/runs.js';
@@ -617,37 +617,58 @@ function overAskLimit(now = Date.now()): boolean {
  * The window boundary is detected rather than subscribed to: a rollover sets
  * `windowTokensUsed` back to 0, and nothing else ever makes it go down.
  */
-let assistantSpentInWindow = 0;
-let lastSeenWindowTokens = -1;
-
-function syncAssistantWindow(windowTokensUsed: number): void {
-  if (windowTokensUsed < lastSeenWindowTokens) assistantSpentInWindow = 0;
-  lastSeenWindowTokens = windowTokensUsed;
-}
-
-/** Assistant-only spend so far in this window, and the ceiling. For the UI and tests. */
-export function assistantBudgetState(): { spent: number; budget: number } {
-  return { spent: assistantSpentInWindow, budget: config.assistantWindowTokenBudget };
+interface AssistantWindow {
+  spent: number;
+  lastSeen: number;
 }
 
 /**
- * Whether the assistant may still spend this window.
+ * Kept per engine because each engine has its own rate-limit window: the
+ * assistant answers on the default engine while the idea scout runs on Claude.
+ * One shared counter keyed to the default window never reset while that window
+ * sat idle (nobody using Codex), so a few days of scouting locked the assistant
+ * out until a restart. Each window's cap protects that window's queue.
+ */
+const assistantWindows = new Map<TaskEngine, AssistantWindow>();
+
+function windowFor(engine: TaskEngine): AssistantWindow {
+  let w = assistantWindows.get(engine);
+  if (!w) {
+    w = { spent: 0, lastSeen: -1 };
+    assistantWindows.set(engine, w);
+  }
+  return w;
+}
+
+function syncAssistantWindow(windowTokensUsed: number, engine: TaskEngine): void {
+  const w = windowFor(engine);
+  if (windowTokensUsed < w.lastSeen) w.spent = 0;
+  w.lastSeen = windowTokensUsed;
+}
+
+/** Assistant-only spend so far in this engine's window, and the ceiling. For the UI and tests. */
+export function assistantBudgetState(engine: TaskEngine = DEFAULT_TASK_ENGINE): { spent: number; budget: number } {
+  return { spent: windowFor(engine).spent, budget: config.assistantWindowTokenBudget };
+}
+
+/**
+ * Whether the assistant may still spend in this engine's window.
  *
  * Shared with the idea scout (M26): scouting is the assistant doing its own
  * work, so it draws from the assistant's allowance rather than getting a
- * second one. One budget is the whole point — two budgets is just a bigger
- * budget with extra steps.
+ * second one in the same window.
  */
-export function assistantHasBudget(windowTokensUsed: number): boolean {
-  syncAssistantWindow(windowTokensUsed);
-  return assistantSpentInWindow < config.assistantWindowTokenBudget;
+export function assistantHasBudget(windowTokensUsed: number, engine: TaskEngine = DEFAULT_TASK_ENGINE): boolean {
+  syncAssistantWindow(windowTokensUsed, engine);
+  return windowFor(engine).spent < config.assistantWindowTokenBudget;
 }
 
-/** Books spend against both the window and the assistant's share of it. */
-export function bookAssistantSpend(tokens: number): void {
+/** Books spend against the engine's window and the assistant's share of it. */
+export function bookAssistantSpend(tokens: number, engine: TaskEngine = DEFAULT_TASK_ENGINE): void {
   if (tokens <= 0) return;
-  assistantSpentInWindow += tokens;
-  lastSeenWindowTokens = incrementWindowTokens(tokens).windowTokensUsed;
+  const w = windowFor(engine);
+  w.spent += tokens;
+  w.lastSeen = incrementWindowTokens(tokens, engine).windowTokensUsed;
 }
 
 /** Keeps one turn of thread from being a document. See the note in askAssistant. */

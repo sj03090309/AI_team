@@ -304,6 +304,10 @@ install_cmd() {
   ln -sf "$ROOT/scripts/aiteam.sh" "$BIN_LINK"
   ok "이제 어디서든 'aiteam' 으로 쓸 수 있어요."
   echo "  $BIN_LINK -> $ROOT/scripts/aiteam.sh"
+  # push 전 점검(scripts/git-hooks/pre-push)을 이 저장소에 켠다.
+  if git -C "$ROOT" config core.hooksPath scripts/git-hooks 2>/dev/null; then
+    ok "push 전 점검(타입 검사·테스트)도 켰어요."
+  fi
   case ":$PATH:" in
     *":$BIN_DIR:"*) ;;
     *)

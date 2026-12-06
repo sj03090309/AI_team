@@ -1,0 +1,118 @@
+import type { ArtifactType, DiffPayload } from '@aiteam/shared';
+import { getGithubToken } from '../config.js';
+import { updateRunPr } from '../db/runs.js';
+import { truncate } from './context.js';
+import { verdictNeedsRework } from './rework.js';
+import {
+  branchNameFor,
+  createPullRequest,
+  getDefaultBranch,
+  githubEnabled,
+  parseOrigin,
+  pushBranch,
+} from '../git/github.js';
+
+/** Types whose payload is a git diff — 'ui-diff' is the frontend's own code artifact. */
+export const CODE_ARTIFACTS: ReadonlySet<ArtifactType> = new Set<ArtifactType>(['diff', 'ui-diff', 'rework']);
+
+/**
+ * Pushes an `aiteam/...` branch and opens a PR, when:
+ * - a GitHub token is configured,
+ * - the workspace has a GitHub origin,
+ * - the run produced code, and
+ * - the tech lead's verdict was a plain 승인 (반려/조건부 승인 means the code
+ *   is known to need changes — publishing that would just create noise).
+ *
+ * Merging is deliberately NOT done here. The owner merges with one click in
+ * the UI; an unattended overnight run must not land code on the default
+ * branch without a human ever seeing it.
+ */
+export async function publishIfApproved(params: {
+  runId: string;
+  task: string;
+  workspacePath: string;
+  artifactsByType: Map<ArtifactType, { id: string; producedBy: string; payload: unknown }>;
+}): Promise<void> {
+  const { runId, task, workspacePath, artifactsByType } = params;
+  if (!githubEnabled()) return;
+
+  if (!runChangedFiles(artifactsByType)) {
+    console.log('[pipeline] 바뀐 파일이 없어 PR을 만들지 않았어요');
+    return;
+  }
+
+  const reviewText = (artifactsByType.get('review')?.payload as { summary?: string } | undefined)?.summary ?? '';
+  const approved = /승인/.test(reviewText) && !verdictNeedsRework(reviewText);
+  if (!approved) {
+    console.log('[pipeline] 테크리드 승인이 아니라 PR을 만들지 않았어요');
+    return;
+  }
+
+  await publishRun({ runId, task, workspacePath, reviewText });
+}
+
+/**
+ * Whether any code stage of this run actually changed a file.
+ *
+ * Having a code artifact is not enough: an engineer who finds the work already
+ * done still produces one, with no files in it. Publishing that pushed the
+ * folder's existing tip as a "new" PR — a duplicate of whatever earlier PR was
+ * still open (one real case opened PR #4 identical to the unmerged #3).
+ */
+export function runChangedFiles(artifactsByType: Map<ArtifactType, { payload: unknown }>): boolean {
+  return [...CODE_ARTIFACTS].some(
+    (t) => ((artifactsByType.get(t)?.payload as DiffPayload | undefined)?.filesChanged?.length ?? 0) > 0,
+  );
+}
+
+/**
+ * Pushes a run's result to an `aiteam/...` branch and opens the PR. Returns
+ * the PR url, or null when there is nowhere to publish (no token, no GitHub
+ * origin). Throws on a push/API failure.
+ *
+ * Split out of publishIfApproved (M46) so a 봐주세요 task the owner accepts
+ * as-is can be published too — the owner's "괜찮아요" is the approval there.
+ *
+ * `commit` pins what gets published: by the time the owner accepts, a later
+ * task in the same folder may have committed on top, and pushing HEAD would
+ * smuggle that work into this run's PR.
+ */
+export async function publishRun(params: {
+  runId: string;
+  task: string;
+  workspacePath: string;
+  reviewText: string;
+  commit?: string;
+  acceptedByOwner?: boolean;
+}): Promise<string | null> {
+  const { runId, task, workspacePath, reviewText, commit, acceptedByOwner } = params;
+  const ref = parseOrigin(workspacePath);
+  if (!ref) return null; // no GitHub remote — nothing to push to
+  const token = getGithubToken();
+  if (!token) return null;
+
+  const title = task.split('\n')[0].slice(0, 60);
+  const branch = branchNameFor(title, runId);
+  pushBranch(workspacePath, ref, branch, token, commit);
+
+  const base = await getDefaultBranch(ref, token);
+  const body = [
+    '이 PR은 AI 개발팀이 자동으로 만들었어요.',
+    '',
+    `**작업**: ${task.split('\n')[0]}`,
+    '',
+    ...(acceptedByOwner
+      ? ['> 팀장은 수정을 요구했지만, 오너가 확인하고 이대로 받아들였어요.', '']
+      : []),
+    '### 테크리드 리뷰',
+    truncate(reviewText, 1500),
+    '',
+    '---',
+    '_머지는 사람이 확인 후 진행하세요._',
+  ].join('\n');
+
+  const pr = await createPullRequest(ref, token, { head: branch, base, title: `[AI팀] ${title}`, body });
+  updateRunPr(runId, { number: pr.number, url: pr.url, branch });
+  console.log(`[pipeline] PR 생성 완료: ${pr.url}`);
+  return pr.url;
+}

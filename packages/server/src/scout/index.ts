@@ -3,12 +3,12 @@ import { dirname, join } from 'node:path';
 import { config } from '../config.js';
 import { rolloverWindowIfElapsed } from '../db/quota.js';
 import { insertBacklogItem, listBacklog } from '../db/backlog.js';
-import { listRecentWorkspaces } from '../db/tasks.js';
+import { findNextTask, listRecentWorkspaces, listTasks } from '../db/tasks.js';
 import { getOwnerPrinciples } from '../owner/profile.js';
 import { runAgentStage } from '../engine/claude-agent.js';
 import { enforceModelPolicy } from '../router/index.js';
 import { assistantHasBudget, bookAssistantSpend, neutralizeActionSyntax } from '../assistant/index.js';
-import { harvest, type ScoutItem } from './sources.js';
+import { harvest, type HarvestResult, type ScoutItem } from './sources.js';
 
 /**
  * The assistant going and finding things to build (M26).
@@ -171,6 +171,98 @@ export function openScoutIdeaCount(): number {
 }
 
 /**
+ * Scouting runs on Claude, named here rather than left to the engine default.
+ *
+ * The default became Codex in M52 (new *tasks* use the ChatGPT plan), and
+ * because this call never said which engine it wanted, scouting quietly moved
+ * along with it — while everything around it still assumed Claude: the
+ * scheduler only scouts when Claude is available, the model id is a Claude
+ * one, and the gate below reads Claude's window. On Codex it ran as a full
+ * `codex exec` agent for what is a one-answer summary, and hung for the whole
+ * 90-minute stage limit three times in a week (one real log).
+ */
+const SCOUT_ENGINE = 'claude' as const;
+
+/**
+ * How long one scouting call may run. It is one short answer from text it was
+ * handed; the generic stage limit (90 min, sized for a heavy implementation
+ * stage) let a stalled call sit for an hour and a half doing nothing.
+ */
+export const SCOUT_TIMEOUT_MS = 10 * 60_000;
+
+/**
+ * Waits before re-reading when *every* source failed.
+ *
+ * That is this Mac being offline, not three sites going down together: the
+ * scheduler's tick fires the moment the machine wakes, usually before the
+ * network is back, and the next regular round is 12 hours away. So a few
+ * spaced re-reads catch the network coming back (the first within a minute,
+ * the last about two hours in) without ever turning into a loop. The model is
+ * never called on an empty harvest; after the last wait the round just ends.
+ */
+export const OFFLINE_RETRY_DELAYS_MS: readonly number[] = [1, 5, 15, 30, 60].map((m) => m * 60_000);
+
+export interface ScoutOptions {
+  /** Overrides OFFLINE_RETRY_DELAYS_MS — tests pass tiny waits. */
+  retryDelaysMs?: readonly number[];
+  /** The model call. Tests swap it to see what is asked, and that nothing is asked offline. */
+  runStage?: typeof runAgentStage;
+}
+
+/** Plain setTimeout, unref'd so a pending re-read never holds the process open. */
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms).unref?.());
+}
+
+/**
+ * Whether scouting may spend anything right now. Re-checked after every wait,
+ * because an hour offline is plenty of time for the owner to queue work or
+ * for the window to run out — and scouting must never take either from them.
+ */
+function mayScout(): boolean {
+  if (openScoutIdeaCount() >= MAX_OPEN_SCOUT_IDEAS) return false;
+  const window = rolloverWindowIfElapsed(SCOUT_ENGINE);
+  if (window.sleeping) return false;
+  return assistantHasBudget(window.windowTokensUsed, SCOUT_ENGINE);
+}
+
+/** Real work arrived while we were waiting for the network. */
+function teamBusy(): boolean {
+  return findNextTask() != null || listTasks().some((t) => t.status === 'running');
+}
+
+/**
+ * Reads the sources, and if every one failed, waits and reads again.
+ * Returns null when the round should end without a model call.
+ */
+async function harvestWhenOnline(delays: readonly number[]): Promise<HarvestResult | null> {
+  let got = await harvest();
+  if (!got.allFailed) {
+    // Some failed, some answered: an ordinary afternoon, worth one line.
+    if (got.failures.length > 0) console.warn(`[scout] 일부 출처를 못 읽었어요: ${got.failures.join(' / ')}`);
+    return got;
+  }
+
+  // One line per offline episode, not one per source per attempt.
+  const firstFailures = got.failures.join(' / ');
+  console.warn(
+    `[scout] 출처를 하나도 못 읽었어요 — 인터넷이 안 되는 것 같아요. ` +
+      `${Math.max(1, Math.round((delays[0] ?? 0) / 60_000))}분 뒤부터 몇 번 다시 볼게요 (${firstFailures})`,
+  );
+  for (const ms of delays) {
+    await wait(ms);
+    if (!mayScout() || teamBusy()) return null;
+    got = await harvest();
+    if (!got.allFailed) {
+      console.log('[scout] 인터넷이 돌아와서 다시 읽었어요');
+      return got;
+    }
+  }
+  console.warn('[scout] 계속 인터넷이 안 돼서 이번 차례는 건너뛰어요');
+  return null;
+}
+
+/**
  * One scouting round. Returns how many new ideas were filed.
  *
  * Returns 0 rather than throwing on an empty-handed round: no network, no
@@ -178,22 +270,20 @@ export function openScoutIdeaCount(): number {
  * them are worth a red line in the log of a program whose job is to be quiet
  * until it has something to say.
  */
-export async function scoutForIdeas(): Promise<number> {
-  if (openScoutIdeaCount() >= MAX_OPEN_SCOUT_IDEAS) return 0;
-  const quota = rolloverWindowIfElapsed();
-  if (quota.sleeping) return 0;
-  if (!assistantHasBudget(quota.windowTokensUsed)) return 0;
+export async function scoutForIdeas(opts: ScoutOptions = {}): Promise<number> {
+  if (!mayScout()) return 0;
 
-  const items = await harvest();
+  const got = await harvestWhenOnline(opts.retryDelaysMs ?? OFFLINE_RETRY_DELAYS_MS);
   // Nothing read means nothing to reason from. Asking the model to invent
   // ideas out of an empty list is how you get four generic to-do apps.
-  if (items.length === 0) return 0;
+  if (!got || got.items.length === 0) return 0;
+  const items = got.items;
 
   const cwd = join(dirname(config.dbPath), 'assistant');
   mkdirSync(cwd, { recursive: true });
   const { modelId } = enforceModelPolicy('sonnet', config.models);
 
-  const result = await runAgentStage({
+  const result = await (opts.runStage ?? runAgentStage)({
     stage: 'scout',
     systemPrompt: SYSTEM_PROMPT,
     promptText: buildScoutContext(items),
@@ -203,6 +293,8 @@ export async function scoutForIdeas(): Promise<number> {
     maxTurns: 2,
     permissionMode: 'plan',
     runId: `scout:${Date.now()}`,
+    engine: SCOUT_ENGINE,
+    timeoutMs: SCOUT_TIMEOUT_MS,
   });
 
   bookAssistantSpend(
@@ -210,6 +302,7 @@ export async function scoutForIdeas(): Promise<number> {
       result.usage.outputTokens +
       result.usage.cacheReadTokens +
       result.usage.cacheWriteTokens,
+    SCOUT_ENGINE,
   );
 
   if (result.isError || !result.text.trim()) return 0;

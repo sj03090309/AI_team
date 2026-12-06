@@ -508,6 +508,20 @@ aiteam doctor
 여러 폴더가 동시에 돌 때도 큐의 각 줄에 **지금 누구 차례인지, 몇 분째인지**가
 보여서, 진행 중인지 멈춘 건지 구분할 수 있어요.
 
+### 이 저장소를 고칠 때: push 전 점검
+
+돈 드는 CI 대신, `git push` 할 때 이 컴퓨터에서 먼저 점검합니다
+(`scripts/git-hooks/pre-push`). 페르소나 사본 확인 → `pnpm typecheck` →
+`pnpm test` 중 하나라도 실패하면 push가 막혀요. `pnpm install`이나
+`./scripts/aiteam.sh install`을 하면 저절로 켜집니다
+(직접 켜려면 `git config core.hooksPath scripts/git-hooks`). 급할 때만
+`git push --no-verify`로 건너뜁니다.
+
+**직원 설정은 `.claude/agents/*.md` 한 곳만 고치세요.** 서버는 이 파일만 읽습니다.
+`.codex/agents/*.toml`은 이 저장소에서 Codex CLI를 직접 돌릴 때 쓰는 사본이라,
+`.md`를 고친 뒤 `pnpm sync-agents`로 다시 만들어 함께 커밋합니다. 잊으면 push 전
+점검이 알려줘요.
+
 ---
 
 ## 토큰을 아끼는 방법

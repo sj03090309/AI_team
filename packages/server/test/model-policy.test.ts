@@ -3,16 +3,16 @@ import assert from 'node:assert/strict';
 import { assessWorkload, enforceModelPolicy } from '../src/router/index.js';
 
 const MODELS = {
-  haiku: 'claude-haiku-4-5',
-  sonnet: 'claude-sonnet-4-6',
-  opus: 'claude-opus-4-8',
+  haiku: 'claude-haiku-5-5',
+  sonnet: 'claude-sonnet-5-5',
+  opus: 'claude-opus-5-5',
 };
 
 test('Fable은 어떤 티어로 들어와도 절대 실행되지 않는다', () => {
   const fabled = { ...MODELS, opus: 'claude-fable-5' };
   const r = enforceModelPolicy('opus', fabled);
   assert.equal(r.tier, 'sonnet');
-  assert.equal(r.modelId, 'claude-sonnet-4-6');
+  assert.equal(r.modelId, 'claude-sonnet-5-5');
   assert.ok(!/fable/i.test(r.modelId));
 
   // sonnet까지 Fable이면 실행 자체를 거부

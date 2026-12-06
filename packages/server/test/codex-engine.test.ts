@@ -135,6 +135,32 @@ test('사용량 한도 메시지는 한도 신호로, 리셋 시각은 메시지
   assert.ok(Math.abs(delta - (2 * 3600 + 15 * 60)) < 5, `리셋까지 ${delta}초`);
 });
 
+test('호출마다 제한시간을 줄 수 있다 (정찰처럼 짧은 호출용)', async () => {
+  // 실제 로그: "scout" 차례가 90분 제한을 세 번 꽉 채우고 멈췄다. 요약 한 번에
+  // 90분은 너무 길다 — 짧은 호출은 자기 제한시간을 넘긴다.
+  setLogin('chatgpt');
+  codex.setCodexThreadFactoryForTests(async () => ({
+    async runStreamed(_input: string, options?: { signal?: AbortSignal }) {
+      return {
+        events: (async function* () {
+          // 응답이 끊긴 채 멈춘 스트림: 중단 신호가 올 때까지 아무것도 안 온다.
+          await new Promise<void>((resolve) => options?.signal?.addEventListener('abort', () => resolve()));
+          throw new Error('aborted');
+        })(),
+      };
+    },
+  }));
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    const r = await codex.runCodexStage({ ...baseParams, stage: 'scout', permissionMode: 'plan', timeoutMs: 30 });
+    assert.equal(r.timedOut, true);
+    assert.equal(r.isError, true);
+  } finally {
+    console.warn = warn;
+  }
+});
+
 test('리셋 시각 읽기: 기간과 시각 두 표현', () => {
   assert.equal(codex.parseCodexResetSeconds('try again in 1 day 2 hours 3 minutes 4 seconds.'), 86400 + 7200 + 180 + 4);
   const now = new Date(2026, 9, 13, 14, 0, 0);

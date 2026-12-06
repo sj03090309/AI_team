@@ -50,9 +50,9 @@ delete process.env.GH_TOKEN;
 
 /** Model ids are loaded from env so they can be swapped without code changes. */
 const models: ModelIdMap = {
-  haiku: process.env.MODEL_HAIKU ?? 'claude-haiku-4-5',
-  sonnet: process.env.MODEL_SONNET ?? 'claude-sonnet-4-6',
-  opus: process.env.MODEL_OPUS ?? 'claude-opus-4-8',
+  haiku: process.env.MODEL_HAIKU ?? 'claude-haiku-5-5',
+  sonnet: process.env.MODEL_SONNET ?? 'claude-sonnet-5-5',
+  opus: process.env.MODEL_OPUS ?? 'claude-opus-5-5',
 };
 
 // Model policy, checked at boot so a bad .env fails loudly at startup

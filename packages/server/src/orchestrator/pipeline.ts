@@ -11,7 +11,7 @@ import {
   type WsEvent,
 } from '@aiteam/shared';
 import { loadAgentDefinition } from '../agents/loader.js';
-import { config, getGithubToken } from '../config.js';
+import { config } from '../config.js';
 import { insertArtifact, listArtifactsByRun } from '../db/artifacts.js';
 import { insertBacklogItem } from '../db/backlog.js';
 import { getQuotaState } from '../db/quota.js';
@@ -20,7 +20,6 @@ import {
   insertRun,
   updateRunCurrentStage,
   updateRunLastPauseReason,
-  updateRunPr,
   updateRunStatus,
 } from '../db/runs.js';
 import { runAgentStage } from '../engine/claude-agent.js';
@@ -36,15 +35,12 @@ import { assessWorkload, enforceModelPolicy, resolveModel } from '../router/inde
 import { renderPrinciplesForPrompt } from '../owner/profile.js';
 import { addLessons, extractLessons, renderLessonsForPrompt } from '../owner/lessons.js';
 import { renderTrendsForPrompt } from '../owner/trends.js';
-import {
-  branchNameFor,
-  createPullRequest,
-  getDefaultBranch,
-  githubEnabled,
-  parseOrigin,
-  pushBranch,
-} from '../git/github.js';
+import { CODE_ARTIFACTS, publishIfApproved } from './publish.js';
+import { maybeScheduleRework, verdictNeedsRework } from './rework.js';
 import { recordUsage } from '../wallet/index.js';
+
+// Re-exported so callers that import these from pipeline.ts keep working.
+export { publishRun, runChangedFiles } from './publish.js';
 
 export interface CreateRunParams {
   task: string;
@@ -141,21 +137,6 @@ const SMALL_DIFF_AUTO_APPROVE_LINES = 25;
 const RUNAWAY_BUDGET_MULTIPLIER = 5;
 /** How much a cache-read token counts toward the runaway check — see runawayTokens. */
 const RUNAWAY_CACHE_READ_WEIGHT = 0.1;
-
-/** Types whose payload is a git diff — 'ui-diff' is the frontend's own code artifact. */
-const CODE_ARTIFACTS: ReadonlySet<ArtifactType> = new Set<ArtifactType>(['diff', 'ui-diff', 'rework']);
-
-/**
- * Detects a tech-lead verdict that asks for changes. A run used to just STOP
- * at "조건부 승인 — fix this bug then merge", leaving the named bug sitting in
- * the workspace for a human to notice; unattended, nobody ever did. One
- * automatic fix pass closes that loop. Deliberately capped at one — a
- * review/fix ping-pong overnight is exactly how a quota disappears.
- */
-function verdictNeedsRework(reviewText: string): boolean {
-  const head = reviewText.slice(0, 600);
-  return /반려/.test(head) || /조건부\s*승인/.test(head);
-}
 
 /**
  * Pulls `- [개선] 제목 :: 상세` lines out of a stage's report into backlog
@@ -265,69 +246,6 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
   // Mutable: a rejected review appends one fix stage (see maybeScheduleRework).
   const stages: StageDefinition[] = [...preset.stages];
 
-  /**
-   * Closes the review loop: if the tech lead asked for changes, hand the
-   * findings straight back to the engineer who wrote the code instead of
-   * ending the run with a known bug still in the workspace.
-   *
-   * Called from BOTH paths a review stage can take — freshly run, and skipped
-   * because a previous invocation already produced it. The second case is what
-   * a 다시 시도 on a rejected task is made of, and it used to fall through
-   * without ever asking this question.
-   *
-   * Still capped at one pass: `rework` in artifactsByType means the engineer
-   * already had their turn on this run, and an unbounded review↔fix loop is
-   * how a night's quota disappears.
-   */
-  function maybeScheduleRework(stageDef: StageDefinition, payload: unknown): void {
-    if (stageDef.produces !== 'review') return;
-    if (artifactsByType.has('rework')) return;
-    if (stages.some((s) => s.produces === 'rework')) return;
-    if (!verdictNeedsRework((payload as { summary?: string } | null)?.summary ?? '')) return;
-
-    const codeStage =
-      stages.find((s) => s.produces === 'diff') ?? stages.find((s) => s.produces === 'ui-diff');
-    if (!codeStage) return;
-    // The reviewer has to exist to be asked again; without it the fix would
-    // land with nobody confirming it.
-    const reviewStage = stages.find((s) => s.produces === 'review');
-    if (!reviewStage) return;
-
-    const consumes: ArtifactType[] = ['review'];
-    if (artifactsByType.has('diff')) consumes.push('diff');
-    if (artifactsByType.has('ui-diff')) consumes.push('ui-diff');
-    stages.push({
-      stage: codeStage.stage,
-      consumes,
-      produces: 'rework',
-      permissionMode: 'acceptEdits',
-      maxTurns: 24,
-    });
-
-    // And have the lead look again (M44). Without this the run ends on the
-    // review that triggered the rework — a verdict written *before* the fix
-    // existed — so a task the engineer actually repaired still reported
-    // 봐주세요, and the reason shown to the owner described bugs that were no
-    // longer there. The re-check is what turns "we handed your complaint back"
-    // into "we fixed it and confirmed".
-    //
-    // Bounded by construction: rework runs at most once per run, so this
-    // appends at most one extra review. The stale verdict is dropped so the
-    // stage actually runs instead of being skipped as already-produced.
-    stages.push({
-      stage: reviewStage.stage,
-      rerun: true,
-      consumes: [...new Set<ArtifactType>([...reviewStage.consumes, 'rework'])],
-      produces: 'review',
-      permissionMode: reviewStage.permissionMode,
-      maxTurns: reviewStage.maxTurns,
-    });
-
-    console.log(
-      `[pipeline] 리뷰가 수정을 요구 — "${codeStage.stage}"에게 재작업 1회 배정 후 재검토`,
-    );
-  }
-
   for (let stageIndex = 0; stageIndex < stages.length; stageIndex++) {
     const stageDef = stages[stageIndex];
     const agent = loadAgentDefinition(stageDef.stage);
@@ -354,7 +272,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
       // to the same 반려 it started with. Every 다시 시도 on a rejected task
       // therefore finished in about two seconds having changed nothing, which
       // from the outside is indistinguishable from the button being dead.
-      maybeScheduleRework(stageDef, artifactsByType.get(stageDef.produces)?.payload);
+      maybeScheduleRework(stages, artifactsByType, stageDef, artifactsByType.get(stageDef.produces)?.payload);
       continue;
     }
 
@@ -823,7 +741,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
       );
     }
 
-    maybeScheduleRework(stageDef, payload);
+    maybeScheduleRework(stages, artifactsByType, stageDef, payload);
   }
 
   updateRunCurrentStage(runId, null);
@@ -861,108 +779,6 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
   }
 
   return { runId, status: 'completed', verdict };
-}
-
-/**
- * Pushes an `aiteam/...` branch and opens a PR, when:
- * - a GitHub token is configured,
- * - the workspace has a GitHub origin,
- * - the run produced code, and
- * - the tech lead's verdict was a plain 승인 (반려/조건부 승인 means the code
- *   is known to need changes — publishing that would just create noise).
- *
- * Merging is deliberately NOT done here. The owner merges with one click in
- * the UI; an unattended overnight run must not land code on the default
- * branch without a human ever seeing it.
- */
-async function publishIfApproved(params: {
-  runId: string;
-  task: string;
-  workspacePath: string;
-  artifactsByType: Map<ArtifactType, { id: string; producedBy: string; payload: unknown }>;
-}): Promise<void> {
-  const { runId, task, workspacePath, artifactsByType } = params;
-  if (!githubEnabled()) return;
-
-  if (!runChangedFiles(artifactsByType)) {
-    console.log('[pipeline] 바뀐 파일이 없어 PR을 만들지 않았어요');
-    return;
-  }
-
-  const reviewText = (artifactsByType.get('review')?.payload as { summary?: string } | undefined)?.summary ?? '';
-  const approved = /승인/.test(reviewText) && !verdictNeedsRework(reviewText);
-  if (!approved) {
-    console.log('[pipeline] 테크리드 승인이 아니라 PR을 만들지 않았어요');
-    return;
-  }
-
-  await publishRun({ runId, task, workspacePath, reviewText });
-}
-
-/**
- * Whether any code stage of this run actually changed a file.
- *
- * Having a code artifact is not enough: an engineer who finds the work already
- * done still produces one, with no files in it. Publishing that pushed the
- * folder's existing tip as a "new" PR — a duplicate of whatever earlier PR was
- * still open (one real case opened PR #4 identical to the unmerged #3).
- */
-export function runChangedFiles(artifactsByType: Map<ArtifactType, { payload: unknown }>): boolean {
-  return [...CODE_ARTIFACTS].some(
-    (t) => ((artifactsByType.get(t)?.payload as DiffPayload | undefined)?.filesChanged?.length ?? 0) > 0,
-  );
-}
-
-/**
- * Pushes a run's result to an `aiteam/...` branch and opens the PR. Returns
- * the PR url, or null when there is nowhere to publish (no token, no GitHub
- * origin). Throws on a push/API failure.
- *
- * Split out of publishIfApproved (M46) so a 봐주세요 task the owner accepts
- * as-is can be published too — the owner's "괜찮아요" is the approval there.
- *
- * `commit` pins what gets published: by the time the owner accepts, a later
- * task in the same folder may have committed on top, and pushing HEAD would
- * smuggle that work into this run's PR.
- */
-export async function publishRun(params: {
-  runId: string;
-  task: string;
-  workspacePath: string;
-  reviewText: string;
-  commit?: string;
-  acceptedByOwner?: boolean;
-}): Promise<string | null> {
-  const { runId, task, workspacePath, reviewText, commit, acceptedByOwner } = params;
-  const ref = parseOrigin(workspacePath);
-  if (!ref) return null; // no GitHub remote — nothing to push to
-  const token = getGithubToken();
-  if (!token) return null;
-
-  const title = task.split('\n')[0].slice(0, 60);
-  const branch = branchNameFor(title, runId);
-  pushBranch(workspacePath, ref, branch, token, commit);
-
-  const base = await getDefaultBranch(ref, token);
-  const body = [
-    '이 PR은 AI 개발팀이 자동으로 만들었어요.',
-    '',
-    `**작업**: ${task.split('\n')[0]}`,
-    '',
-    ...(acceptedByOwner
-      ? ['> 팀장은 수정을 요구했지만, 오너가 확인하고 이대로 받아들였어요.', '']
-      : []),
-    '### 테크리드 리뷰',
-    truncate(reviewText, 1500),
-    '',
-    '---',
-    '_머지는 사람이 확인 후 진행하세요._',
-  ].join('\n');
-
-  const pr = await createPullRequest(ref, token, { head: branch, base, title: `[AI팀] ${title}`, body });
-  updateRunPr(runId, { number: pr.number, url: pr.url, branch });
-  console.log(`[pipeline] PR 생성 완료: ${pr.url}`);
-  return pr.url;
 }
 
 function errorMessage(err: unknown): string {

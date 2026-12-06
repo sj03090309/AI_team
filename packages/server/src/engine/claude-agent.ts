@@ -36,6 +36,12 @@ export interface RunAgentStageParams {
   engine?: TaskEngine;
   /** The workload tier the router picked — Codex maps it to reasoning effort. */
   tier?: 'opus' | 'sonnet';
+  /**
+   * Stall limit for this one call, overriding stageTimeoutMs(). For short
+   * side calls (idea scouting) whose hang should not hold for the 90 minutes
+   * a real implementation stage is allowed.
+   */
+  timeoutMs?: number;
 }
 
 export interface StageUsage {
@@ -774,7 +780,7 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
     await q.interrupt();
   });
 
-  const timeoutMs = stageTimeoutMs();
+  const timeoutMs = params.timeoutMs ?? stageTimeoutMs();
   let timedOut = false;
   const timeoutTimer = setTimeout(() => {
     timedOut = true;

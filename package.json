@@ -9,6 +9,8 @@
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r --if-present test",
+    "prepare": "git rev-parse --git-dir >/dev/null 2>&1 && git config core.hooksPath scripts/git-hooks || true",
+    "sync-agents": "node scripts/sync-codex-agents.mjs",
     "start": "pnpm build && pnpm --filter @aiteam/server exec tsx src/index.ts",
     "up": "./scripts/aiteam.sh start",
     "down": "./scripts/aiteam.sh stop",
