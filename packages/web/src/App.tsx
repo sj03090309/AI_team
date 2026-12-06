@@ -13,6 +13,7 @@ import { useShell } from './store/shellStore';
 export function App() {
   const hydrate = useRunStore((s) => s.hydrate);
   const applyEvent = useRunStore((s) => s.applyEvent);
+  const resync = useRunStore((s) => s.resync);
   const sideOpen = useShell((s) => s.sideOpen);
 
   useEffect(() => {
@@ -20,9 +21,14 @@ export function App() {
   }, [hydrate]);
 
   useEffect(() => {
-    const disconnect = connectWs(applyEvent);
+    const disconnect = connectWs(applyEvent, {
+      // Back from a drop (server restart, sleep, network): read what was missed.
+      onOpen: (reconnected) => {
+        if (reconnected) resync().catch(() => {});
+      },
+    });
     return disconnect;
-  }, [applyEvent]);
+  }, [applyEvent, resync]);
 
   // Ask once per browser (a no-op after the first grant/deny) — this is a
   // single-owner dashboard the owner opened on purpose, not a site soliciting

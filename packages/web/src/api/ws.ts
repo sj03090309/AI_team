@@ -2,6 +2,17 @@ import { wsEventSchema, type WsEvent } from '@aiteam/shared';
 
 export type WsEventListener = (event: WsEvent) => void;
 
+export interface WsLifecycle {
+  /**
+   * The socket opened. `reconnected` is true for every open after the first:
+   * whatever was sent while it was down is gone (there is no replay), so the
+   * caller reads the current state again (M60).
+   */
+  onOpen?: (reconnected: boolean) => void;
+  /** The socket dropped; a reconnect is already scheduled. */
+  onClose?: () => void;
+}
+
 const RECONNECT_MIN_MS = 1000;
 const RECONNECT_MAX_MS = 15_000;
 
@@ -18,9 +29,10 @@ const RECONNECT_MAX_MS = 15_000;
  * Returns a cleanup function that closes the socket and stops any pending
  * reconnect.
  */
-export function connectWs(onEvent: WsEventListener): () => void {
+export function connectWs(onEvent: WsEventListener, lifecycle: WsLifecycle = {}): () => void {
   let socket: WebSocket | undefined;
   let closedByCaller = false;
+  let opens = 0;
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   let delay = RECONNECT_MIN_MS;
 
@@ -30,6 +42,8 @@ export function connectWs(onEvent: WsEventListener): () => void {
 
     socket.addEventListener('open', () => {
       delay = RECONNECT_MIN_MS; // healthy connection — reset backoff
+      opens += 1;
+      lifecycle.onOpen?.(opens > 1);
     });
 
     socket.addEventListener('message', (event) => {
@@ -47,6 +61,7 @@ export function connectWs(onEvent: WsEventListener): () => void {
 
     socket.addEventListener('close', () => {
       if (closedByCaller) return;
+      lifecycle.onClose?.();
       reconnectTimer = setTimeout(connect, delay);
       delay = Math.min(delay * 2, RECONNECT_MAX_MS);
     });

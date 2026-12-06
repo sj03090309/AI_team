@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import {
   dismissAllBacklog,
   dismissBacklogItem,
@@ -8,6 +8,8 @@ import {
 } from '../api/client';
 import { dayLabel } from '../format';
 import { useRunStore } from '../store/runStore';
+import { useRefreshOnKey } from '../useRefreshOnKey';
+import { invalidateMoreCounts } from './term/moreCountsStore';
 import { backlogSourceLabel, backlogSubtitle, groupBacklog, SCOUT_SOURCE as SCOUT } from './backlogModel';
 
 /** How many of the assistant's ideas show before "더 보기". */
@@ -32,8 +34,8 @@ const SCOUT_PREVIEW = 3;
  * thing on this page, and it closes itself once a later check passes.
  */
 export function Backlog({ embedded = false }: { embedded?: boolean }) {
-  const tasks = useRunStore((s) => s.tasks);
-  const backlogTick = useRunStore((s) => s.backlogTick);
+  // M60: only what files or takes a suggestion — not every task-list change.
+  const reloadKey = useRunStore((s) => `${s.backlogTick}|${s.queuedTick}|${s.finishedTick}|${s.resyncTick}`);
   const loadTasks = useRunStore((s) => s.loadTasks);
   const setTaskDraft = useRunStore((s) => s.setTaskDraft);
   const [items, setItems] = useState<BacklogItem[]>([]);
@@ -50,20 +52,26 @@ export function Backlog({ embedded = false }: { embedded?: boolean }) {
       .catch(() => setItems([]));
   }, []);
 
-  // Runs on mount and whenever the task list changes — a run that just
-  // finished may have filed new items, and reacting to the list we already
-  // have avoids adding another socket message type. (This used to be two
-  // separate effects with the same callback, which fetched twice on mount.)
-  // `backlogTick` covers the case the task list cannot: the idea scout files
-  // suggestions precisely when nothing in the queue is moving (M26).
-  useEffect(refresh, [tasks, backlogTick, refresh]);
+  // Runs on mount, when a run finishes (it may have filed new items), when a
+  // task is queued (it may have been one of these), and on `backlogTick` — the
+  // idea scout and the health check file suggestions precisely when nothing
+  // in the queue is moving (M26, M59). Before M60 it was every change to the
+  // task list, stage starts included. Held while the tab is hidden and caught
+  // up once when it is shown (useRefreshOnKey).
+  useRefreshOnKey(reloadKey, refresh);
+
+  /** After a change made here: this list and the 더 보기 number. */
+  const refreshAll = useCallback(() => {
+    refresh();
+    invalidateMoreCounts();
+  }, [refresh]);
 
   async function handleQueue(id: string) {
     setBusyId(id);
     setError(null);
     try {
       await queueBacklogItem(id);
-      refresh();
+      refreshAll();
       await loadTasks();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -76,7 +84,7 @@ export function Backlog({ embedded = false }: { embedded?: boolean }) {
     setBusyId(id);
     try {
       await dismissBacklogItem(id);
-      refresh();
+      refreshAll();
     } catch {
       // Non-fatal — the row stays until the next refresh.
     } finally {
@@ -91,7 +99,7 @@ export function Backlog({ embedded = false }: { embedded?: boolean }) {
       await dismissAllBacklog(SCOUT);
       setConfirmClear(false);
       setShowAllScout(false);
-      refresh();
+      refreshAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {

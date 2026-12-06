@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { getLessons, type TeamLesson } from '../api/client';
 import { roleKo, withParticle } from '../agents';
 import { useRunStore } from '../store/runStore';
+import { useRefreshOnKey } from '../useRefreshOnKey';
 
 /**
  * What the team has learned, made visible.
@@ -16,7 +17,7 @@ import { useRunStore } from '../store/runStore';
 const PREVIEW_COUNT = 4;
 
 export function TeamLearning({ defaultOpen = false, embedded = false }: { defaultOpen?: boolean; embedded?: boolean }) {
-  const tasks = useRunStore((s) => s.tasks);
+  const reloadKey = useRunStore((s) => `${s.finishedTick}|${s.resyncTick}`);
   const [lessons, setLessons] = useState<TeamLesson[]>([]);
   const [showAll, setShowAll] = useState(false);
   /**
@@ -33,10 +34,10 @@ export function TeamLearning({ defaultOpen = false, embedded = false }: { defaul
       .catch(() => setLessons([]));
   }, []);
 
-  // Re-poll when the task list changes — a finished run is the only thing that
-  // adds lessons, and reacting to state we already have avoids another socket
-  // message type.
-  useEffect(refresh, [tasks, refresh]);
+  // Re-read when a task finishes — a finished run is the only thing that adds
+  // lessons. Before M60 this was any change to the task list (a stage start
+  // too); now it is that one event, plus a reconnect, and never while hidden.
+  useRefreshOnKey(reloadKey, refresh);
 
   if (lessons.length === 0) return null;
 

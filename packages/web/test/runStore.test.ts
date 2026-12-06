@@ -5,7 +5,10 @@ import { installStorage, json, flush, makeTask, stubFetch } from './helpers';
 
 // The ask log persists to sessionStorage; give it one before the store loads.
 installStorage('sessionStorage');
-const { selectTeamState, useRunStore } = await import('../src/store/runStore');
+const { cancelPendingRefetches, patchTaskFromEvent, selectTeamState, setRefetchGapMs, useRunStore } = await import(
+  '../src/store/runStore'
+);
+const { useJourneyStore } = await import('../src/store/journeyStore');
 
 const initial = useRunStore.getState();
 const store = () => useRunStore.getState();
@@ -51,6 +54,9 @@ const PRESETS = [
 ];
 
 beforeEach(() => {
+  // Follow-up refetches go out at once here, so a flush() sees every one of them.
+  cancelPendingRefetches();
+  setRefetchGapMs(0);
   useRunStore.setState(
     {
       ...initial,
@@ -283,6 +289,158 @@ describe('applyEvent', () => {
     apply({ type: 'auth-error', message: '토큰이 만료됐어요' } as WsEvent);
     assert.equal(store().authErrorMessage, '토큰이 만료됐어요');
     await flush();
+  });
+});
+
+describe('task events, a burst at a time (M60)', () => {
+  const listReply = (tasks: Task[]) => json({ tasks, blockedTaskIds: [], runs: {} });
+
+  test('the row shows what the event says before any refetch lands', async () => {
+    useRunStore.setState({ tasks: [makeTask({ id: 'p1', status: 'pending' }), makeTask({ id: 'p2' })] });
+    const held: Array<() => void> = [];
+    // The list request does not answer until the end of the test.
+    stubFetch(() => new Promise<Response>((r) => held.push(() => r(json({}, 500)))));
+    apply({ type: 'task-started', taskId: 'p1', runId: 'run-9', startedAt: '2026-12-07T01:00:00.000Z' } as WsEvent);
+    assert.equal(store().tasks[0].status, 'running');
+    assert.equal(store().tasks[0].runId, 'run-9');
+    apply({ type: 'task-completed', taskId: 'p1', runId: 'run-9', status: 'needs-review', completedAt: '2026-12-07T02:00:00.000Z' } as WsEvent);
+    assert.equal(store().tasks[0].status, 'needs-review');
+    assert.equal(store().tasks[0].updatedAt, '2026-12-07T02:00:00.000Z');
+    apply({ type: 'task-updated', taskId: 'p2', status: 'cancelled', updatedAt: '' } as WsEvent);
+    assert.equal(store().tasks[1].status, 'cancelled');
+    assert.equal(store().tasks[1].updatedAt, '2026-12-01T00:00:00.000Z', 'an empty time keeps the old one');
+    while (held.length > 0) {
+      held.shift()!();
+      await flush();
+    }
+  });
+
+  test('patching leaves the list alone when the row is unknown or already says so', () => {
+    const tasks = [makeTask({ id: 'same', status: 'running' })];
+    assert.equal(patchTaskFromEvent(tasks, { type: 'task-updated', taskId: 'other', status: 'failed', updatedAt: 'x' } as WsEvent), tasks);
+    assert.equal(patchTaskFromEvent(tasks, { type: 'task-updated', taskId: 'same', status: 'running', updatedAt: '' } as WsEvent), tasks);
+    assert.equal(patchTaskFromEvent(tasks, { type: 'studied', role: 'qa', noteCount: 1 } as WsEvent), tasks);
+  });
+
+  test('a burst of task events sends one list request now, not one per event', async () => {
+    let release: () => void = () => {};
+    const rows = [makeTask({ id: 'b1', status: 'running' })];
+    const calls = stubFetch((url) =>
+      url === '/api/tasks' ? new Promise<Response>((r) => (release = () => r(listReply(rows)))) : undefined,
+    );
+    for (let i = 0; i < 6; i++) {
+      // Nothing fetched lately: the first goes out at once; the rest fall inside the gap.
+      if (i === 1) setRefetchGapMs(60_000);
+      apply({ type: 'task-updated', taskId: 'b1', status: 'running', updatedAt: `2026-12-07T00:00:0${i}.000Z` } as WsEvent);
+    }
+    const lists = () => calls.filter((c) => c.url === '/api/tasks').length;
+    assert.equal(lists(), 1, 'the first event fetches at once');
+    release();
+    await flush();
+    // The other five folded into one follow-up that waits out the gap (timing: see coalesce.test.ts).
+    assert.equal(lists(), 1);
+    cancelPendingRefetches();
+  });
+
+  test('a fetch already overtaken by newer events does not overwrite them; the one after does', async () => {
+    const answers: Array<(r: Response) => void> = [];
+    stubFetch((url) => (url === '/api/tasks' ? new Promise<Response>((r) => answers.push(r)) : undefined));
+    useRunStore.setState({ tasks: [makeTask({ id: 'o1', status: 'pending' })] });
+    apply({ type: 'task-started', taskId: 'o1', runId: 'r', startedAt: '' } as WsEvent);
+    apply({ type: 'task-completed', taskId: 'o1', runId: 'r', status: 'completed', completedAt: '' } as WsEvent);
+    assert.equal(store().tasks[0].status, 'completed');
+    // The first answer was taken before the finish: it must not put "running" back.
+    answers[0](listReply([makeTask({ id: 'o1', status: 'running', runId: 'r' })]));
+    await flush();
+    assert.equal(store().tasks[0].status, 'completed');
+    assert.equal(answers.length, 2, 'one follow-up for the event that came in meanwhile');
+    answers[1](listReply([makeTask({ id: 'o1', status: 'completed', runId: 'r' })]));
+    await flush();
+    assert.equal(store().tasks[0].status, 'completed');
+  });
+
+  test('only a queued or finished task moves the side lists; a start or an edit does not', () => {
+    stubFetch((url) => (url === '/api/tasks' ? listReply([]) : undefined));
+    apply({ type: 'task-started', taskId: 'x', runId: 'r', startedAt: '' } as WsEvent);
+    apply({ type: 'task-updated', taskId: 'x', status: 'running', updatedAt: '' } as WsEvent);
+    assert.equal(store().queuedTick, 0);
+    assert.equal(store().finishedTick, 0);
+    apply({ type: 'task-queued', taskId: 'y', title: '', status: 'pending', createdAt: '' } as WsEvent);
+    apply({ type: 'task-completed', taskId: 'x', runId: 'r', status: 'completed', completedAt: '' } as WsEvent);
+    assert.equal(store().queuedTick, 1);
+    assert.equal(store().finishedTick, 1);
+  });
+
+  test('a usage reading alone refreshes the quota, not the list or the open task', async () => {
+    const quota = { sleeping: false, sleepUntil: null, activeRunId: null, usageGate: null };
+    const calls = stubFetch((url) => {
+      if (url === '/api/quota') return json(quota);
+      if (url === '/api/tasks') return listReply([]);
+      return undefined;
+    });
+    useRunStore.setState({ quota: quota as never });
+    const tick = useJourneyStore.getState().refreshTick;
+    apply({ type: 'quota-updated', windowTokensUsed: 10, windowResetAt: null, sleeping: false, usageGate: null } as WsEvent);
+    await flush();
+    assert.equal(calls.filter((c) => c.url === '/api/tasks').length, 0);
+    assert.equal(calls.filter((c) => c.url === '/api/quota').length, 1);
+    assert.equal(useJourneyStore.getState().refreshTick, tick);
+
+    // Falling asleep (or a usage hold starting) can move task status: then the list too.
+    apply({ type: 'quota-updated', windowTokensUsed: 10, windowResetAt: null, sleeping: true } as WsEvent);
+    await flush();
+    assert.equal(calls.filter((c) => c.url === '/api/tasks').length, 1);
+    assert.ok(useJourneyStore.getState().refreshTick > tick);
+    useRunStore.setState({ quota: quota as never });
+    apply({
+      type: 'quota-updated',
+      windowTokensUsed: 10,
+      windowResetAt: null,
+      sleeping: false,
+      usageGate: { kind: 'yield', until: '2026-12-07T09:00:00.000Z' },
+    } as WsEvent);
+    await flush();
+    assert.equal(calls.filter((c) => c.url === '/api/tasks').length, 2);
+  });
+});
+
+describe('after a socket reconnect (M60)', () => {
+  test('reads the list, quota and questions again, and follows a run that started unseen', async () => {
+    const calls = stubFetch((url) => {
+      if (url === '/api/tasks') return json({ tasks: [makeTask({ id: 'rs', status: 'running', runId: 'new-run' })], blockedTaskIds: [], runs: {} });
+      if (url === '/api/quota') return json({ sleeping: false, sleepUntil: null, activeRunId: null });
+      if (url === '/api/questions') return json({ questions: [] });
+      if (url === '/api/runs/new-run') return json(makeRun({ id: 'new-run', currentStage: 'pm' }));
+      if (url === '/api/runs/new-run/artifacts') return json({ artifacts: [] });
+      return undefined;
+    });
+    apply(runStarted('old-run'));
+    await flush();
+    const tick = useJourneyStore.getState().refreshTick;
+    await store().resync();
+    await flush();
+    assert.equal(store().resyncTick, 1);
+    assert.equal(store().tasks[0].status, 'running');
+    assert.equal(store().currentRun?.id, 'new-run');
+    assert.deepEqual(store().stages.map((x) => [x.stage, x.status]), [['pm', 'running'], ['backend', 'pending'], ['techlead', 'pending']]);
+    assert.ok(useJourneyStore.getState().refreshTick > tick, 'an open task reads its record again');
+    for (const url of ['/api/tasks', '/api/quota', '/api/questions']) {
+      assert.ok(calls.some((c) => c.url === url), url);
+    }
+  });
+
+  test('a run the owner opened by hand stays the one shown', async () => {
+    stubFetch((url) => {
+      if (url === '/api/tasks') return json({ tasks: [makeTask({ id: 'rs', status: 'running', runId: 'live' })], blockedTaskIds: [], runs: {} });
+      if (url === '/api/runs/picked') return json(makeRun({ id: 'picked', status: 'completed' }));
+      if (url === '/api/runs/picked/artifacts') return json({ artifacts: [] });
+      if (url === '/api/quota') return json({ sleeping: false });
+      return undefined;
+    });
+    await store().viewRun('picked');
+    await store().resync();
+    assert.equal(store().currentRun?.id, 'picked');
+    assert.equal(store().viewedRunId, 'picked');
   });
 });
 

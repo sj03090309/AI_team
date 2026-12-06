@@ -20,6 +20,7 @@ import { roleKo, withParticle } from '../agents';
 import { notify } from '../notifications';
 import { useJourneyStore } from './journeyStore';
 import { useStaffFeed } from './staffFeedStore';
+import { coalesce, type Coalesced } from './coalesce';
 
 export type StageUiStatus = 'pending' | 'running' | 'done' | 'failed';
 
@@ -77,6 +78,22 @@ interface RunStoreState {
   studyTick: number;
   /** Bumped when the idea scout files suggestions (M26) — the panel refetches on it. */
   backlogTick: number;
+  /**
+   * M60: what the side lists actually depend on, instead of "the task list
+   * changed". A task joining the queue (a suggestion may have become it) and
+   * a task finishing (its run filed lessons and suggestions) are the only
+   * task events that change 할 일 제안 / 팀이 배운 것; a stage starting does not.
+   */
+  queuedTick: number;
+  finishedTick: number;
+  /**
+   * Bumped after the socket came back from a drop (M60). Messages sent while
+   * it was down are gone for good, so everything that waits on them reads
+   * once more instead of staying stale until the next unrelated event.
+   */
+  resyncTick: number;
+  /** Catches up after a socket reconnect: list, quota, questions, the run on screen. */
+  resync: () => Promise<void>;
   /**
    * Tasks the scheduler is holding back because something earlier in the same
    * folder failed (M17). Derived server-side and refetched with the list.
@@ -370,6 +387,61 @@ function setTasksIfChanged(
   });
 }
 
+/**
+ * A task event's own fields applied to the row it names (M60), so the list
+ * shows the new status the moment the event lands. The events carry no whole
+ * row (no prompt, folder or order), and the blocked set and run briefs are
+ * worked out server-side, so a refetch still follows — but one per burst,
+ * not one per message (see refetchTasks). Returns `tasks` itself when the
+ * row is unknown or already says this.
+ */
+export function patchTaskFromEvent(tasks: Task[], event: WsEvent): Task[] {
+  let id: string;
+  let patch: Partial<Task>;
+  switch (event.type) {
+    case 'task-updated':
+      id = event.taskId;
+      patch = { status: event.status, ...(event.updatedAt ? { updatedAt: event.updatedAt } : {}) };
+      break;
+    case 'task-started':
+      id = event.taskId;
+      patch = { status: 'running', runId: event.runId, ...(event.startedAt ? { updatedAt: event.startedAt } : {}) };
+      break;
+    case 'task-completed':
+      id = event.taskId;
+      patch = {
+        status: event.status,
+        ...(event.runId ? { runId: event.runId } : {}),
+        ...(event.completedAt ? { updatedAt: event.completedAt } : {}),
+      };
+      break;
+    default:
+      return tasks;
+  }
+  const i = tasks.findIndex((t) => t.id === id);
+  if (i === -1) return tasks;
+  const row = tasks[i];
+  if ((Object.keys(patch) as Array<keyof Task>).every((k) => row[k] === patch[k])) return tasks;
+  const next = [...tasks];
+  next[i] = { ...row, ...patch };
+  return next;
+}
+
+/** A usage-gate state as one comparable string (quota-updated vs the snapshot held). */
+function gateKey(gate: QuotaState['usageGate']): string {
+  return gate ? `${gate.kind}:${gate.until}` : '';
+}
+
+/**
+ * The window in which further reasons to refetch fold into one request (M60).
+ * Short enough that a list never lags a real change by a noticeable beat.
+ */
+let refetchGapMs = 500;
+/** Tests only: 0 sends every follow-up fetch at once, so `flush()` sees it. */
+export function setRefetchGapMs(ms: number): void {
+  refetchGapMs = ms;
+}
+
 /** One turn of the owner↔assistant conversation (M19). */
 export interface AskEntry {
   id: string;
@@ -475,6 +547,18 @@ function narrate(e: WsEvent): { icon: string; text: string } | null {
 // Only the latest requested record may take over the detail view.
 let runViewRequest = 0;
 
+/**
+ * The list and quota refetches socket events ask for, one per burst (M60).
+ * Assigned right after the store exists — they write into it.
+ */
+let refetchTasks: Coalesced;
+let refetchQuota: Coalesced;
+/** Tests only: drop follow-up fetches still waiting for their turn. */
+export function cancelPendingRefetches(): void {
+  refetchTasks.cancel();
+  refetchQuota.cancel();
+}
+
 export const useRunStore = create<RunStoreState>((set, get) => ({
   presets: [],
   currentRun: null,
@@ -490,6 +574,9 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
   hydrated: false,
   studyTick: 0,
   backlogTick: 0,
+  queuedTick: 0,
+  finishedTick: 0,
+  resyncTick: 0,
   blockedTaskIds: new Set(),
   runBriefs: {},
   questions: [],
@@ -864,9 +951,9 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
         break;
       }
 
-      // M7 task-queue events don't carry the full Task row, so just refetch
-      // the list — same lightweight "event -> REST refetch" pattern already
-      // used for artifact-created/budget-updated above.
+      // M7 task-queue events don't carry the full Task row, so the list is
+      // refetched — since M60 after first applying what the event does say
+      // (status, run) to the row, and once per burst of events.
       case 'task-queued':
       case 'task-updated':
       case 'task-started':
@@ -881,9 +968,11 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
           next.delete(event.taskId);
           set({ cancelRequested: next });
         }
-        getTasks()
-          .then((tasks) => setTasksIfChanged(set, tasks))
-          .catch(() => {});
+        const patched = patchTaskFromEvent(get().tasks, event);
+        if (patched !== get().tasks) set({ tasks: patched });
+        if (event.type === 'task-queued') set((st) => ({ queuedTick: st.queuedTick + 1 }));
+        if (event.type === 'task-completed') set((st) => ({ finishedTick: st.finishedTick + 1 }));
+        refetchTasks.request();
         break;
       }
 
@@ -946,34 +1035,99 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
       // --- M8/M9 quota + sleep/wake events. None carry the full QuotaState,
       // so refetch the authoritative snapshot (same event -> REST refetch
       // pattern used above). ---
-      case 'quota-updated':
+      //
+      // quota-updated comes after nearly every stage just to move the usage
+      // numbers (M60): only when it says the queue fell asleep, woke, or was
+      // held back or let go can a task's status have moved along with it.
+      case 'quota-updated': {
+        const held = get().quota;
+        const shifted =
+          !held ||
+          held.sleeping !== event.sleeping ||
+          (event.usageGate !== undefined && gateKey(held.usageGate) !== gateKey(event.usageGate));
+        refetchQuota.request();
+        if (shifted) {
+          useJourneyStore.getState().bump();
+          refetchTasks.request();
+        }
+        break;
+      }
+
       case 'quota-exhausted':
       case 'sleeping':
       case 'waking':
       case 'resumed': {
-        getQuota()
-          .then((quota) => set(quotaPatch(quota)))
-          .catch(() => {});
+        refetchQuota.request();
         // A resume (after rest, or after the owner approved the plan) flips the task
         // back to running without a task-updated event: without this refetch the
         // list and the detail keep saying "쉬는 중" until the next stage ends.
         useJourneyStore.getState().bump();
-        getTasks()
-          .then((tasks) => setTasksIfChanged(set, tasks))
-          .catch(() => {});
+        refetchTasks.request();
         break;
       }
 
       case 'auth-error': {
         set({ authErrorMessage: event.message });
-        getQuota()
-          .then((quota) => set(quotaPatch(quota)))
-          .catch(() => {});
+        refetchQuota.request();
         break;
       }
     }
   },
 
   selectArtifact: (id: string | null) => set({ selectedArtifactId: id }),
+
+  resync: async () => {
+    set((st) => ({ resyncTick: st.resyncTick + 1 }));
+    // Whatever is open reads its record again — its own events may be among the lost ones.
+    useJourneyStore.getState().bump();
+    refetchQuota.request();
+    get()
+      .loadQuestions()
+      .catch(() => {});
+    try {
+      await get().loadTasks();
+    } catch {
+      return; // server still down; the next reconnect tries again
+    }
+    // The run the office and the team chat follow may have moved on (or started) unseen.
+    const request = runViewRequest;
+    const st = get();
+    const live = st.tasks.find((t) => t.status === 'running') ?? st.tasks.find((t) => t.status === 'paused');
+    const runId = st.viewedRunId ?? live?.runId ?? st.currentRun?.id ?? null;
+    if (!runId) return;
+    try {
+      const run = await getRun(runId);
+      if (!run || request !== runViewRequest) return;
+      const [artifacts, planned] = await Promise.all([getArtifacts(runId), plannedStagesFor(run, get().presets)]);
+      if (request !== runViewRequest) return;
+      const same = get().currentRun?.id === runId;
+      set({
+        currentRun: toCurrentRun(run),
+        stages: stagesForRun(run, artifacts, get().presets, planned),
+        artifacts,
+        ...(same ? {} : { selectedArtifactId: null, haltReason: null }),
+      });
+    } catch {
+      /* the list is current; the office catches up on the next event */
+    }
+  },
 }));
+
+refetchTasks = coalesce(async (superseded) => {
+  try {
+    const result = await getTasks();
+    // Already behind events that arrived meanwhile — the fetch right behind it says it better.
+    if (!superseded()) setTasksIfChanged(useRunStore.setState, result);
+  } catch {
+    /* the next event, or the reconnect catch-up, tries again */
+  }
+}, () => refetchGapMs);
+
+refetchQuota = coalesce(async () => {
+  try {
+    useRunStore.setState(quotaPatch(await getQuota()));
+  } catch {
+    /* same */
+  }
+}, () => refetchGapMs);
 

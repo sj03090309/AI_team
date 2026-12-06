@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { getTrends, type RoleTrends, type TrendNote } from '../api/client';
 import { roleKo } from '../agents';
 import { useRunStore } from '../store/runStore';
+import { useRefreshOnKey } from '../useRefreshOnKey';
 
 /**
  * What the team studied while it had nothing to build.
@@ -27,8 +28,7 @@ function dayLabel(iso: string): string {
 }
 
 export function TeamStudy({ defaultOpen = false, embedded = false }: { defaultOpen?: boolean; embedded?: boolean }) {
-  const tasks = useRunStore((s) => s.tasks);
-  const studyTick = useRunStore((s) => s.studyTick);
+  const reloadKey = useRunStore((s) => `${s.studyTick}|${s.resyncTick}`);
   const [trends, setTrends] = useState<RoleTrends[]>([]);
   const [open, setOpen] = useState(defaultOpen);
 
@@ -38,9 +38,10 @@ export function TeamStudy({ defaultOpen = false, embedded = false }: { defaultOp
       .catch(() => setTrends([]));
   }, []);
 
-  // Refetch when a study finishes (studyTick) and on the same task-list signal
-  // the other panels use, so this stays current without its own poll.
-  useEffect(refresh, [tasks, studyTick, refresh]);
+  // Refetch when a study finishes (studyTick) — the only thing that writes
+  // these notes — or after a reconnect. The task list used to trigger it too
+  // (M60: dropped), and nothing is read while the tab is hidden.
+  useRefreshOnKey(reloadKey, refresh);
 
   if (trends.length === 0) return null;
 
