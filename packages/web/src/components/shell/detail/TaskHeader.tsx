@@ -9,7 +9,7 @@ import { ActionButton } from './ActionButton';
 import { ActionMenu, type MenuItem } from './ActionMenu';
 import { Elapsed } from './Elapsed';
 import { EditPrompt } from './EditPrompt';
-import type { ActionPlan, PrInfo, TaskAction } from './taskDetailModel';
+import { isolatedChipTitle, type ActionPlan, type PrInfo, type TaskAction } from './taskDetailModel';
 import type { TaskActionsController } from './useTaskActions';
 
 /**
@@ -34,6 +34,8 @@ export function TaskHeader({
   pr,
   plan,
   ctl,
+  landedLocally = false,
+  isolationNote = null,
   onDeleteWorkspace,
 }: {
   task: Task;
@@ -41,6 +43,10 @@ export function TaskHeader({
   pr: PrInfo | null;
   plan: ActionPlan;
   ctl: TaskActionsController;
+  /** M59-E: brought into the owner's folder with 내 폴더에 반영 (no PR). */
+  landedLocally?: boolean;
+  /** M59-E: why it works in its own workspace, and that the folder is untouched until it lands. */
+  isolationNote?: string | null;
   onDeleteWorkspace: () => void;
 }) {
   const [editing, setEditing] = useState(false);
@@ -98,11 +104,17 @@ export function TaskHeader({
               </span>
               <Elapsed task={task} run={run} />
               {task.isolated && (
+                <span className="chip" title={isolatedChipTitle(task.isolatedReason ?? null)}>
+                  따로 작업 공간
+                </span>
+              )}
+              {landedLocally && (
                 <span
                   className="chip"
-                  title="같은 폴더에서 도는 다른 작업과 겹치지 않도록, 따로 떼어 둔 작업 공간에서 일해요."
+                  title="따로 작업 공간에서 만든 결과를 내 폴더에 합쳤어요."
+                  style={{ '--chip-fg': 'var(--ok)', '--chip-bg': 'var(--ok-dim)' } as CSSProperties}
                 >
-                  따로 작업 공간
+                  내 폴더에 반영됨
                 </span>
               )}
               {task.planFirst && (
@@ -147,6 +159,12 @@ export function TaskHeader({
           </div>
         )}
       </div>
+
+      {isolationNote && (
+        <p className="break-words text-[13.5px] leading-relaxed" style={{ color: 'var(--text-2)' }}>
+          {isolationNote}
+        </p>
+      )}
 
       {/* What was flagged when it was handed over (M59) — for a scheduled task,
           the only place the owner hears about it. */}

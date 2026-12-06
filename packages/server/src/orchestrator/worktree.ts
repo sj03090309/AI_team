@@ -135,14 +135,20 @@ export type WorktreeResult =
  * - `existingPath` is what a previous attempt stored. It is only trusted when
  *   it passes isManagedWorktreePath.
  *
- * The new branch starts at the repo's current HEAD — committed work only.
- * Uncommitted changes in the owner's own checkout stay there.
+ * The new branch starts at the repo's current HEAD (or `startPoint`) —
+ * committed work only. Uncommitted changes in the owner's own checkout stay there.
  */
 export function ensureTaskWorktree(params: {
   repoPath: string;
   taskId: string;
   branch: string;
   existingPath?: string | null;
+  /**
+   * Where a NEW branch starts, instead of the repo's HEAD (M59-E): the commit
+   * an unmerged earlier task ended at, or the last commit a resumed run made.
+   * Ignored when the branch already exists.
+   */
+  startPoint?: string | null;
 }): WorktreeResult {
   try {
     return createOrFind(params);
@@ -156,8 +162,9 @@ function createOrFind(params: {
   taskId: string;
   branch: string;
   existingPath?: string | null;
+  startPoint?: string | null;
 }): WorktreeResult {
-  const { repoPath, taskId, branch, existingPath } = params;
+  const { repoPath, taskId, branch, existingPath, startPoint } = params;
 
   let top: string;
   try {
@@ -192,6 +199,13 @@ function createOrFind(params: {
     headSha = gitOut(repoPath, ['rev-parse', '--verify', 'HEAD']);
   } catch {
     throw new Error('아직 커밋이 하나도 없는 저장소예요');
+  }
+  if (startPoint) {
+    try {
+      headSha = gitOut(repoPath, ['rev-parse', '--verify', `${startPoint}^{commit}`]);
+    } catch {
+      throw new Error(`이어서 시작할 커밋을 찾지 못했어요 (${startPoint.slice(0, 7)})`);
+    }
   }
 
   try {
@@ -279,6 +293,20 @@ export function cleanupTaskWorktree(task: Pick<Task, 'id' | 'workspacePath'>, wh
   if (result.status !== 'kept') setTaskWorktreePath(task.id, null);
   logRemoval(result, why);
   return result;
+}
+
+/**
+ * Once a task's result is in the owner's folder (its PR merged, or 내 폴더에
+ * 반영, M59-E), its own worktree has done its job. Skipped while the task could
+ * still use it — the cleanup is housekeeping and must never pull the floor out
+ * from under a run.
+ */
+export function tidyWorktreeAfterMerge(
+  task: Pick<Task, 'id' | 'workspacePath' | 'status'>,
+  why = 'PR 머지',
+): WorktreeRemoval | null {
+  if (task.status === 'running' || task.status === 'paused' || task.status === 'pending') return null;
+  return cleanupTaskWorktree(task, why);
 }
 
 /** Same, for a worktree whose task row is being (or has been) deleted: the path is passed in. */

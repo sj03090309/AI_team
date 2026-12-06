@@ -1,7 +1,7 @@
 import type { PresetSummary } from '../../api/client';
 import { ScheduleChoice } from '../schedules/ScheduleChoice';
 import type { ScheduleDraft } from '../schedules/scheduleModel';
-import { PRESET_KO, planFirstHint, soloHint } from './taskQueueModel';
+import { ISOLATED_HINT, ISOLATED_LABEL, PRESET_KO, planFirstHint, soloHint } from './taskQueueModel';
 
 /**
  * 혼자 빠르게 (M59), next to the "who will work on this" line: one engineer
@@ -82,8 +82,8 @@ export function TaskOptions({
         checked={isolated}
         onChange={setIsolated}
         disabled={submitting}
-        label="따로 작업 공간에서 (같은 저장소 동시 진행)"
-        hint="작업 공간을 따로 만들어서, 같은 저장소의 다른 일과 동시에 진행해요."
+        label={ISOLATED_LABEL}
+        hint={ISOLATED_HINT}
       />
       <ScheduleChoice draft={schedule} setDraft={setSchedule} disabled={submitting} />
     </div>

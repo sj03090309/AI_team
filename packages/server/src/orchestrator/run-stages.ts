@@ -13,7 +13,7 @@ import {
 import { deleteArtifactsByTypes, listArtifactsByRun } from '../db/artifacts.js';
 import { getRun, updateRunLastPauseReason } from '../db/runs.js';
 import { discardResumeNotes, listRunCommits, listStageTimes, type RunCommit } from '../db/run-stages.js';
-import { getTaskByRunId, listTasksByWorkspace, updateTask } from '../db/tasks.js';
+import { getTaskByRunId, getTaskWorktreePath, listTasksByWorkspace, setTaskWorkHead, updateTask } from '../db/tasks.js';
 import { presetForTask } from '../presets/compose.js';
 import { resolvePreset } from '../presets/index.js';
 import {
@@ -109,7 +109,10 @@ function blockedReason(run: Run, task: Task | undefined): string | null {
     return '지금 진행 중인 작업이라 되돌릴 수 없어요 — 멈춘 뒤에 다시 시도해 주세요';
   }
   if (run.prMergedAt) {
-    return '이미 GitHub에 반영(머지)한 작업이라 되돌릴 수 없어요 — 되돌리려면 GitHub에서 직접 되돌려 주세요';
+    // M59-E: a separate-workspace result let in without a PR was merged locally.
+    return run.prNumber == null && task?.workBranch
+      ? '이미 내 폴더에 반영한 작업이라 여기서는 되돌릴 수 없어요'
+      : '이미 GitHub에 반영(머지)한 작업이라 되돌릴 수 없어요 — 되돌리려면 GitHub에서 직접 되돌려 주세요';
   }
   // Another task of the same folder may be mid-stage: its agents are editing the
   // very files a revert would touch, and git cannot see that until they commit.
@@ -142,7 +145,7 @@ export function inspectRunStages(runId: string): RunStageInspection | undefined 
   const names = planned.map((p) => p.stage);
   const artifactTypes = new Set(artifacts.map((a) => a.type));
   const times = new Map(listStageTimes(runId).map((t) => [t.stage, t]));
-  const cwd = task?.workspacePath;
+  const cwd = task ? workingFolderOf(task) : undefined;
 
   // Commits: the pipeline's own record, or — for a run from before M55 — what
   // the workspace's history says. A folder that cannot be read leaves them empty
@@ -226,7 +229,7 @@ export function rollbackRunToStage(runId: string, toStage: string): RollbackOutc
   // canRollbackTo already implies recorded commits, which implies a task — but
   // say it in code rather than lean on that.
   if (!task) return { ok: false, status: 409, error: '이 실행의 작업을 찾을 수 없어요' };
-  const cwd = task.workspacePath;
+  const cwd = workingFolderOf(task);
   if (!existsSync(cwd)) return { ok: false, status: 409, error: `작업 폴더를 찾을 수 없어요: ${cwd}` };
 
   let dirty: boolean;
@@ -294,7 +297,21 @@ export function rollbackRunToStage(runId: string, toStage: string): RollbackOutc
     task,
     `${stageKo(toStage)} 단계 직후로 되돌렸어요 (${reverted.length}개 되돌림) — 확인해 주세요`,
   );
-  return { ok: true, result: { reverted, head: gitHeadSha(cwd) }, task: updated };
+  const head = gitHeadSha(cwd);
+  // M59-E: what 내 폴더에 반영 merges is where the work now ends, reverts included.
+  if (task.workBranch && cwd !== task.workspacePath) setTaskWorkHead(task.id, head);
+  return { ok: true, result: { reverted, head }, task: updated };
+}
+
+/**
+ * Where a task's commits are: its own worktree while it has one (a separate
+ * workspace task, M55/M59-E), the folder itself otherwise. The worktree's
+ * branch is the history its stage commits are part of — the folder's HEAD
+ * does not have them until they are let in.
+ */
+function workingFolderOf(task: Task): string {
+  const worktree = getTaskWorktreePath(task.id);
+  return worktree && existsSync(worktree) ? worktree : task.workspacePath;
 }
 
 /** A rollback changed the work, so the owner is asked to look: needs-review, with the reason on the run. */

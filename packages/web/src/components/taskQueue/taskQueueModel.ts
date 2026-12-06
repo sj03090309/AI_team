@@ -1,4 +1,4 @@
-import { DEFAULT_TASK_ENGINE, type Task, type TaskEngine, type TaskPrecheck, type TaskPrecheckRequest, type TaskStatus } from '@aiteam/shared';
+import { DEFAULT_TASK_ENGINE, needsLanding, type Task, type TaskEngine, type TaskPrecheck, type TaskPrecheckRequest, type TaskStatus } from '@aiteam/shared';
 import type { EngineStatus } from '../../api/client';
 import { roleKo, withParticle } from '../../agents';
 
@@ -217,6 +217,18 @@ export function planFirstHint(solo: boolean): string {
     : '팀이 계획부터 세워서 보여드려요. 괜찮다고 하시면 그때 만들기 시작해요.';
 }
 
+/**
+ * M59-E: a new task works in its own workspace unless the owner turns it off,
+ * so the folder they also work in by hand is never touched until they press
+ * 내 폴더에 반영. Only the screen defaults to it — the API's own default stays
+ * off for callers that never send the field.
+ */
+export const ISOLATED_BY_DEFAULT = true;
+
+export const ISOLATED_LABEL = '따로 작업 공간에서 하기 (추천)';
+export const ISOLATED_HINT =
+  '작업 공간을 따로 만들어서 해요. 내 폴더는 그대로라서, 결과는 끝난 뒤 ‘내 폴더에 반영’을 눌러야 들어와요. 같은 저장소의 다른 일과 동시에 할 수도 있어요.';
+
 /** What 혼자 빠르게 says next to its switch, or why it can't be used with this card. */
 export function soloHint(preset: string): string {
   return preset !== 'auto'
@@ -270,7 +282,8 @@ export interface FolderSummary {
  * Cancelled tasks count toward nothing — the owner stopped them on purpose.
  *
  * With `runs` (M55) the counts follow the list's own 내 차례 group: a plan
- * waiting for approval and finished work with a PR still to land count as
+ * waiting for approval and finished work still to land — a PR to merge, or
+ * (M59-E) a separate workspace's result to bring into the folder — count as
  * `review` (what needs the owner) instead of waiting / done.
  */
 export function folderSummaries(
@@ -294,7 +307,7 @@ export function folderSummaries(
     const run = runs && t.runId ? runs[t.runId] : undefined;
     if (t.status === 'running') f.running++;
     else if (t.status === 'paused' && t.holdReason === 'plan-approval' && runs) f.review++;
-    else if (t.status === 'completed' && run?.prNumber != null && run.prMergedAt == null) f.review++;
+    else if (t.status === 'completed' && needsLanding(t, run, tasks)) f.review++;
     else if (t.status === 'pending' || t.status === 'paused') {
       f.waiting++;
       if (blockedTaskIds.has(t.id)) f.held++;

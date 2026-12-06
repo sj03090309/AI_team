@@ -19,6 +19,8 @@ const dir = mkdtempSync(join(tmpdir(), 'aiteam-merge-cleanup-'));
 process.env.DB_PATH = join(dir, 'db.sqlite');
 process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
 process.env.GITHUB_TOKEN = 'dummy-token-for-tests';
+// M59-E: the merge route then pulls into the folder — from here, never from GitHub.
+process.env.AITEAM_TEST_GITHUB_GIT_URL = join(dir, 'no-such-remote');
 
 const Fastify = (await import('fastify')).default;
 const { registerHttpRoutes } = await import('../src/http/routes.js');

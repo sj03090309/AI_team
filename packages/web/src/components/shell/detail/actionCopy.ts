@@ -34,6 +34,11 @@ export const ACTION_COPY: Record<TaskAction, ActionCopy> = {
     busyLabel: '반영 중…',
     hint: '확인한 변경 내용을 진짜 프로젝트에 합쳐요.',
   },
+  mergeLocal: {
+    label: '내 폴더에 반영',
+    busyLabel: '반영 중…',
+    hint: '따로 작업 공간에서 만든 결과를 내 폴더(지금 가지)에 합쳐요. 누르면 무엇이 바뀌는지 먼저 보여 줘요.',
+  },
   bump: {
     label: '먼저 하기',
     busyLabel: '옮기는 중…',

@@ -14,6 +14,7 @@ import { useLoad } from '../../journey/useLoad';
 import { AttentionCard } from './AttentionCard';
 import { CodeTab } from './CodeTab';
 import { DetailTabs, panelId, tabId } from './DetailTabs';
+import { LocalMergeDialog } from './LocalMergeDialog';
 import { PlanTab } from './PlanTab';
 import { ProgressTab } from './ProgressTab';
 import { QuestionCard, RunQuestions } from './QuestionCard';
@@ -26,7 +27,9 @@ import {
   defaultTab,
   hasOpenPr,
   inputView,
+  isolationNote,
   isWaitingForPlan,
+  landingView,
   prOf,
   resolveTab,
   showsStopLine,
@@ -144,8 +147,13 @@ function Loaded({ task }: { task: Task }) {
   const runData = run.status === 'ready' ? run.data : undefined;
   const pr = prOf(brief, runData);
   const openPr = hasOpenPr(pr);
-  const banner = bannerFor(task, openPr);
-  const actions = taskActions(task, { hasOpenPr: openPr, banner });
+  // M59-E: where a separate workspace's result stands against the owner's folder.
+  const landingRun = brief ?? runData;
+  const allTasks = useRunStore((s) => s.tasks);
+  const landing = useMemo(() => landingView(task, landingRun, allTasks), [task, landingRun, allTasks]);
+  const banner = bannerFor(task, openPr || landing.localPending);
+  const actions = taskActions(task, { hasOpenPr: openPr, banner, localMerge: landing.localPending });
+  const isolation = isolationNote(task, landing, pr);
   const reason = reasonForDisplay(brief ? brief.lastPauseReason : runData?.lastPauseReason);
 
   const ctl = useTaskActions(task);
@@ -194,6 +202,8 @@ function Loaded({ task }: { task: Task }) {
             pr={pr}
             plan={actions}
             ctl={ctl}
+            landedLocally={landing.landedLocally}
+            isolationNote={isolation}
             onDeleteWorkspace={() => setDeleteOpen(true)}
           />
 
@@ -222,6 +232,7 @@ function Loaded({ task }: { task: Task }) {
               kind={banner}
               reason={reason}
               pr={pr}
+              local={landing.localPending && !openPr}
               ctl={ctl}
               decision={decision}
               planReady={artifacts.status !== 'loading'}
@@ -285,6 +296,8 @@ function Loaded({ task }: { task: Task }) {
           inheritable={task.attachments?.length ?? 0}
         />
       )}
+
+      {ctl.localOpen && <LocalMergeDialog taskId={task.id} ctl={ctl} />}
 
       {deleteOpen && (
         <Suspense fallback={null}>

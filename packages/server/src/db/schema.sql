@@ -110,7 +110,15 @@ CREATE TABLE IF NOT EXISTS tasks (
   -- 경고 목록(JSON 배열, 없으면 NULL).
   request TEXT,
   solo INTEGER NOT NULL DEFAULT 0,
-  precheck TEXT
+  precheck TEXT,
+  -- M59-E 내 폴더에 반영: work_branch는 따로 작업 공간의 커밋이 쌓이는 가지
+  -- (이어서 작업이면 아직 반영 안 된 앞 작업의 가지를 그대로 이어 쓴다),
+  -- work_head는 이 작업이 끝났을 때 그 가지의 커밋(반영할 때 이것까지 합친다),
+  -- isolated_reason은 오너가 고르지 않았는데 따로 작업 공간으로 간 이유
+  -- ('dirty-folder' = 폴더에 저장 안 된 변경이 있었음, 'parent' = 앞 작업을 이어서).
+  work_branch TEXT,
+  work_head TEXT,
+  isolated_reason TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);

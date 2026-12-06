@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 import { config } from '../config.js';
+import { branchNameFor } from '../git/github.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -95,6 +96,8 @@ function runMigrationsWithBackup(database: Database.Database): void {
   if (needsTaskJudgingMigration(database)) pending.push(migrateAddTaskJudging);
   if (needsQuotaUsageReadingMigration(database)) pending.push(migrateQuotaAddUsageReading);
   if (needsSteerNotesLiveMigration(database)) pending.push(migrateSteerNotesAddLive);
+  // After migrateTasksAddIsolation: the backfill reads isolated/worktree_path.
+  if (needsTasksLandingMigration(database)) pending.push(migrateTasksAddLanding);
   if (pending.length === 0) return;
 
   // Only snapshot when a migration will actually run — not on every boot.
@@ -225,6 +228,44 @@ function migrateSteerNotesAddLive(database: Database.Database): void {
 function needsSteerNotesLiveMigration(database: Database.Database): boolean {
   const columns = database.prepare('PRAGMA table_info(steer_notes)').all() as Array<{ name: string }>;
   return columns.length > 0 && !columns.some((c) => c.name === 'consumed_live');
+}
+
+/**
+ * M59-E 내 폴더에 반영: `tasks.work_branch` (the branch an isolated task's
+ * commits are on), `tasks.work_head` (that branch's commit when the task
+ * finished) and `tasks.isolated_reason` (why it went there unasked). Each
+ * column is checked on its own, like the plan gate.
+ *
+ * An isolated task from before this still has its worktree recorded and its
+ * result on a branch named the way the scheduler always named it — written
+ * down here so its result can be let into the folder like any new one.
+ */
+const TASKS_LANDING_COLUMNS: Array<[name: string, ddl: string]> = [
+  ['work_branch', 'work_branch TEXT'],
+  ['work_head', 'work_head TEXT'],
+  ['isolated_reason', 'isolated_reason TEXT'],
+];
+
+function migrateTasksAddLanding(database: Database.Database): void {
+  const columns = database.prepare('PRAGMA table_info(tasks)').all() as Array<{ name: string }>;
+  const have = new Set(columns.map((c) => c.name));
+  for (const [name, ddl] of TASKS_LANDING_COLUMNS) {
+    if (!have.has(name)) database.exec(`ALTER TABLE tasks ADD COLUMN ${ddl}`);
+  }
+  if (!have.has('work_branch') && have.has('isolated') && have.has('worktree_path')) {
+    const rows = database
+      .prepare('SELECT id, prompt FROM tasks WHERE isolated = 1 AND worktree_path IS NOT NULL AND work_branch IS NULL')
+      .all() as Array<{ id: string; prompt: string }>;
+    const set = database.prepare('UPDATE tasks SET work_branch = ? WHERE id = ?');
+    for (const r of rows) set.run(branchNameFor(r.prompt.split('\n')[0].slice(0, 60), r.id), r.id);
+  }
+}
+
+function needsTasksLandingMigration(database: Database.Database): boolean {
+  const columns = database.prepare('PRAGMA table_info(tasks)').all() as Array<{ name: string }>;
+  if (columns.length === 0) return false;
+  const have = new Set(columns.map((c) => c.name));
+  return TASKS_LANDING_COLUMNS.some(([name]) => !have.has(name));
 }
 
 /** M10: `tasks.parent_task_id` links a follow-up task to the task it continues. */

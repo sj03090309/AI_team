@@ -1,11 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Task } from '@aiteam/shared';
-import { acceptTask, cancelTask, mergeRunPr, patchTask, removeTask, retryTask } from '../../../api/client';
+import {
+  acceptTask,
+  cancelTask,
+  mergeRunPr,
+  mergeTaskLocally,
+  patchTask,
+  removeTask,
+  retryTask,
+} from '../../../api/client';
 import { useRunStore } from '../../../store/runStore';
 import { openPage } from '../../../store/shellStore';
 import { plainError } from '../../journey/journeyModel';
 import { URGENT_PRIORITY } from '../../taskQueue/taskQueueModel';
-import type { TaskAction } from './taskDetailModel';
+import { localMergeNotice, prMergeNotice, type TaskAction } from './taskDetailModel';
 
 /** A one-off note ("받아들였어요") says its piece, then gets out of the way. */
 const NOTICE_MS = 8000;
@@ -24,6 +32,8 @@ export function useTaskActions(task: Task) {
   const inFlight = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  /** M59-E: the 내 폴더에 반영 confirmation is open. */
+  const [localOpen, setLocalOpen] = useState(false);
 
   useEffect(() => {
     if (!notice) return;
@@ -76,11 +86,17 @@ export function useTaskActions(task: Task) {
       case 'merge':
         return run(action, async () => {
           if (!task.runId) throw new Error('반영할 변경을 찾지 못했어요. 목록을 새로 불러온 뒤 다시 눌러 주세요.');
-          await mergeRunPr(task.runId);
+          const { localSync } = await mergeRunPr(task.runId);
           // Read the real state back instead of faking it here: the server records the merge.
           await loadTasks();
-          return '반영했어요.';
+          return prMergeNotice(localSync);
         });
+      case 'mergeLocal':
+        // Never straight away: the dialog says which folder, branch and files first.
+        setError(null);
+        setNotice(null);
+        setLocalOpen(true);
+        return Promise.resolve(true);
       case 'bump':
         return run(action, async () => {
           await patchTask(task.id, { priority: URGENT_PRIORITY });
@@ -101,6 +117,31 @@ export function useTaskActions(task: Task) {
     }
   }
 
+  /**
+   * The dialog's 반영하기. A refusal (unsaved changes, a conflict that was
+   * undone) comes back to the dialog, which lists the files; only success
+   * closes it and says so under the header.
+   */
+  async function landLocally(): Promise<Error | null> {
+    if (inFlight.current) return null;
+    inFlight.current = true;
+    setBusy('mergeLocal');
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await mergeTaskLocally(task.id);
+      setLocalOpen(false);
+      setNotice(localMergeNotice(result));
+      await loadTasks().catch(() => undefined);
+      return null;
+    } catch (err) {
+      return err instanceof Error ? err : new Error(String(err));
+    } finally {
+      inFlight.current = false;
+      setBusy(null);
+    }
+  }
+
   /** "요청 고치기" — only accepted by the server while the task has not started. */
   function saveEdit(prompt: string): Promise<boolean> {
     const text = prompt.trim();
@@ -117,7 +158,18 @@ export function useTaskActions(task: Task) {
     setNotice(null);
   }
 
-  return { busy, cancelPending, error, notice, perform, saveEdit, clearMessages };
+  return {
+    busy,
+    cancelPending,
+    error,
+    notice,
+    perform,
+    saveEdit,
+    clearMessages,
+    localOpen,
+    closeLocal: () => setLocalOpen(false),
+    landLocally,
+  };
 }
 
 export type TaskActionsController = ReturnType<typeof useTaskActions>;
