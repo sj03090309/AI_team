@@ -44,7 +44,9 @@ delete process.env.ANTHROPIC_API_KEY;
  * orchestrator (git/github.ts) ever sees this value, and `git push` stays on
  * the Bash denylist so agents cannot use it even if they somehow got it.
  */
-const githubToken = process.env.GITHUB_TOKEN ?? process.env.GH_TOKEN ?? null;
+// An empty value (GITHUB_TOKEN= on a verification server) means "no GitHub", not
+// a token: with `??` it counted as configured and githubEnabled() said yes.
+const githubToken = process.env.GITHUB_TOKEN?.trim() || process.env.GH_TOKEN?.trim() || null;
 delete process.env.GITHUB_TOKEN;
 delete process.env.GH_TOKEN;
 
