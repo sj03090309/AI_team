@@ -15,7 +15,7 @@ import { useRunStore } from '../store/runStore';
 
 const PREVIEW_COUNT = 4;
 
-export function TeamLearning({ defaultOpen = false }: { defaultOpen?: boolean }) {
+export function TeamLearning({ defaultOpen = false, embedded = false }: { defaultOpen?: boolean; embedded?: boolean }) {
   const tasks = useRunStore((s) => s.tasks);
   const [lessons, setLessons] = useState<TeamLesson[]>([]);
   const [showAll, setShowAll] = useState(false);
@@ -43,45 +43,64 @@ export function TeamLearning({ defaultOpen = false }: { defaultOpen?: boolean })
   const shown = showAll ? lessons : lessons.slice(0, PREVIEW_COUNT);
   const repeated = lessons.filter((l) => l.hits > 1).length;
 
-  return (
-    <section className="panel flex flex-col">
-      <button
-        type="button"
-        className="panel-head w-full text-left"
-        style={{ borderBottom: open ? '1px solid var(--line)' : 'none' }}
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
-      >
+  // On its own page (`embedded`) there is nothing to fold away: the page's
+  // title and line already say what this is, and the list is what it is for.
+  const isOpen = embedded || open;
+  const headContent = (
+    <>
+      {!embedded && (
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
           <h2 className="h-title">팀이 배운 것</h2>
           <p className="h-sub mt-0">스스로 쌓은 교훈 — 다음 작업 때 자동으로 전달돼요.</p>
         </div>
-        <span className="flex shrink-0 items-center gap-2">
-          {repeated > 0 && (
-            <span
-              className="chip nums"
-              style={{ '--chip-fg': 'var(--warn)', '--chip-bg': 'var(--warn-dim)' } as React.CSSProperties}
-            >
-              반복 {repeated}
-            </span>
-          )}
+      )}
+      <span className="flex shrink-0 items-center gap-2">
+        {repeated > 0 && (
           <span
             className="chip nums"
-            style={{ '--chip-fg': 'var(--accent-hi)', '--chip-bg': 'var(--accent-dim)' } as React.CSSProperties}
+            style={{ '--chip-fg': 'var(--warn)', '--chip-bg': 'var(--warn-dim)' } as React.CSSProperties}
           >
-            {lessons.length}개
+            반복 {repeated}
           </span>
+        )}
+        <span
+          className="chip nums"
+          style={{ '--chip-fg': 'var(--accent-hi)', '--chip-bg': 'var(--accent-dim)' } as React.CSSProperties}
+        >
+          {lessons.length}개
+        </span>
+        {!embedded && (
           <span aria-hidden="true" style={{ color: 'var(--text-3)' }}>
             {open ? '▴' : '▾'}
           </span>
-        </span>
-      </button>
+        )}
+      </span>
+    </>
+  );
 
-      {!open ? null : (
+  return (
+    <section className="panel flex flex-col">
+      {embedded ? (
+        <div className="panel-head" style={{ borderBottom: '1px solid var(--line)' }}>
+          {headContent}
+        </div>
+      ) : (
+        <button
+          type="button"
+          className="panel-head w-full text-left"
+          style={{ borderBottom: open ? '1px solid var(--line)' : 'none' }}
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+        >
+          {headContent}
+        </button>
+      )}
+
+      {!isOpen ? null : (
         <>
       {repeated > 0 && (
         <p
-          className="mx-4 mt-3 flex items-start gap-2 p-3 text-[12.5px] leading-relaxed"
+          className="mx-4 mt-3 flex items-start gap-2 p-3 text-[13px] leading-relaxed"
           style={{
             borderRadius: 'var(--r-md)',
             background: 'var(--warn-dim)',
@@ -109,7 +128,7 @@ export function TeamLearning({ defaultOpen = false }: { defaultOpen?: boolean })
             <p className="break-words text-[13.5px] leading-relaxed" style={{ color: 'var(--text-2)' }}>
               {l.text}
             </p>
-            <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px]">
+            <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px]">
               {/* 이/가 depends on the final consonant — "팀장가" is broken Korean. */}
               <span style={{ color: 'var(--text-3)' }}>
                 {withParticle(roleKo(l.source), '이', '가')} 남김

@@ -9,9 +9,9 @@ import {
 } from '@aiteam/shared';
 import { roleKo } from '../../agents';
 import { sendReviewComments } from '../../api/client';
-import { useJourneyStore } from '../../store/journeyStore';
 import { useReviewStore } from '../../store/reviewStore';
 import { useRunStore } from '../../store/runStore';
+import { openTask } from '../../store/shellStore';
 import { ARTIFACT_VERB, plainError } from './journeyModel';
 import {
   DIFF_TONE_STYLE,
@@ -50,6 +50,16 @@ function inDemo(): boolean {
 export function CodeReview({ task, artifacts }: { task: Task; artifacts: Load<Artifact[]> }) {
   const data = artifacts.status === 'ready' ? artifacts.data : null;
   const files = useMemo(() => (data ? reviewFilesOf(data) : []), [data]);
+  if (!task.runId || files.length === 0) return null;
+  return <Review task={task} runId={task.runId} files={files} />;
+}
+
+/**
+ * The review for files the caller has already read out of the artifacts — the
+ * task pane needs the file count for its tab, so it parses once and passes the
+ * files in instead of having this parse them again.
+ */
+export function CodeReviewFiles({ task, files }: { task: Task; files: ReviewFile[] }) {
   if (!task.runId || files.length === 0) return null;
   return <Review task={task} runId={task.runId} files={files} />;
 }
@@ -130,7 +140,7 @@ function Review({ task, runId, files }: { task: Task; runId: string; files: Revi
           <h3 id="journey-review-title" className="h-title">
             바뀐 코드
           </h3>
-          <span className="nums text-[12.5px]" style={{ color: 'var(--text-3)' }}>
+          <span className="nums text-[13px]" style={{ color: 'var(--text-3)' }}>
             파일 {files.length}개 · <span style={{ color: 'var(--ok)' }}>+{added}</span>{' '}
             <span style={{ color: 'var(--danger)' }}>−{removed}</span>
           </span>
@@ -167,7 +177,7 @@ function Review({ task, runId, files }: { task: Task; runId: string; files: Revi
             <p className="h-label">남긴 코멘트 {drafts.length}개</p>
             <ul className="mt-1.5 flex flex-col gap-1">
               {drafts.map((d) => (
-                <li key={d.key} className="flex min-w-0 items-start gap-2 text-[12.5px]">
+                <li key={d.key} className="flex min-w-0 items-start gap-2 text-[13px]">
                   <span className="shrink-0 font-mono" style={{ color: 'var(--accent-hi)' }} title={d.file}>
                     {shortPath(d.file)}:{d.line}
                     {d.side === 'old' ? ' (지운 줄)' : ''}
@@ -175,13 +185,13 @@ function Review({ task, runId, files }: { task: Task; runId: string; files: Revi
                   <span className="min-w-0 flex-1 truncate" style={{ color: 'var(--text-2)' }} title={d.text}>
                     {d.text}
                   </span>
-                  <button type="button" className="term-btn term-btn-quiet shrink-0" style={{ minHeight: 28 }} onClick={() => editFromList(d)}>
+                  <button type="button" className="term-btn term-btn-quiet shrink-0" style={{ minHeight: 36 }} onClick={() => editFromList(d)}>
                     고치기
                   </button>
                   <button
                     type="button"
                     className="term-btn term-btn-quiet shrink-0"
-                    style={{ minHeight: 28 }}
+                    style={{ minHeight: 36 }}
                     onClick={() => remove(runId, d.key)}
                     aria-label={`${d.file} ${d.line}번째 줄 코멘트 지우기`}
                   >
@@ -218,7 +228,7 @@ function Review({ task, runId, files }: { task: Task; runId: string; files: Revi
           >
             {busy ? '보내는 중…' : `코멘트대로 다시 시키기${drafts.length > 0 ? ` (${drafts.length})` : ''}`}
           </button>
-          <span className="text-[12.5px] leading-snug" style={{ color: tooMany ? 'var(--danger)' : 'var(--text-3)' }}>
+          <span className="text-[13px] leading-snug" style={{ color: tooMany ? 'var(--danger)' : 'var(--text-3)' }}>
             {tooMany
               ? `코멘트는 한 번에 ${REVIEW_COMMENTS_MAX}개까지 보낼 수 있어요. 몇 개를 지워 주세요.`
               : blocked
@@ -248,7 +258,6 @@ function Review({ task, runId, files }: { task: Task; runId: string; files: Revi
 }
 
 function Sent({ result, count, demo }: { result: ReviewCommentsResponse; count: number; demo: boolean }) {
-  const openTask = useJourneyStore((s) => s.open);
   return (
     <div className="anim-rise flex flex-col gap-1.5 text-[13px] leading-relaxed" role="status">
       <p style={{ color: 'var(--ok)' }}>
@@ -312,16 +321,16 @@ function FileBlock({
           {file.path}
         </span>
         {change && (
-          <span className="shrink-0 text-[12px]" style={{ color: 'var(--text-3)' }}>
+          <span className="shrink-0 text-[13px]" style={{ color: 'var(--text-3)' }}>
             {CHANGE_LABEL[change]}
           </span>
         )}
         {commentCount > 0 && (
-          <span className="shrink-0 text-[12px]" style={{ color: 'var(--accent-hi)' }}>
+          <span className="shrink-0 text-[13px]" style={{ color: 'var(--accent-hi)' }}>
             코멘트 {commentCount}
           </span>
         )}
-        <span className="nums shrink-0 text-[12px]">
+        <span className="nums shrink-0 text-[13px]">
           <span style={{ color: 'var(--ok)' }}>+{file.added}</span>{' '}
           <span style={{ color: 'var(--danger)' }}>−{file.removed}</span>
         </span>
@@ -332,7 +341,7 @@ function FileBlock({
           {file.parts.map((part, i) => (
             <div key={`${part.artifactId}-${i}`}>
               {file.parts.length > 1 && (
-                <p className="px-1 pb-1 text-[12px]" style={{ color: 'var(--text-3)' }}>
+                <p className="px-1 pb-1 text-[13px]" style={{ color: 'var(--text-3)' }}>
                   {i + 1}차 · {roleKo(part.producedBy)} — {ARTIFACT_VERB[part.type] ?? part.type}
                 </p>
               )}
@@ -376,7 +385,7 @@ function PartDiff({
   const diff = part.diff;
   if (!diff || diff.rows.length === 0) {
     return (
-      <p className="px-1 py-1 text-[12.5px]" style={{ color: 'var(--text-3)' }}>
+      <p className="px-1 py-1 text-[13px]" style={{ color: 'var(--text-3)' }}>
         {diff?.binary
           ? '그림 같은 파일이라 내용을 글로 보여 드릴 수 없어요.'
           : '변경이 너무 커서 이 파일의 내용은 저장하지 않았어요. 파일 이름만 남아 있어요.'}
@@ -387,7 +396,7 @@ function PartDiff({
   const rows = diff.rows.slice(0, MAX_ROWS);
   return (
     <div
-      className="overflow-x-auto font-mono text-[12px] leading-[1.6]"
+      className="overflow-x-auto font-mono text-[13px] leading-[1.6]"
       style={{ borderRadius: 'var(--r-sm)', border: '1px solid var(--line)', background: 'var(--bg)' }}
     >
       <div className="w-max min-w-full py-1">
@@ -526,10 +535,10 @@ function CommentBubble({ text, onEdit, onRemove }: { text: string; onEdit: () =>
         {text}
       </p>
       <div className="mt-1 flex gap-1">
-        <button type="button" className="term-btn term-btn-quiet" style={{ minHeight: 28 }} onClick={onEdit}>
+        <button type="button" className="term-btn term-btn-quiet" style={{ minHeight: 36 }} onClick={onEdit}>
           고치기
         </button>
-        <button type="button" className="term-btn term-btn-quiet" style={{ minHeight: 28 }} onClick={onRemove}>
+        <button type="button" className="term-btn term-btn-quiet" style={{ minHeight: 36 }} onClick={onRemove}>
           지우기
         </button>
       </div>
@@ -573,19 +582,19 @@ function CommentEditor({
         }}
       />
       <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-        <button type="button" className="term-btn term-btn-primary" style={{ minHeight: 32 }} onClick={() => onSave(text)} disabled={empty}>
+        <button type="button" className="term-btn term-btn-primary" style={{ minHeight: 36 }} onClick={() => onSave(text)} disabled={empty}>
           저장
         </button>
-        <button type="button" className="term-btn term-btn-quiet" style={{ minHeight: 32 }} onClick={onCancel}>
+        <button type="button" className="term-btn term-btn-quiet" style={{ minHeight: 36 }} onClick={onCancel}>
           취소
         </button>
         {onRemove && (
-          <button type="button" className="term-btn term-btn-quiet" style={{ minHeight: 32 }} onClick={onRemove}>
+          <button type="button" className="term-btn term-btn-quiet" style={{ minHeight: 36 }} onClick={onRemove}>
             지우기
           </button>
         )}
         {text.length > REVIEW_COMMENT_TEXT_MAX * 0.8 && (
-          <span className="nums ml-auto text-[12px]" style={{ color: 'var(--text-3)' }}>
+          <span className="nums ml-auto text-[13px]" style={{ color: 'var(--text-3)' }}>
             {text.length}/{REVIEW_COMMENT_TEXT_MAX}
           </span>
         )}

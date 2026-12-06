@@ -49,7 +49,7 @@ const OFFICE_LABEL: Record<TeamActivity, string> = {
   idle: '자리 지키는 중',
 };
 
-export function CharacterOffice() {
+export function CharacterOffice({ embedded = false }: { embedded?: boolean }) {
   const stages = useRunStore((s) => s.stages);
   const quota = useRunStore((s) => s.quota);
   const artifacts = useRunStore((s) => s.artifacts);
@@ -139,8 +139,10 @@ export function CharacterOffice() {
     <section className="panel flex flex-col overflow-hidden">
       <div className="panel-head">
         <div className="min-w-0">
-          <h2 className="h-title">우리 팀 사무실</h2>
-          <p className="h-sub">이름 아래가 지금 하는 일이에요.</p>
+          {!embedded && <h2 className="h-title">우리 팀 사무실</h2>}
+          <p className={embedded ? 'text-[13px]' : 'h-sub'} style={embedded ? { color: 'var(--text-3)' } : undefined}>
+            이름 아래가 지금 하는 일이에요.
+          </p>
         </div>
         <span className="chip" style={TEAM_CHIP[team.activity]}>
           <span className={`chip-dot ${team.activity === 'working' ? 'animate-pulse' : ''}`} />

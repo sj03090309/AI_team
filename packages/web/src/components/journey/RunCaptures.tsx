@@ -1,5 +1,5 @@
 import { getRunCaptures, runCaptureUrl } from '../../api/client';
-import { captureSlots } from './captureModel';
+import { captureSlots, type CaptureSlot } from './captureModel';
 import { clockMinutes } from './journeyModel';
 import { useLoad } from './useLoad';
 
@@ -13,7 +13,15 @@ export function RunCaptures({ runId, ongoing, tick }: { runId: string | null; on
   if (!runId || load.status !== 'ready') return null;
   const slots = captureSlots(load.data, ongoing);
   if (slots.length === 0) return null;
+  return <CaptureGrid runId={runId} slots={slots} />;
+}
 
+/**
+ * The before/after pair itself. Split out so a caller that already knows the
+ * slots (the task pane decides whether to show the 화면 전후 tab from them)
+ * does not fetch them a second time.
+ */
+export function CaptureGrid({ runId, slots }: { runId: string; slots: CaptureSlot[] }) {
   return (
     <section className="panel p-3" aria-labelledby="captures-title">
       <h3 id="captures-title" className="mb-2 text-[13px] font-bold" style={{ color: 'var(--text-1)' }}>
@@ -22,7 +30,7 @@ export function RunCaptures({ runId, ongoing, tick }: { runId: string | null; on
       <div className="grid gap-3 sm:grid-cols-2">
         {slots.map((slot) => (
           <figure key={slot.kind} className="m-0 flex min-w-0 flex-col gap-1.5">
-            <figcaption className="flex items-baseline gap-2 text-[12.5px]" style={{ color: 'var(--text-2)' }}>
+            <figcaption className="flex items-baseline gap-2 text-[13px]" style={{ color: 'var(--text-2)' }}>
               <span className="font-bold">{slot.label}</span>
               {slot.capture && (
                 <span className="nums" style={{ color: 'var(--text-3)' }}>
@@ -51,7 +59,7 @@ export function RunCaptures({ runId, ongoing, tick }: { runId: string | null; on
               </a>
             ) : (
               <div
-                className="flex aspect-[16/10] items-center justify-center text-[12.5px]"
+                className="flex aspect-[16/10] items-center justify-center text-[13px]"
                 style={{ borderRadius: 'var(--r-sm)', border: '1px dashed var(--line-strong)', color: 'var(--text-3)' }}
               >
                 {slot.emptyText}

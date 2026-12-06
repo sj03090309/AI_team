@@ -26,7 +26,7 @@ function dayLabel(iso: string): string {
   return `${d.getMonth() + 1}/${d.getDate()}`;
 }
 
-export function TeamStudy({ defaultOpen = false }: { defaultOpen?: boolean }) {
+export function TeamStudy({ defaultOpen = false, embedded = false }: { defaultOpen?: boolean; embedded?: boolean }) {
   const tasks = useRunStore((s) => s.tasks);
   const studyTick = useRunStore((s) => s.studyTick);
   const [trends, setTrends] = useState<RoleTrends[]>([]);
@@ -50,42 +50,61 @@ export function TeamStudy({ defaultOpen = false }: { defaultOpen?: boolean }) {
     0,
   );
 
-  return (
-    <section className="panel flex flex-col">
-      <button
-        type="button"
-        className="panel-head w-full text-left"
-        style={{ borderBottom: open ? '1px solid var(--line)' : 'none' }}
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
-      >
+  // On its own page (`embedded`) there is nothing to fold away: the page's
+  // title and line already say what this is, and the notes are what it is for.
+  const isOpen = embedded || open;
+  const headContent = (
+    <>
+      {!embedded && (
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
           <h2 className="h-title">요즘 흐름 공부</h2>
           <p className="h-sub mt-0">쉴 때 각자 공부한 것 — 걸러서 받아들입니다.</p>
         </div>
-        <span className="flex shrink-0 items-center gap-2">
-          {cautious > 0 && (
-            <span
-              className="chip nums"
-              style={{ '--chip-fg': 'var(--warn)', '--chip-bg': 'var(--warn-dim)' } as React.CSSProperties}
-              title="그대로 도입하지 않고 보완하거나 지양하기로 한 항목"
-            >
-              걸러냄 {cautious}
-            </span>
-          )}
+      )}
+      <span className="flex shrink-0 items-center gap-2">
+        {cautious > 0 && (
           <span
             className="chip nums"
-            style={{ '--chip-fg': 'var(--accent-hi)', '--chip-bg': 'var(--accent-dim)' } as React.CSSProperties}
+            style={{ '--chip-fg': 'var(--warn)', '--chip-bg': 'var(--warn-dim)' } as React.CSSProperties}
+            title="그대로 도입하지 않고 보완하거나 지양하기로 한 항목"
           >
-            {total}개
+            걸러냄 {cautious}
           </span>
+        )}
+        <span
+          className="chip nums"
+          style={{ '--chip-fg': 'var(--accent-hi)', '--chip-bg': 'var(--accent-dim)' } as React.CSSProperties}
+        >
+          {total}개
+        </span>
+        {!embedded && (
           <span aria-hidden="true" style={{ color: 'var(--text-3)' }}>
             {open ? '▴' : '▾'}
           </span>
-        </span>
-      </button>
+        )}
+      </span>
+    </>
+  );
 
-      {open && (
+  return (
+    <section className="panel flex flex-col">
+      {embedded ? (
+        <div className="panel-head" style={{ borderBottom: '1px solid var(--line)' }}>
+          {headContent}
+        </div>
+      ) : (
+        <button
+          type="button"
+          className="panel-head w-full text-left"
+          style={{ borderBottom: open ? '1px solid var(--line)' : 'none' }}
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+        >
+          {headContent}
+        </button>
+      )}
+
+      {isOpen && (
         <div className="flex flex-col">
           {trends.map((t, i) => (
             <div
@@ -97,7 +116,7 @@ export function TeamStudy({ defaultOpen = false }: { defaultOpen?: boolean }) {
                 <h3 className="text-[13.5px] font-semibold" style={{ color: 'var(--text-1)' }}>
                   {roleKo(t.role)}
                 </h3>
-                <span className="nums text-[12px]" style={{ color: 'var(--text-3)' }}>
+                <span className="nums text-[13px]" style={{ color: 'var(--text-3)' }}>
                   {dayLabel(t.studiedAt)} 공부함
                 </span>
               </div>
@@ -126,7 +145,7 @@ export function TeamStudy({ defaultOpen = false }: { defaultOpen?: boolean }) {
                       {/* The reason is the whole value of a 보완/지양 note — never
                           hidden behind a toggle. */}
                       <p
-                        className="mt-0.5 break-words text-[12px] leading-relaxed"
+                        className="mt-0.5 break-words text-[13px] leading-relaxed"
                         style={{ color: 'var(--text-3)' }}
                       >
                         {n.reason}

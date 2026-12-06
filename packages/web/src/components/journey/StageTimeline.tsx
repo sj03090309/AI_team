@@ -56,7 +56,7 @@ export function StageTimeline({
           단계
         </h3>
         {stages.length > 0 && (
-          <span className="nums text-[12.5px]" style={{ color: 'var(--text-3)' }}>
+          <span className="nums text-[13px]" style={{ color: 'var(--text-3)' }}>
             {doneCount}/{stages.length} 끝남
           </span>
         )}
@@ -113,22 +113,22 @@ export function StageTimeline({
                   >
                     {roleKo(s.role)}
                     {s.stage !== s.role && (
-                      <span className="ml-2 text-[12.5px] font-normal" style={{ color: 'var(--text-3)' }}>
+                      <span className="ml-2 text-[13px] font-normal" style={{ color: 'var(--text-3)' }}>
                         {s.stage}
                       </span>
                     )}
                   </span>
-                  <span className="text-[12.5px]" style={{ color: plain ? 'var(--text-3)' : view.color }}>
+                  <span className="text-[13px]" style={{ color: plain ? 'var(--text-3)' : view.color }}>
                     {view.label}
                   </span>
                   {s.startedAt && (
-                    <span className="nums text-[12.5px]" style={{ color: 'var(--text-3)' }}>
+                    <span className="nums text-[13px]" style={{ color: 'var(--text-3)' }}>
                       {spanLabel(s.startedAt, s.endedAt, s.status === 'running')}
                     </span>
                   )}
                   {s.commitSha && (
                     <span
-                      className="text-[12.5px]"
+                      className="text-[13px]"
                       style={{ color: 'var(--text-3)' }}
                       title={`이 단계가 남긴 저장 기록 ${s.commitSha}`}
                     >

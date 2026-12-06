@@ -25,12 +25,12 @@ function Field({ id, label, hint, error, children }: { id: string; label: string
       </label>
       {children}
       {error ? (
-        <p id={`${id}-err`} className="text-[12.5px]" style={{ color: 'var(--danger)' }}>
+        <p id={`${id}-err`} className="text-[13px]" style={{ color: 'var(--danger)' }}>
           {error}
         </p>
       ) : (
         hint && (
-          <p className="text-[12.5px] leading-relaxed" style={{ color: 'var(--text-3)' }}>
+          <p className="text-[13px] leading-relaxed" style={{ color: 'var(--text-3)' }}>
             {hint}
           </p>
         )
@@ -56,9 +56,9 @@ function Check({ checked, onChange, children }: { checked: boolean; onChange: (v
 
 /**
  * 휴대폰 알림 (M56-⑪): the ntfy settings, a test button, and how to set up the
- * phone. Opened from the 더 보기 line.
+ * phone. `embedded`: the page above already carries the title.
  */
-export function PhoneNotify() {
+export function PhoneNotify({ embedded = false }: { embedded?: boolean }) {
   const [info, setInfo] = useState<PhoneNotifyInfo | null>(null);
   const [form, setForm] = useState<PhoneNotifySettings | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -125,12 +125,14 @@ export function PhoneNotify() {
 
   return (
     <section className="panel flex flex-col" aria-label="휴대폰 알림">
-      <div className="panel-head">
-        <div className="min-w-0">
-          <h2 className="h-title">휴대폰 알림</h2>
-          <p className="h-sub">밤사이 일이 끝나거나 승인이 필요하면 휴대폰으로 알려 드려요. 무료 앱 ntfy를 써요.</p>
+      {!embedded && (
+        <div className="panel-head">
+          <div className="min-w-0">
+            <h2 className="h-title">휴대폰 알림</h2>
+            <p className="h-sub">밤사이 일이 끝나거나 승인이 필요하면 휴대폰으로 알려 드려요. 무료 앱 ntfy를 써요.</p>
+          </div>
         </div>
-      </div>
+      )}
 
       {loadError ? (
         <p className="px-4 py-6 text-[13px]" style={{ color: 'var(--text-3)' }}>
@@ -221,7 +223,7 @@ export function PhoneNotify() {
               onChange={(e) => patch({ dashboardUrl: e.target.value })}
             />
             {dashboardSuggestions(info.suggestedDashboardUrls, form.dashboardUrl).length > 0 && (
-              <div className="flex flex-wrap items-center gap-2 text-[12.5px]" style={{ color: 'var(--text-3)' }}>
+              <div className="flex flex-wrap items-center gap-2 text-[13px]" style={{ color: 'var(--text-3)' }}>
                 이 Mac의 주소:
                 {dashboardSuggestions(info.suggestedDashboardUrls, form.dashboardUrl).map((url) => (
                   <button key={url} type="button" className="term-btn term-btn-quiet font-mono" onClick={() => patch({ dashboardUrl: url })}>
@@ -241,7 +243,7 @@ export function PhoneNotify() {
             ))}
           </fieldset>
 
-          <p className="text-[12.5px] leading-relaxed" style={{ color: 'var(--text-3)' }}>
+          <p className="text-[13px] leading-relaxed" style={{ color: 'var(--text-3)' }}>
             알아 두세요: 알림에는 작업 제목이 들어가고 ntfy 서버를 거쳐 가요. 주제를 아는 사람은 누구나 읽을 수 있으니 짐작하기 어려운 주제를 쓰거나 직접 운영하는 서버를 쓰세요. 버튼 주소는 한 번만, 24시간 동안만 쓸 수 있어요.
           </p>
 

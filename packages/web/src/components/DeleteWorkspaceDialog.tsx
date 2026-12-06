@@ -78,7 +78,7 @@ export function DeleteWorkspaceDialog({
             <h3 id="delete-title" className="text-[14px] font-bold" style={{ color: 'var(--text-1)' }}>
               결과물을 삭제할까요?
             </h3>
-            <p className="mt-0.5 text-[12.5px]" style={{ color: 'var(--text-3)' }}>
+            <p className="mt-0.5 text-[13px]" style={{ color: 'var(--text-3)' }}>
               되돌릴 수 있지만, 신중하게 결정해 주세요.
             </p>
           </div>
@@ -93,7 +93,7 @@ export function DeleteWorkspaceDialog({
         {info && (
           <>
             <p className="mt-4 text-[13.5px] leading-relaxed" style={{ color: 'var(--text-2)' }}>
-              <span className="break-all font-mono text-[12.5px]" style={{ color: 'var(--text-1)' }}>
+              <span className="break-all font-mono text-[13px]" style={{ color: 'var(--text-1)' }}>
                 {info.workspacePath}
               </span>{' '}
               폴더를 <span style={{ color: 'var(--text-1)' }}>휴지통으로</span> 보냅니다. Finder 휴지통에서
@@ -126,7 +126,7 @@ export function DeleteWorkspaceDialog({
                     <p className="text-[13px] font-bold" style={{ color: 'var(--warn)' }}>
                       ! 이 폴더를 쓰는 작업 {info.affectedTasks.length}개가 함께 사라집니다
                     </p>
-                    <ul className="mt-1.5 space-y-1 text-[12.5px]" style={{ color: 'var(--text-2)' }}>
+                    <ul className="mt-1.5 space-y-1 text-[13px]" style={{ color: 'var(--text-2)' }}>
                       {info.affectedTasks.map((t) => (
                         <li key={t.id} className="truncate">
                           · {t.title || '(제목 없음)'}
@@ -137,7 +137,7 @@ export function DeleteWorkspaceDialog({
                 )}
 
                 <label
-                  className="mt-5 block text-[12.5px]"
+                  className="mt-5 block text-[13px]"
                   style={{ color: 'var(--text-3)' }}
                   htmlFor="delete-confirm"
                 >
@@ -160,7 +160,7 @@ export function DeleteWorkspaceDialog({
             )}
 
             {info.githubUrl && (
-              <p className="mt-4 text-[12.5px] leading-relaxed" style={{ color: 'var(--text-3)' }}>
+              <p className="mt-4 text-[13px] leading-relaxed" style={{ color: 'var(--text-3)' }}>
                 GitHub 저장소는 여기서 지우지 않아요.{' '}
                 <a
                   className="underline"

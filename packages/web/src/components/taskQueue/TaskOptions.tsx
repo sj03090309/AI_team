@@ -4,11 +4,53 @@ import type { ScheduleDraft } from '../schedules/scheduleModel';
 import { PRESET_KO } from './taskQueueModel';
 
 /**
- * The 옵션 panel under the composer line: task name, which team takes it, and
- * the switches — do this first, plan first (M55), own workspace (M55), one task
- * per line.
+ * The options shown on the new-task card: plan first (M55), own workspace
+ * (M55) and when to do it (M56-⑧ — anything but 지금 makes 맡기기 an 예약).
  */
 export function TaskOptions({
+  planFirst,
+  setPlanFirst,
+  isolated,
+  setIsolated,
+  schedule,
+  setSchedule,
+  submitting,
+}: {
+  planFirst: boolean;
+  setPlanFirst: (planFirst: boolean) => void;
+  isolated: boolean;
+  setIsolated: (isolated: boolean) => void;
+  /** ⑧ (M56) 지금 / 한 번 / 매일 / 매주 — anything but 지금 makes a schedule instead of a task. */
+  schedule: ScheduleDraft;
+  setSchedule: (schedule: ScheduleDraft) => void;
+  submitting: boolean;
+}) {
+  return (
+    <div className="flex flex-col gap-3">
+      <Switch
+        checked={planFirst}
+        onChange={setPlanFirst}
+        disabled={submitting}
+        label="계획 먼저 보고 시작"
+        hint="팀이 계획부터 세워서 보여드려요. 괜찮다고 하시면 그때 만들기 시작해요."
+      />
+      <Switch
+        checked={isolated}
+        onChange={setIsolated}
+        disabled={submitting}
+        label="따로 작업 공간에서 (같은 저장소 동시 진행)"
+        hint="작업 공간을 따로 만들어서, 같은 저장소의 다른 일과 동시에 진행해요."
+      />
+      <ScheduleChoice draft={schedule} setDraft={setSchedule} disabled={submitting} />
+    </div>
+  );
+}
+
+/**
+ * Behind 자세한 설정: the task's name, which team takes it, going first, and
+ * one task per line. Rarely touched, so folded away until asked for.
+ */
+export function AdvancedOptions({
   title,
   setTitle,
   preset,
@@ -16,14 +58,8 @@ export function TaskOptions({
   presets,
   urgent,
   setUrgent,
-  planFirst,
-  setPlanFirst,
-  isolated,
-  setIsolated,
   splitLines,
   setSplitLines,
-  schedule,
-  setSchedule,
   submitting,
 }: {
   title: string;
@@ -34,32 +70,18 @@ export function TaskOptions({
   presets: PresetSummary[];
   urgent: boolean;
   setUrgent: (urgent: boolean) => void;
-  planFirst: boolean;
-  setPlanFirst: (planFirst: boolean) => void;
-  isolated: boolean;
-  setIsolated: (isolated: boolean) => void;
   splitLines: boolean;
   setSplitLines: (splitLines: boolean) => void;
-  /** ⑧ (M56) 지금 / 한 번 / 매일 / 매주 — anything but 지금 makes a schedule instead of a task. */
-  schedule: ScheduleDraft;
-  setSchedule: (schedule: ScheduleDraft) => void;
   submitting: boolean;
 }) {
   return (
     <div
-      className="anim-rise flex flex-col gap-3 p-3"
-      style={{
-        borderRadius: 'var(--r-md)',
-        border: '1px solid var(--line)',
-        background: 'var(--surface-2)',
-      }}
+      id="task-composer-advanced"
+      className="anim-rise flex flex-col gap-3 p-4"
+      style={{ borderRadius: 'var(--r-md)', border: '1px solid var(--line)', background: 'var(--surface-1)' }}
     >
       <div className="flex flex-wrap items-center gap-2.5">
-        <label
-          className="w-full shrink-0 text-[12.5px] sm:w-28"
-          style={{ color: 'var(--text-3)' }}
-          htmlFor="task-title"
-        >
+        <label className="w-full shrink-0 text-[13px] sm:w-28" style={{ color: 'var(--text-3)' }} htmlFor="task-title">
           일 이름
         </label>
         <input
@@ -73,11 +95,7 @@ export function TaskOptions({
       </div>
 
       <div className="flex flex-wrap items-center gap-2.5">
-        <label
-          className="w-full shrink-0 text-[12.5px] sm:w-28"
-          style={{ color: 'var(--text-3)' }}
-          htmlFor="preset-select"
-        >
+        <label className="w-full shrink-0 text-[13px] sm:w-28" style={{ color: 'var(--text-3)' }} htmlFor="preset-select">
           누가 맡을까요
         </label>
         <select
@@ -96,27 +114,11 @@ export function TaskOptions({
         </select>
       </div>
 
-      <ScheduleChoice draft={schedule} setDraft={setSchedule} disabled={submitting} />
-
       <Switch
         checked={urgent}
         onChange={setUrgent}
         disabled={submitting}
         label="기다리는 일보다 이걸 먼저 해주세요"
-      />
-      <Switch
-        checked={planFirst}
-        onChange={setPlanFirst}
-        disabled={submitting}
-        label="계획 먼저 보고 시작"
-        hint="팀이 계획부터 세워서 보여드려요. 괜찮다고 하시면 그때 만들기 시작해요."
-      />
-      <Switch
-        checked={isolated}
-        onChange={setIsolated}
-        disabled={submitting}
-        label="따로 작업 공간에서 (같은 저장소 동시 진행)"
-        hint="작업 공간을 따로 만들어서, 같은 저장소의 다른 일과 동시에 진행해요."
       />
       <Switch
         checked={splitLines}
@@ -144,11 +146,11 @@ function Switch({
   hint?: string;
 }) {
   return (
-    <label className="flex cursor-pointer items-start gap-2.5 text-[13px]" style={{ color: 'var(--text-2)' }}>
+    <label className="flex min-h-[32px] cursor-pointer items-start gap-3 text-[14px]" style={{ color: 'var(--text-2)' }}>
       <input
         type="checkbox"
-        className="mt-0.5 h-4 w-4 shrink-0 rounded"
-        style={{ accentColor: 'var(--accent)' }}
+        className="mt-[3px] h-4 w-4 shrink-0 rounded"
+        style={{ accentColor: 'var(--accent-fill)' }}
         checked={checked}
         onChange={(e) => onChange(e.target.checked)}
         disabled={disabled}
@@ -156,7 +158,7 @@ function Switch({
       <span className="min-w-0">
         {label}
         {hint && (
-          <span className="mt-0.5 block text-[12px] leading-relaxed" style={{ color: 'var(--text-3)' }}>
+          <span className="mt-0.5 block text-[13px] leading-relaxed" style={{ color: 'var(--text-3)' }}>
             {hint}
           </span>
         )}

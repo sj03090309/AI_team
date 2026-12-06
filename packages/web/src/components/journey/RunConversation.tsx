@@ -30,7 +30,7 @@ export function RunConversation({
           팀 대화
         </h3>
         {messages.length > 0 && (
-          <span className="nums text-[12.5px]" style={{ color: 'var(--text-3)' }}>
+          <span className="nums text-[13px]" style={{ color: 'var(--text-3)' }}>
             {messages.length}건
           </span>
         )}
@@ -97,10 +97,10 @@ function Message({
         <span className="text-[13px] font-semibold" style={{ color: persona?.colors.accent ?? 'var(--text-1)' }} title={persona?.job}>
           {roleKo(artifact.producedBy)}
         </span>
-        <span className="min-w-0 break-words text-[12.5px]" style={{ color: 'var(--accent-hi)' }}>
+        <span className="min-w-0 break-words text-[13px]" style={{ color: 'var(--accent-hi)' }}>
           {ARTIFACT_VERB[artifact.type] ?? artifact.type}
         </span>
-        <span className="nums ml-auto text-[12.5px]" style={{ color: 'var(--text-3)' }}>
+        <span className="nums ml-auto text-[13px]" style={{ color: 'var(--text-3)' }}>
           {whenLabel(artifact.createdAt)}
         </span>
       </div>
@@ -120,7 +120,7 @@ function Message({
       </div>
 
       {files > 0 && (
-        <p className="mt-1.5 text-[12.5px]" style={{ color: 'var(--text-3)' }}>
+        <p className="mt-1.5 text-[13px]" style={{ color: 'var(--text-3)' }}>
           파일 {files}개를 고쳤어요
         </p>
       )}
