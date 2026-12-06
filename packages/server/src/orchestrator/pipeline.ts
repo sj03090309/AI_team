@@ -77,6 +77,12 @@ export interface RunPipelineParams {
   preset: MissionPreset;
   /** Absolute path to an existing git repository the agents will actually read/write in. */
   workspacePath: string;
+  /**
+   * Where the agents and git actually work, when that is not `workspacePath`
+   * itself — an isolated task's git worktree (M55). `workspacePath` stays the
+   * project's identity (lessons, backlog); this is only the directory.
+   */
+  cwd?: string;
   /** Called for every pipeline event; wired to the WS broadcast in M4. No-op if omitted. */
   onEvent?: (event: WsEvent) => void;
   /** Coding agent for every stage of this run (M51). Claude by default. */
@@ -181,7 +187,13 @@ function collectBacklogItems(
  * partial work is never lost uncommitted, before the run stops.
  */
 export async function runPipeline(params: RunPipelineParams): Promise<RunPipelineResult> {
-  const { runId, task, preset, workspacePath } = params;
+  const { runId, task, preset } = params;
+  // The directory every stage and git command works in (a worktree, for an
+  // isolated task) — and, separately, which project it is, because lessons and
+  // the backlog belong to the project and must not be filed under a worktree
+  // path that is deleted when the task is.
+  const workspacePath = params.cwd ?? params.workspacePath;
+  const projectPath = params.workspacePath;
   const engine: TaskEngine = params.engine ?? DEFAULT_TASK_ENGINE;
   const emit: (event: WsEvent) => void = params.onEvent ?? (() => {});
 
@@ -422,7 +434,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     if (stageDef.stage === 'ceo') {
       stageSystemPrompt = `${stageSystemPrompt}\n\n${renderPrinciplesForPrompt()}`;
     }
-    const lessons = renderLessonsForPrompt(stageDef.stage, workspacePath);
+    const lessons = renderLessonsForPrompt(stageDef.stage, projectPath);
     if (lessons) stageSystemPrompt = `${stageSystemPrompt}\n\n${lessons}`;
     // ...and what this teammate concluded about their own field while idle
     // (M16). Separate from lessons: those are earned on this repo, these are
@@ -723,7 +735,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     // lesson already recorded in full, since the two texts no longer matched.
     // Observed live: the same lesson saved twice, once ending in "원본 `se…".
     const reportText = result.text || ((payload as { summary?: string }).summary ?? '');
-    const filed = collectBacklogItems(reportText, stageDef.stage, runId, workspacePath);
+    const filed = collectBacklogItems(reportText, stageDef.stage, runId, projectPath);
     if (filed > 0) {
       console.log(`[pipeline] "${stageDef.stage}"가 개선 항목 ${filed}건을 백로그에 등록`);
     }
@@ -735,7 +747,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     // to the top of what gets injected. See owner/lessons.ts.
     const { added, reinforced } = addLessons(
       extractLessons(reportText, stageDef.stage),
-      workspacePath,
+      projectPath,
     );
     if (added > 0 || reinforced > 0) {
       console.log(

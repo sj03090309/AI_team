@@ -89,6 +89,7 @@ function runMigrationsWithBackup(database: Database.Database): void {
   // Last on purpose: the tasks table rebuilds above copy an explicit
   // twelve-column list, so a column added before them would be dropped.
   if (needsTasksEngineMigration(database)) pending.push(migrateTasksAddEngine);
+  if (needsTasksIsolationMigration(database)) pending.push(migrateTasksAddIsolation);
   if (pending.length === 0) return;
 
   // Only snapshot when a migration will actually run — not on every boot.
@@ -120,6 +121,26 @@ function migrateTasksAddEngine(database: Database.Database): void {
 function needsTasksEngineMigration(database: Database.Database): boolean {
   const columns = database.prepare('PRAGMA table_info(tasks)').all() as Array<{ name: string }>;
   return columns.length > 0 && !columns.some((c) => c.name === 'engine');
+}
+
+/**
+ * M55: `tasks.isolated` (run in its own git worktree) and `tasks.worktree_path`
+ * (where that worktree is, so a resume or retry goes back to the same one).
+ * Every task already queued keeps the old one-folder-one-line behaviour.
+ */
+function migrateTasksAddIsolation(database: Database.Database): void {
+  const columns = database.prepare('PRAGMA table_info(tasks)').all() as Array<{ name: string }>;
+  if (!columns.some((c) => c.name === 'isolated')) {
+    database.exec('ALTER TABLE tasks ADD COLUMN isolated INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!columns.some((c) => c.name === 'worktree_path')) {
+    database.exec('ALTER TABLE tasks ADD COLUMN worktree_path TEXT');
+  }
+}
+
+function needsTasksIsolationMigration(database: Database.Database): boolean {
+  const columns = database.prepare('PRAGMA table_info(tasks)').all() as Array<{ name: string }>;
+  return columns.length > 0 && !(columns.some((c) => c.name === 'isolated') && columns.some((c) => c.name === 'worktree_path'));
 }
 
 /** M10: `tasks.parent_task_id` links a follow-up task to the task it continues. */

@@ -93,7 +93,11 @@ CREATE TABLE IF NOT EXISTS tasks (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   -- Which coding agent runs it: 'claude' | 'codex' (M51).
-  engine TEXT NOT NULL DEFAULT 'codex'
+  engine TEXT NOT NULL DEFAULT 'codex',
+  -- M55: 1 = runs in its own git worktree so it can go beside other work in
+  -- the same repo; worktree_path is where that worktree is, once it exists.
+  isolated INTEGER NOT NULL DEFAULT 0,
+  worktree_path TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);

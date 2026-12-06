@@ -5,6 +5,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { deleteBacklogByWorkspace } from '../../db/backlog.js';
 import { deleteTasksByWorkspace, getTask, listRecentWorkspaces, listTasksByWorkspace } from '../../db/tasks.js';
+import { cleanupWorkspaceWorktrees } from '../../orchestrator/worktree.js';
 import { discoverWorkspaces } from '../../workspaces/discover.js';
 import { checkDeletable, folderNameOf, githubUrlOf, moveToTrash } from '../../workspaces/remove.js';
 
@@ -93,6 +94,13 @@ export function registerWorkspaceRoutes(app: FastifyInstance): void {
       return reply.code(409).send({ error: '이 폴더에서 작업이 진행 중이에요 — 끝난 뒤에 삭제하세요' });
     }
 
+    // Tasks that ran in their own git worktree (M55) have a directory beside
+    // the folder; it has to go while the folder still exists, because git needs
+    // the repo to remove it. One holding uncommitted work stays where it is.
+    const keptWorktrees = cleanupWorkspaceWorktrees(task.workspacePath, '폴더 삭제')
+      .filter((r) => r.status === 'kept')
+      .map((r) => r.path);
+
     try {
       moveToTrash(task.workspacePath);
     } catch (err) {
@@ -101,6 +109,6 @@ export function registerWorkspaceRoutes(app: FastifyInstance): void {
 
     const removedTasks = deleteTasksByWorkspace(task.workspacePath);
     const removedBacklog = deleteBacklogByWorkspace(task.workspacePath);
-    return { trashed: task.workspacePath, removedTasks, removedBacklog };
+    return { trashed: task.workspacePath, removedTasks, removedBacklog, keptWorktrees };
   });
 }
