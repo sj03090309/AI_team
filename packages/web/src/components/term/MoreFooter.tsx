@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { useRunStore } from '../../store/runStore';
 import { Achievements } from '../Achievements';
 import { Backlog } from '../Backlog';
+import { PhoneNotify } from '../PhoneNotify';
 import { TeamChat } from '../TeamChat';
 import { TeamLearning } from '../TeamLearning';
 import { TeamStudy } from '../TeamStudy';
@@ -49,6 +50,8 @@ function PanelBody({ panel, counts }: { panel: MorePanel; counts: MoreCounts }) 
       return <OfficeDrawer />;
     case 'achievements':
       return <Achievements />;
+    case 'phone':
+      return <PhoneNotify />;
   }
 }
 
