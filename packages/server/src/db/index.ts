@@ -1,5 +1,5 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 import { config } from '../config.js';
@@ -110,6 +110,7 @@ function runMigrationsWithBackup(database: Database.Database): void {
     database.pragma('wal_checkpoint(TRUNCATE)');
     copyFileSync(config.dbPath, backupPath);
     console.log(`[db] migration pending — backed up database to ${backupPath}`);
+    pruneMigrationBackups();
   }
 
   for (const migrate of pending) migrate(database);
@@ -131,6 +132,33 @@ function dismissScoutLeftovers(database: Database.Database): void {
   database
     .prepare("UPDATE backlog SET status = 'dismissed', updated_at = ? WHERE source = 'scout' AND status = 'open'")
     .run(new Date().toISOString());
+}
+
+/** How many pre-migration copies (`<db>.bak-<time>`) to keep, newest first (M60). */
+const MIGRATION_BACKUPS_KEPT = 3;
+/** The time runMigrationsWithBackup puts after `.bak-`: an ISO time with `:` and `.` as `-`. */
+const MIGRATION_BACKUP_STAMP = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z$/;
+
+/**
+ * Every pre-migration copy is the whole database, and nothing ever removed
+ * one: a real install had nine of them beside the live file. The newest few are what
+ * a failed migration would roll back to. Only names this file writes are
+ * touched — a copy the owner made by hand (`.bak-before-…`) stays.
+ */
+function pruneMigrationBackups(): void {
+  const dir = dirname(config.dbPath);
+  const prefix = `${basename(config.dbPath)}.bak-`;
+  const copies = readdirSync(dir)
+    .filter((f) => f.startsWith(prefix) && MIGRATION_BACKUP_STAMP.test(f.slice(prefix.length)))
+    .sort()
+    .reverse(); // ISO times sort as text: newest first
+  for (const f of copies.slice(MIGRATION_BACKUPS_KEPT)) {
+    try {
+      unlinkSync(join(dir, f));
+    } catch {
+      // An old copy we could not remove is harmless; never break boot over it.
+    }
+  }
 }
 
 function needsPausedMigration(database: Database.Database): boolean {

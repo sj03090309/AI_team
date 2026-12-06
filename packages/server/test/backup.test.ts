@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readdirSync, statSync, utimesSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -16,7 +17,7 @@ process.env.DB_PATH = join(dir, 'db.sqlite');
 process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
 
 const { getDb } = await import('../src/db/index.js');
-const { backupNow } = await import('../src/db/backup.js');
+const { backupNow, hasBackupFromToday, startBackupSchedule } = await import('../src/db/backup.js');
 const { insertTask } = await import('../src/db/tasks.js');
 const { randomUUID } = await import('node:crypto');
 
@@ -53,4 +54,31 @@ test('오래된 백업은 정리되고 최근 것만 남는다', () => {
   // 남은 것이 "가장 최근" 쪽인지 — 오래된 걸 지우고 새 걸 지우면 안 된다.
   const times = files.map((f) => statSync(join(backupDir, f)).mtimeMs).sort((a, b) => a - b);
   assert.ok(times.length > 0);
+});
+
+test('손으로 만든 백업(aiteam-before-…)은 세지도 지우지도 않는다 (M60)', async () => {
+  const backupDir = join(dir, 'backups');
+  const manual = join(backupDir, 'aiteam-before-M55.db');
+  writeFileSync(manual, 'mine');
+  const old = new Date(Date.now() - 365 * 24 * 60 * 60_000);
+  utimesSync(manual, old, old);
+
+  for (let i = 0; i < 16; i++) {
+    backupNow();
+    await sleep(2); // a distinct name per copy
+  }
+
+  assert.ok(existsSync(manual), '제일 오래됐어도 손으로 만든 건 남는다');
+  const snapshots = readdirSync(backupDir).filter((f) => f.endsWith('.db') && f !== 'aiteam-before-M55.db');
+  assert.equal(snapshots.length, 14, '보관 한도는 자동 백업만 센다');
+});
+
+test('켜질 때 백업은 하루에 한 번 — 오늘 것이 있으면 건너뛴다 (M60)', () => {
+  const backupDir = join(dir, 'backups');
+  assert.equal(hasBackupFromToday(), true);
+  assert.equal(hasBackupFromToday(new Date(Date.now() + 3 * 24 * 60 * 60_000)), false, '다른 날이면 없는 것');
+
+  const before = readdirSync(backupDir).length;
+  startBackupSchedule();
+  assert.equal(readdirSync(backupDir).length, before, '오늘 이미 있으니 새로 찍지 않는다');
 });
