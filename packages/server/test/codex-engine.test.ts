@@ -258,7 +258,7 @@ test('Codex를 고를 수 없는 상태면 작업 등록에서 바로 알려준�
   }
 });
 
-test('새 작업에서 엔진을 안 고르면 Codex다', () => {
+test('새 작업에서 엔진을 안 고르면 Claude다 (M59)', () => {
   const t = insertTask({ id: randomUUID(), prompt: '기본', preset: 'auto', workspacePath: dir });
-  assert.equal(t.engine, 'codex');
+  assert.equal(t.engine, 'claude');
 });

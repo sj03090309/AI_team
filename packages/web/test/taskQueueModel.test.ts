@@ -161,15 +161,18 @@ describe('small helpers', () => {
     assert.equal(minutesSince(t0 - 5 * 60_000, '2026-12-06T00:00:00.000Z'), 0);
   });
 
-  test('the engine choice defaults to Codex and survives a missing or broken storage', () => {
+  test('the engine choice defaults to Claude, keeps a pick, and survives a missing or broken storage', () => {
     Reflect.deleteProperty(globalThis, 'localStorage');
-    assert.equal(rememberedEngine(), 'codex');
-    const storage = installStorage('localStorage');
-    assert.equal(rememberedEngine(), 'codex');
-    storage.setItem(LAST_ENGINE_KEY, 'claude');
     assert.equal(rememberedEngine(), 'claude');
-    storage.setItem(LAST_ENGINE_KEY, 'something-else');
+    const storage = installStorage('localStorage');
+    assert.equal(rememberedEngine(), 'claude');
+    storage.setItem(LAST_ENGINE_KEY, 'codex');
     assert.equal(rememberedEngine(), 'codex');
+    storage.setItem(LAST_ENGINE_KEY, 'something-else');
+    assert.equal(rememberedEngine(), 'claude');
+    storage.setItem('aiteam.engine.v2', 'codex');
+    storage.removeItem(LAST_ENGINE_KEY);
+    assert.equal(rememberedEngine(), 'claude', 'a pick made under the old Codex default is not carried over');
   });
 
   test('remembering a folder never throws', () => {

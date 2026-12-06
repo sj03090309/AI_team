@@ -86,5 +86,9 @@ export interface Task {
 export const TASK_ENGINES = ['claude', 'codex'] as const;
 export type TaskEngine = (typeof TASK_ENGINES)[number];
 
-/** New work uses the owner's ChatGPT plan through the official Codex CLI. */
-export const DEFAULT_TASK_ENGINE: TaskEngine = 'codex';
+/**
+ * New work runs on Claude Code (M59): the owner works on Claude only, and the
+ * quota rows, budgets and the usage card read this engine when none is named —
+ * with 'codex' here the "Claude" slot showed Codex's numbers.
+ */
+export const DEFAULT_TASK_ENGINE: TaskEngine = 'claude';

@@ -23,7 +23,7 @@ function workspace(): string {
   return path;
 }
 
-test('엔진 미지정 실행은 Codex 사용량과 확인 가능한 모델 표시를 남긴다', async () => {
+test('Codex로 고른 실행은 Codex 사용량과 확인 가능한 모델 표시를 남긴다', async () => {
   const previousModel = process.env.CODEX_MODEL;
   try {
     for (const model of [undefined, 'test-codex-model']) {
@@ -33,14 +33,14 @@ test('엔진 미지정 실행은 Codex 사용량과 확인 가능한 모델 표�
       const preset = planTask(task).preset;
       assert.equal(preset.stages.length, 1);
       const run = createRun({ task, preset });
-      const result = await runPipeline({ runId: run.id, task, preset, workspacePath: workspace() });
+      const result = await runPipeline({ runId: run.id, task, preset, workspacePath: workspace(), engine: 'codex' });
       assert.equal(result.status, 'completed');
       const ledger = listLedgerByRun(run.id);
       assert.equal(ledger.length, 1);
       assert.equal(ledger[0].model, model ?? 'codex-cli-default');
       assert.doesNotMatch(ledger[0].model, /claude/);
     }
-    assert.ok(getQuotaState().windowTokensUsed > 0);
+    assert.ok(getQuotaState('codex').windowTokensUsed > 0);
     assert.equal(getQuotaState('claude').windowTokensUsed, 0);
   } finally {
     if (previousModel === undefined) delete process.env.CODEX_MODEL;
@@ -48,9 +48,9 @@ test('엔진 미지정 실행은 Codex 사용량과 확인 가능한 모델 표�
   }
 });
 
-test('명시적으로 선택한 기존 Claude 작업의 공급자를 바꾸지 않는다', () => {
-  const saved = insertTask({ id: 'saved-claude', prompt: '기존 예시', preset: 'auto', workspacePath: workspace(), engine: 'claude' });
-  assert.equal(getTask(saved.id)?.engine, 'claude');
+test('고른 엔진은 그대로 두고, 안 고른 새 작업은 Claude다 (M59)', () => {
+  const saved = insertTask({ id: 'saved-codex', prompt: '기존 예시', preset: 'auto', workspacePath: workspace(), engine: 'codex' });
+  assert.equal(getTask(saved.id)?.engine, 'codex');
   const fresh = insertTask({ id: 'fresh-default', prompt: '새 예시', preset: 'auto', workspacePath: workspace() });
-  assert.equal(fresh.engine, 'codex');
+  assert.equal(fresh.engine, 'claude');
 });

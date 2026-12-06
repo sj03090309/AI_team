@@ -33,10 +33,10 @@ test('정찰처럼 Claude에서 쓴 비서 몫은 Claude 한도에 잡히고, �
   assert.equal(assistantBudgetState('claude').spent, spentBefore + 100);
 });
 
-test('엔진을 안 주면 예전처럼 기본 엔진 한도에 잡힌다', () => {
-  const codexBefore = getQuotaState('codex').windowTokensUsed;
+test('엔진을 안 주면 기본 엔진(Claude) 한도에 잡힌다', () => {
+  const claudeBefore = getQuotaState('claude').windowTokensUsed;
   bookAssistantSpend(50);
-  assert.equal(getQuotaState('codex').windowTokensUsed, codexBefore + 50);
+  assert.equal(getQuotaState('claude').windowTokensUsed, claudeBefore + 50);
 });
 
 test('공부는 Claude 한도에서 쓴다 (스케줄러가 Claude 한도를 보고 시작시키므로)', async () => {

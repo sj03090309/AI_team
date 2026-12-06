@@ -1,4 +1,4 @@
-import type { Task, TaskEngine, TaskPrecheck, TaskPrecheckRequest, TaskStatus } from '@aiteam/shared';
+import { DEFAULT_TASK_ENGINE, type Task, type TaskEngine, type TaskPrecheck, type TaskPrecheckRequest, type TaskStatus } from '@aiteam/shared';
 import type { EngineStatus } from '../../api/client';
 import { roleKo, withParticle } from '../../agents';
 
@@ -16,7 +16,8 @@ export function rememberWorkspace(path: string): void {
 }
 
 /** v2 starts with Codex; choices made after this default change are remembered. */
-export const LAST_ENGINE_KEY = 'aiteam.engine.v2';
+// v3 (M59): the default became Claude; a choice remembered under the Codex default starts over.
+export const LAST_ENGINE_KEY = 'aiteam.engine.v3';
 
 /** On-screen names for the two coding agents. */
 export const ENGINE_LABEL: Record<TaskEngine, string> = {
@@ -26,9 +27,10 @@ export const ENGINE_LABEL: Record<TaskEngine, string> = {
 
 export function rememberedEngine(): TaskEngine {
   try {
-    return localStorage.getItem(LAST_ENGINE_KEY) === 'claude' ? 'claude' : 'codex';
+    const saved = localStorage.getItem(LAST_ENGINE_KEY);
+    return saved === 'claude' || saved === 'codex' ? saved : DEFAULT_TASK_ENGINE;
   } catch {
-    return 'codex';
+    return DEFAULT_TASK_ENGINE;
   }
 }
 

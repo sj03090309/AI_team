@@ -152,11 +152,20 @@ export function previewTask(input: TaskPrecheckRequest): TaskPrecheck {
   };
 }
 
+/**
+ * A command named in prose and then called a block / call / line is code to
+ * edit ("gh repo sync 블록을 지우고"), not something to run.
+ */
+const CODE_OBJECT_AFTER = /^\s*(?:블록|호출|부분|코드|구문|줄|행|라인|플래그|옵션|로직|함수|스크립트\s*안)/;
+
 /** Commands the request asks to have run, each split at && ; | so every part is checked on its own. */
 function commandCandidates(text: string): string[] {
   const found: string[] = [];
   for (const m of text.matchAll(CODE_SPAN)) found.push((m[1] ?? m[2] ?? '').trim());
-  for (const m of text.matchAll(COMMAND_IN_PROSE)) found.push(m[0].trim());
+  for (const m of text.matchAll(COMMAND_IN_PROSE)) {
+    if (CODE_OBJECT_AFTER.test(text.slice((m.index ?? 0) + m[0].length))) continue;
+    found.push(m[0].trim());
+  }
   const parts = found.flatMap((c) => c.split(/\s*(?:&&|\|\||;|\|)\s*/)).map((c) => c.trim());
   return [...new Set(parts.filter((c) => COMMAND_HEAD.test(c.split(/\s+/)[0] ?? '')))];
 }
