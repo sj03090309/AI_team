@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { connectWs } from './api/ws';
 import { AuthBanner, DiskBanner } from './components/AuthBanner';
+import { ColumnGrips, useColumnStyle } from './components/shell/ColumnGrips';
 import { MainPane } from './components/shell/MainPane';
 import { SideNav } from './components/shell/SideNav';
 import { SidePanel } from './components/shell/SidePanel';
@@ -16,6 +17,7 @@ export function App() {
   const applyEvent = useRunStore((s) => s.applyEvent);
   const resync = useRunStore((s) => s.resync);
   const sideOpen = useShell((s) => s.sideOpen);
+  const columns = useColumnStyle();
 
   useEffect(() => {
     hydrate().catch(() => {});
@@ -41,9 +43,10 @@ export function App() {
   }, []);
 
   // Inbox layout (M58, D 시안): menu | tasks | the chosen task or page |
-  // who is doing what, and the assistant. Each column scrolls on its own.
+  // who is doing what, and the assistant. Each column scrolls on its own,
+  // and the owner drags the edges between them to set their widths.
   return (
-    <div className={`shell${sideOpen ? ' shell-side-open' : ''}`}>
+    <div className={`shell${sideOpen ? ' shell-side-open' : ''}`} style={columns.style}>
       <div className="shell-nav">
         <SideNav />
       </div>
@@ -61,6 +64,7 @@ export function App() {
       <div className="shell-side" id="side-panel">
         <SidePanel />
       </div>
+      <ColumnGrips widths={columns.widths} viewport={columns.viewport} />
       <CommandPalette />
     </div>
   );

@@ -643,8 +643,13 @@
    column, nav on top — usable, not the target.
    ========================================================================= */
 .shell {
+  /* Set by useColumnStyle (ColumnGrips.tsx) from what the owner dragged; these are the first paint. */
+  --col-nav: 216px;
+  --col-list: 340px;
+  --col-side: 340px;
+  position: relative;
   display: grid;
-  grid-template-columns: 216px 340px minmax(0, 1fr) 340px;
+  grid-template-columns: var(--col-nav) var(--col-list) minmax(0, 1fr) var(--col-side);
   grid-template-areas: 'nav list main side';
   height: 100vh;
   background: var(--bg);
@@ -683,14 +688,9 @@
 .shell-side-close {
   display: none;
 }
-@media (max-width: 1599px) {
-  .shell {
-    grid-template-columns: 208px 300px minmax(0, 1fr) 320px;
-  }
-}
 @media (max-width: 1359px) {
   .shell {
-    grid-template-columns: 200px 300px minmax(0, 1fr);
+    grid-template-columns: var(--col-nav) var(--col-list) minmax(0, 1fr);
     grid-template-areas: 'nav list main';
   }
   .shell-side {
@@ -739,4 +739,94 @@
   .shell-side-toggle {
     display: inline-flex;
   }
+}
+
+/* ============================================================================
+   Column edges the owner drags (ColumnGrips.tsx). A wide, invisible hit area
+   on each edge; the line lights up when pointed at, focused or dragged.
+   ========================================================================= */
+.col-grip {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 25;
+  width: 9px;
+  margin-left: -4px;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+.col-grip-nav {
+  left: var(--col-nav);
+}
+.col-grip-list {
+  left: calc(var(--col-nav) + var(--col-list));
+}
+.col-grip-side {
+  left: calc(100% - var(--col-side));
+}
+.col-grip::after,
+.row-grip::after {
+  content: '';
+  position: absolute;
+  background: transparent;
+  transition: background-color var(--dur) var(--ease);
+}
+.col-grip::after {
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 3px;
+}
+.col-grip:hover::after,
+.col-grip:focus-visible::after,
+.col-grip[data-dragging]::after,
+.row-grip:hover::after,
+.row-grip:focus-visible::after,
+.row-grip[data-dragging]::after {
+  background: var(--accent);
+}
+body.col-resizing {
+  cursor: col-resize;
+  user-select: none;
+}
+body.row-resizing {
+  cursor: row-resize;
+  user-select: none;
+}
+@media (max-width: 1359px) {
+  .col-grip-side {
+    display: none;
+  }
+}
+@media (max-width: 1023px) {
+  .col-grip {
+    display: none;
+  }
+}
+
+/* The team part of the right column: as tall as it needs (up to 55%) until the owner drags it. */
+.side-staff {
+  max-height: 55%;
+}
+.side-staff-sized .side-staff {
+  flex: none;
+  height: var(--staff-h);
+  max-height: none;
+}
+.row-grip {
+  position: relative;
+  z-index: 5;
+  flex: none;
+  height: 9px;
+  margin: -5px 0 -4px;
+  cursor: row-resize;
+  touch-action: none;
+  outline: none;
+}
+.row-grip::after {
+  left: 0;
+  right: 0;
+  top: 3px;
+  height: 3px;
 }

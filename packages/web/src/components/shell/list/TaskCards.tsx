@@ -157,9 +157,15 @@ export function DoneLine({ row, selected, now, onOpen }: Omit<RowProps, 'folderL
           {title}
         </span>
         <Photos task={row.task} />
-        <span className="nums shrink-0 text-[12px]">
-          <span style={{ color: TONE_COLOR[tone] }}>{word}</span>
-          <span style={{ color: 'var(--text-3)' }}> · {ageLabel(row.task.updatedAt, now)}</span>
+        <span className="nums flex shrink-0 items-center gap-1.5 text-[12px]">
+          {/* 완료 is the usual ending: a green dot says it. 실패·취소 keep their word. */}
+          {tone === 'ok' ? (
+            <span aria-hidden="true" title={word} className="inline-block h-1.5 w-1.5 rounded-full" style={{ background: 'var(--ok)' }} />
+          ) : (
+            <span style={{ color: TONE_COLOR[tone] }}>{word}</span>
+          )}
+          {tone === 'ok' && <span className="sr-only">{word}</span>}
+          <span style={{ color: 'var(--text-3)' }}>{ageLabel(row.task.updatedAt, now)}</span>
         </span>
       </span>
     </button>

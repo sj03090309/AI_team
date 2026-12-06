@@ -9,7 +9,7 @@ import { PageFrame } from './PageFrame';
  */
 export function NewTaskPage({ autoFocus }: { autoFocus: boolean }) {
   return (
-    <PageFrame page="new">
+    <PageFrame page="new" quiet>
       <TaskComposer autoFocus={autoFocus} />
     </PageFrame>
   );

@@ -1,3 +1,4 @@
+import { useId, type ReactNode } from 'react';
 import type { PresetSummary } from '../../api/client';
 import { ISOLATED_HINT, ISOLATED_LABEL, PRESET_KO, planFirstHint, soloHint } from './taskQueueModel';
 
@@ -42,7 +43,10 @@ export function SoloToggle({
   );
 }
 
-/** The options shown on the new-task card: plan first (M55) and own workspace (M55). */
+/**
+ * The options shown on the new-task card, as one row of chips: plan first
+ * (M55), own workspace (M55), and 혼자 빠르게 passed in beside them.
+ */
 export function TaskOptions({
   planFirst,
   setPlanFirst,
@@ -50,6 +54,7 @@ export function TaskOptions({
   isolated,
   setIsolated,
   submitting,
+  children,
 }: {
   planFirst: boolean;
   setPlanFirst: (planFirst: boolean) => void;
@@ -58,23 +63,26 @@ export function TaskOptions({
   isolated: boolean;
   setIsolated: (isolated: boolean) => void;
   submitting: boolean;
+  /** Drawn in the same row of chips — 혼자 빠르게. */
+  children?: ReactNode;
 }) {
   return (
-    <div className="flex flex-col gap-3">
-      <Switch
+    <div className="flex flex-wrap items-center gap-2">
+      <OptionChip
         checked={planFirst}
         onChange={setPlanFirst}
         disabled={submitting}
-        label="계획 먼저 보고 시작"
+        label="계획 먼저"
         hint={planFirstHint(solo)}
       />
-      <Switch
+      <OptionChip
         checked={isolated}
         onChange={setIsolated}
         disabled={submitting}
-        label={ISOLATED_LABEL}
-        hint={ISOLATED_HINT}
+        label="따로 작업"
+        hint={`${ISOLATED_LABEL} — ${ISOLATED_HINT}`}
       />
+      {children}
     </div>
   );
 }
@@ -161,6 +169,40 @@ export function AdvancedOptions({
         hint="여러 줄을 적으면 줄마다 하나의 일로 나눠요. 줄바꿈은 Shift + Enter."
       />
     </div>
+  );
+}
+
+/** A checkbox as a small chip: the short name on it, what it does in the tooltip (and read out). */
+function OptionChip({
+  checked,
+  onChange,
+  disabled,
+  label,
+  hint,
+}: {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  disabled: boolean;
+  label: string;
+  hint: string;
+}) {
+  const hintId = useId();
+  return (
+    <label className="chip min-h-[32px] shrink-0 cursor-pointer gap-2 text-[13px]" style={{ color: 'var(--text-2)' }} title={hint}>
+      <input
+        type="checkbox"
+        className="h-4 w-4 shrink-0 rounded"
+        style={{ accentColor: 'var(--accent-fill)' }}
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+        disabled={disabled}
+        aria-describedby={hintId}
+      />
+      {label}
+      <span id={hintId} className="sr-only">
+        {hint}
+      </span>
+    </label>
   );
 }
 

@@ -26,6 +26,7 @@ export function ImageAttachments({
   state,
   disabled = false,
   compact = false,
+  minimal = false,
   note = null,
 }: {
   state: ImageAttachmentsState;
@@ -34,6 +35,8 @@ export function ImageAttachments({
   note?: string | null;
   /** The follow-up box: smaller thumbnails, the hint only once there is room for it. */
   compact?: boolean;
+  /** The new-task page: the button is just the picture icon, its hint a tooltip. */
+  minimal?: boolean;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const hintId = useId();
@@ -79,13 +82,15 @@ export function ImageAttachments({
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <button
           type="button"
-          className="btn-ghost"
+          className={minimal ? 'btn-ghost h-9 w-9 justify-center p-0' : 'btn-ghost'}
           onClick={() => inputRef.current?.click()}
           disabled={disabled || full}
           aria-describedby={hintId}
+          aria-label={minimal ? '사진 붙이기' : undefined}
+          title={minimal ? `사진 붙이기 · ${attachHint(images.length, PASTE_KEY)}` : undefined}
         >
           <PhotoIcon />
-          사진 붙이기
+          {!minimal && '사진 붙이기'}
         </button>
         <input
           ref={inputRef}
@@ -101,7 +106,7 @@ export function ImageAttachments({
             void state.add(files);
           }}
         />
-        <span id={hintId} className="text-[13px]" style={{ color: 'var(--text-3)' }}>
+        <span id={hintId} className={minimal && !preparing ? 'sr-only' : 'text-[13px]'} style={{ color: 'var(--text-3)' }}>
           {preparing ? '사진을 줄이는 중…' : compact && images.length === 0 ? `${PASTE_KEY}+V로 붙여넣어도 돼요` : attachHint(images.length, PASTE_KEY)}
         </span>
       </div>

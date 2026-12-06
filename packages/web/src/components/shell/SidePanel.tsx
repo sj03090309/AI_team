@@ -1,6 +1,7 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type CSSProperties } from 'react';
 import { openPage, openTask, useShell } from '../../store/shellStore';
 import { AssistantPanel } from '../AssistantPanel';
+import { StaffGrip, useColumns } from './ColumnGrips';
 import { StaffSection } from './side/StaffSection';
 import { useDrawerMode } from './side/useDrawerMode';
 
@@ -18,6 +19,7 @@ export function SidePanel() {
   const drawer = useDrawerMode();
   const asideRef = useRef<HTMLElement>(null);
   const open = drawer && sideOpen;
+  const staffPct = useColumns((s) => s.saved.staff);
 
   // Only while it is an open drawer: Esc closes it (and is left alone
   // otherwise — a closed drawer must not eat the Esc that dialogs and text
@@ -53,7 +55,8 @@ export function SidePanel() {
       ref={asideRef}
       tabIndex={-1}
       aria-label="팀과 비서"
-      className="flex h-full min-h-0 flex-col outline-none"
+      className={`flex h-full min-h-0 flex-col outline-none${staffPct !== undefined ? ' side-staff-sized' : ''}`}
+      style={staffPct !== undefined ? ({ '--staff-h': `${staffPct}%` } as CSSProperties) : undefined}
     >
       {/* The drawer's own header; the column has none, its sections have headings. */}
       <div
@@ -78,6 +81,7 @@ export function SidePanel() {
         onOpenTask={(taskId) => leave(() => openTask(taskId))}
         onOpenOffice={() => leave(() => openPage('office'))}
       />
+      <StaffGrip containerRef={asideRef} />
       <AssistantPanel />
     </aside>
   );

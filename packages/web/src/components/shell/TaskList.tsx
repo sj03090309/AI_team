@@ -190,20 +190,16 @@ export function TaskList() {
     <section ref={rootRef} aria-label="작업 목록" aria-busy={!hydrated} className="flex min-h-full flex-col gap-6 px-4 py-4">
       {searchable && (
         <div className="flex flex-col gap-2">
-          <div className="flex items-center justify-between gap-2">
-            <label htmlFor="task-search" className="h-label">
-              작업 찾기
-            </label>
-            <kbd className="kbd" aria-hidden="true">
-              /
-            </kbd>
-          </div>
+          <label htmlFor="task-search" className="sr-only">
+            작업 찾기 (제목이나 폴더 이름)
+          </label>
           <input
             id="task-search"
             ref={searchRef}
             type="search"
             className="field field-sm"
-            placeholder="제목이나 폴더 이름"
+            placeholder="검색  /"
+            aria-keyshortcuts="/"
             autoComplete="off"
             spellCheck={false}
             value={search}

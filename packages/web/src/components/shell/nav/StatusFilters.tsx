@@ -5,6 +5,7 @@ import { STATUS_FILTERS } from './navModel';
  * 작업 section: which kind of task the list shows. Picking one only filters
  * the list — a page that is open stays open. The count of 내 차례 is the one
  * number that is a badge: it is the only one that asks something of the owner.
+ * A zero, or a count not loaded yet, shows nothing.
  */
 export function StatusFilters({
   value,
@@ -14,13 +15,13 @@ export function StatusFilters({
 }: {
   value: StatusFilter;
   counts: Record<StatusFilter, number>;
-  /** False until the first load answers — a dash, never a made-up 0. */
+  /** False until the first load answers — nothing shown, never a made-up 0. */
   known: boolean;
   onChange: (filter: StatusFilter) => void;
 }) {
   return (
     <section aria-labelledby="nav-tasks">
-      <h2 id="nav-tasks" className="px-3 pb-1 text-[12px] font-bold" style={{ color: 'var(--text-3)' }}>
+      <h2 id="nav-tasks" className="sr-only">
         작업
       </h2>
       <ul role="list" className="flex flex-col gap-0.5 max-lg:flex-row max-lg:flex-wrap">
@@ -45,9 +46,12 @@ export function StatusFilters({
                     <span className="sr-only">개, 내가 볼 차례예요</span>
                   </span>
                 ) : (
-                  <span className="nums text-[13px]" style={{ color: 'var(--text-3)' }}>
-                    {known ? n : '–'}
-                  </span>
+                  known &&
+                  n > 0 && (
+                    <span className="nums text-[13px]" style={{ color: 'var(--text-3)' }}>
+                      {n}
+                    </span>
+                  )
                 )}
               </button>
             </li>

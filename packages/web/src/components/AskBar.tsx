@@ -259,7 +259,7 @@ export function AskBar() {
 
   return (
     <div className="flex flex-col gap-2 px-4 pb-3 pt-3" style={{ borderTop: '1px solid var(--line)' }}>
-      <label htmlFor="side-ask-input" className="text-[13px] font-medium" style={{ color: 'var(--text-2)' }}>
+      <label htmlFor="side-ask-input" className="sr-only">
         비서에게 말하기
       </label>
       <div className="flex items-end gap-2">
@@ -268,7 +268,7 @@ export function AskBar() {
           ref={inputRef}
           className="field jarvis-input min-h-[40px] min-w-0 flex-1 resize-none overflow-y-auto py-2"
           style={{ maxHeight: INPUT_MAX_PX }}
-          placeholder="예) 왜 실패했어?"
+          placeholder="물어보기"
           value={text}
           rows={1}
           aria-describedby="side-ask-hint"
@@ -285,14 +285,16 @@ export function AskBar() {
         />
         <button
           type="button"
-          className="btn-primary shrink-0 px-4 py-2"
+          className="btn-primary h-10 w-10 shrink-0 p-0"
+          aria-label="보내기"
+          title="보내기 (Enter)"
           onClick={() => void send(text)}
           disabled={sending || !text.trim()}
         >
-          보내기
+          <span aria-hidden="true">↑</span>
         </button>
       </div>
-      <p id="side-ask-hint" className="text-[13px]" style={{ color: 'var(--text-3)' }}>
+      <p id="side-ask-hint" className="sr-only">
         Enter로 보내고, Shift+Enter로 줄을 바꿔요
       </p>
     </div>

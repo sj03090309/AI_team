@@ -2,6 +2,9 @@ import type { TaskEngine } from '@aiteam/shared';
 import type { EngineStatus } from '../../api/client';
 import { ENGINE_LABEL } from './taskQueueModel';
 
+/** The compact picker's names; the long ones stay in each button's tooltip. */
+const SHORT_LABEL: Record<TaskEngine, string> = { codex: 'Codex', claude: 'Claude' };
+
 /**
  * "어떤 AI로 작업할까요?" — the Codex/Claude radio and its login status.
  * `compact` (the new-task card): the status is one line and a small button
@@ -36,14 +39,14 @@ export function EnginePicker({
 
   return (
     <fieldset className="min-w-0" aria-describedby="task-engine-status">
-      <legend className="h-label mb-2">어떤 AI로 작업할까요?</legend>
-      <div className="tabs flex-col sm:flex-row" role="radiogroup" aria-label="작업할 AI">
+      <legend className={compact ? 'sr-only' : 'h-label mb-2'}>어떤 AI로 작업할까요?</legend>
+      <div className={compact ? 'tabs flex-row' : 'tabs flex-col sm:flex-row'} role="radiogroup" aria-label="작업할 AI">
         {(['codex', 'claude'] as const).map((e) => (
           <button
             key={e}
             type="button"
             role="radio"
-            className="tab min-h-11 whitespace-normal px-3 text-left text-[13px]"
+            className={compact ? 'tab min-h-9 px-3 text-[13px]' : 'tab min-h-11 whitespace-normal px-3 text-left text-[13px]'}
             aria-checked={engine === e}
             tabIndex={engine === e ? 0 : -1}
             aria-selected={engine === e}
@@ -61,16 +64,28 @@ export function EnginePicker({
             disabled={submitting}
             title={e === 'codex' ? '현재 ChatGPT 구독의 Codex CLI로 작업해요.' : '현재 Claude 로그인의 Claude Code로 작업해요.'}
           >
-            <span aria-hidden="true">{engine === e ? '●' : '○'}</span>
-            {ENGINE_LABEL[e]}
+            {compact ? (
+              <>
+                {SHORT_LABEL[e]}
+                {engine === e && ready && (
+                  <span aria-hidden="true" className="inline-block h-1.5 w-1.5 rounded-full" style={{ background: 'var(--ok)' }} />
+                )}
+              </>
+            ) : (
+              <>
+                <span aria-hidden="true">{engine === e ? '●' : '○'}</span>
+                {ENGINE_LABEL[e]}
+              </>
+            )}
           </button>
         ))}
       </div>
 
       {compact ? (
+        // Said only when there is something to do about it; a ready AI is the green dot.
         <div
           id="task-engine-status"
-          className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] leading-relaxed"
+          className={ready ? 'sr-only' : 'mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] leading-relaxed'}
           role="status"
           aria-live="polite"
         >
@@ -80,14 +95,16 @@ export function EnginePicker({
             </span>
             {statusLine}
           </span>
-          <button
-            type="button"
-            className="btn-quiet min-h-[36px] shrink-0 underline underline-offset-2"
-            onClick={recheck}
-            disabled={checkingEngine || submitting}
-          >
-            {checkingEngine ? '확인 중…' : '다시 확인'}
-          </button>
+          {!ready && (
+            <button
+              type="button"
+              className="btn-quiet min-h-[36px] shrink-0 underline underline-offset-2"
+              onClick={recheck}
+              disabled={checkingEngine || submitting}
+            >
+              {checkingEngine ? '확인 중…' : '다시 확인'}
+            </button>
+          )}
         </div>
       ) : (
         <div

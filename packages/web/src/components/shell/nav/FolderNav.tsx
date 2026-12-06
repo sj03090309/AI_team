@@ -13,11 +13,14 @@ const TONE_COLOR: Record<FolderMark['tone'], string> = {
   muted: 'var(--text-3)',
 };
 
+/** Only marks that ask for a look are drawn; "all done" needs no glyph. */
+const ATTENTION = new Set<FolderMark['tone']>(['warn', 'danger', 'accent']);
+
 /**
- * 폴더 section: 전체, then every folder that has tasks, each with what its
+ * 폴더 section: every folder that has tasks, each with what its
  * tasks are doing in glyphs (the words are read out for screen readers and
- * shown on hover). A click narrows the list to that folder; a second click —
- * or 전체 — clears. The ⚙ opens that folder's settings.
+ * shown on hover). A click narrows the list to that folder; a second click
+ * clears. The ⚙ opens that folder's settings.
  */
 export function FolderNav() {
   const tasks = useRunStore((s) => s.tasks);
@@ -37,16 +40,6 @@ export function FolderNav() {
         폴더
       </h2>
       <ul role="list" className="flex flex-col gap-0.5 max-lg:flex-row max-lg:flex-wrap">
-        <li>
-          <button
-            type="button"
-            className="term-tab w-full justify-between max-lg:w-auto"
-            aria-pressed={active === null}
-            onClick={() => setFolder(null)}
-          >
-            전체 폴더
-          </button>
-        </li>
         {folders.map((f) => (
           <li key={f.path} className="nav-folder" data-active={active === f.path}>
             <button
@@ -58,7 +51,7 @@ export function FolderNav() {
             >
               <span className="min-w-0 truncate text-left">{f.label}</span>
               <span className="nums flex shrink-0 items-center gap-1.5 text-[12px]">
-                {f.marks.map((m) => (
+                {f.marks.filter((m) => ATTENTION.has(m.tone)).map((m) => (
                   <span key={m.text} style={{ color: TONE_COLOR[m.tone] }} title={m.title}>
                     <span aria-hidden="true">{m.text}</span>
                     <span className="sr-only">{m.title}</span>

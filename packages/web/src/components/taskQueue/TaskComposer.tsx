@@ -272,11 +272,12 @@ export function TaskComposer({
 
   return (
     <div
-      className="flex flex-col gap-5 p-6 max-sm:p-4"
+      className="flex max-w-[720px] flex-col gap-4"
       style={{
-        border: attach.dragging ? '1px dashed var(--accent)' : '1px solid var(--line)',
+        // No box of its own: a dashed edge appears only while a picture is dragged over it.
+        outline: attach.dragging ? '1px dashed var(--accent)' : 'none',
+        outlineOffset: 8,
         borderRadius: 'var(--r-lg)',
-        background: 'var(--surface-2)',
       }}
       // A picture dropped anywhere on the card is attached (M59).
       {...attach.dropProps}
@@ -289,15 +290,15 @@ export function TaskComposer({
       }}
     >
       <div className="flex flex-col gap-2">
-        <label className="h-label" htmlFor="task-composer-input">
+        <label className="sr-only" htmlFor="task-composer-input">
           무엇을 맡길까요?
         </label>
         <textarea
           id="task-composer-input"
           ref={promptRef}
           rows={4}
-          className="field min-h-[112px] resize-y leading-relaxed"
-          placeholder="예) 로그인 세션이 만료되면 로그인 화면으로 보내 주세요"
+          className="field min-h-[140px] resize-y leading-relaxed"
+          placeholder="무엇을 만들거나 고칠까요?"
           value={prompt}
           onChange={(e) => {
             setPrompt(e.target.value);
@@ -308,15 +309,15 @@ export function TaskComposer({
         />
         {/* 버그 화면이나 원하는 디자인을 사진으로 (M59). */}
         <ImageAttachments
+          minimal
           state={attach}
           disabled={submitting}
           note={attachBlockReason({ count: attach.images.length, splitLines })}
         />
         {/* Who picks this up shouldn't be a black box — say it in a sentence,
-            once there is something to say it about. 혼자 빠르게 sits right
-            beside it, since it is that sentence it changes (M59). */}
-        <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-          <div className="flex min-w-0 flex-1 basis-[240px] flex-col gap-1">
+            once there is something to say it about. */}
+        {hasText && (
+          <div className="flex min-w-0 flex-col gap-1">
             {hasText && (
               <p
                 className="flex min-w-0 items-start gap-2 text-[13px] leading-relaxed"
@@ -337,13 +338,13 @@ export function TaskComposer({
               </p>
             )}
           </div>
-          <SoloToggle solo={solo} setSolo={setSolo} preset={effectivePreset} disabled={submitting} />
-        </div>
+        )}
         {hasText && <PrecheckNotice warnings={warnings} mode="ask" />}
       </div>
 
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,320px),1fr))] gap-5">
+      <div className="flex flex-wrap items-start gap-3">
         <WorkspacePicker
+          compact
           workspacePath={workspacePath}
           setWorkspacePath={setWorkspacePath}
           workspaces={workspaces}
@@ -371,7 +372,10 @@ export function TaskComposer({
         isolated={isolated}
         setIsolated={setIsolated}
         submitting={submitting}
-      />
+      >
+        {/* 혼자 빠르게 (M59) changes who picks it up, so it sits with the other switches. */}
+        <SoloToggle solo={solo} setSolo={setSolo} preset={effectivePreset} disabled={submitting} />
+      </TaskOptions>
 
       <div className="flex flex-col gap-3">
         <button
@@ -431,15 +435,17 @@ export function TaskComposer({
       </div>
 
       <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-2">
-        <span className="text-[13px] max-sm:hidden" style={{ color: 'var(--text-3)' }}>
-          <kbd className="kbd">{SEND_KEY}</kbd> <kbd className="kbd">Enter</kbd> 로 맡겨요
-        </span>
         <button
           type="button"
           className="btn-primary min-w-[120px]"
           onClick={() => void handleAdd()}
           disabled={submitDisabled}
-          title={engines?.[engine]?.ready ? undefined : '선택한 AI의 로그인을 먼저 확인해 주세요'}
+          aria-keyshortcuts={`${SEND_KEY === '⌘' ? 'Meta' : 'Control'}+Enter`}
+          title={
+            engines?.[engine]?.ready
+              ? `${SEND_KEY} + Enter로 맡겨요`
+              : '선택한 AI의 로그인을 먼저 확인해 주세요'
+          }
         >
           {submitting ? '맡기는 중…' : `${hasText && warnings.length > 0 ? '그래도 ' : ''}맡기기`}
         </button>

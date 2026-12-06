@@ -68,7 +68,7 @@ export function GroupSection({
           aria-expanded={doneOpen}
           onClick={onToggleDone}
         >
-          {doneOpen ? '접기' : `지난 일 ${group.hiddenCount}개 더 보기`}
+          {doneOpen ? '접기' : `지난 일 ${group.hiddenCount}개 더`}
         </button>
       )}
     </section>

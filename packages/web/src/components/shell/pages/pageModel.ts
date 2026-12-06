@@ -14,7 +14,7 @@ export interface PageInfo {
 
 export const PAGE_INFO: Record<ShellPage, PageInfo> = {
   new: {
-    title: '새 작업 맡기기',
+    title: '새 작업',
     description: '만들거나 고치고 싶은 일을 적어 주세요. 팀이 알아서 나눠서 해요.',
   },
   backlog: {

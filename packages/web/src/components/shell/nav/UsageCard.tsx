@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from 'react';
+import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { UsageYieldSettings } from '@aiteam/shared';
 import { getUsageYield } from '../../../api/client';
@@ -8,17 +8,13 @@ import { etaLabel } from '../../term/statusModel';
 import { useForecast } from '../../term/useForecast';
 import { claudeUsage, codexUsage } from './usageModel';
 import { UsageYieldDialog } from './UsageYieldDialog';
-import { yieldBadge, yieldSummary } from './usageYieldModel';
-
-/** The "쉬는 중" tag: warm, with the word — colour is never the only signal. */
-const RESTING_CHIP = { '--chip-fg': 'var(--warn)', '--chip-bg': 'var(--warn-dim)' } as CSSProperties;
-/** The "양보 중" tag (M59): calm — nothing is wrong, the owner asked for this. */
-const YIELDING_CHIP = { '--chip-fg': 'var(--accent-hi)', '--chip-bg': 'var(--accent-dim)' } as CSSProperties;
+import { yieldSummary } from './usageYieldModel';
 
 /**
- * One card for how much of the usage allowance is left to the team — what the
- * old status line and status bar each said in part. Who is working on what is
- * not repeated here; the right column has it.
+ * How much of the usage allowance is left to the team, in one line: Claude,
+ * a bar and the % it reported. The words (when it refills, why it waits) are
+ * in the tooltip, and on a second line only while the team is held back.
+ * A click opens 내 몫 남기기. Codex shows only once it has been used.
  */
 export function UsageCard() {
   const quota = useRunStore((s) => s.quota);
@@ -48,108 +44,94 @@ export function UsageCard() {
     };
   }, []);
 
+  // The % Claude itself reported (M59), when its window has not refilled yet.
+  const pct = claude.usageLine && quota?.usageReading ? Math.round(quota.usageReading.utilizationPct) : null;
+  // Without a reported %, the bar is the five-hour window's clock, as before.
+  const barPct = pct ?? Math.round(claude.frac * 100);
+  const codexShown = codex && (codex.resting || (quota?.codex?.windowTokensUsed ?? 0) > 0);
+  const tooltip = [
+    claude.text,
+    claude.usageLine,
+    claude.title,
+    yieldSettings ? `내 몫 남기기: ${yieldSummary(yieldSettings)}` : null,
+    '눌러서 내 몫 남기기 설정',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  // One line — name, bar, % — and a second line only when something is held back.
   return (
-    <section
-      aria-label="사용량"
-      className="flex flex-col gap-2 p-3"
-      style={{ borderRadius: 'var(--r-lg)', background: 'var(--surface-2)', border: '1px solid var(--line)' }}
-    >
+    <section aria-label="사용량" className="flex flex-col gap-1.5 px-1">
       {claude.kind === 'loading' ? (
-        <div className="flex flex-col gap-2" aria-hidden="true">
-          <div className="skeleton h-[16px] w-1/2" />
-          <div className="skeleton h-[6px]" />
-          <div className="skeleton h-[16px]" />
-        </div>
+        <div className="skeleton h-[16px]" aria-hidden="true" />
       ) : (
-        <div className="flex flex-col gap-2" title={claude.title}>
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[13px] font-semibold" style={{ color: 'var(--text-1)' }}>
-              Claude
-            </span>
-            {resting && (
-              <span className="chip" style={RESTING_CHIP}>
-                쉬는 중
-              </span>
-            )}
-            {yielding && (
-              <span className="chip" style={YIELDING_CHIP}>
-                양보 중
-              </span>
-            )}
-          </div>
-          {claude.kind !== 'unknown' && (
-            <div
-              role="progressbar"
-              aria-label="Claude 사용 시간 중 지난 시간"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={Math.round(claude.frac * 100)}
-              className="h-[6px] overflow-hidden"
-              style={{ borderRadius: 3, background: 'var(--surface-3)' }}
-            >
-              <div
-                className="h-full"
-                style={{
-                  width: `${Math.round(claude.frac * 100)}%`,
-                  borderRadius: 3,
-                  background: resting ? 'var(--warn)' : 'var(--accent)',
-                  transition: 'width var(--dur-slow) var(--ease)',
-                }}
-              />
-            </div>
-          )}
-          <p className="break-words text-[13px] leading-snug" style={{ color: resting ? 'var(--warn)' : 'var(--text-2)' }}>
-            {claude.text}
-          </p>
-          {claude.usageLine && (
-            <p className="nums break-words text-[13px] leading-snug" style={{ color: 'var(--text-2)' }}>
-              {claude.usageLine}
-            </p>
-          )}
+        <>
           <button
             type="button"
-            className="flex flex-wrap items-baseline gap-x-1.5 text-left text-[12.5px] underline-offset-2 hover:underline"
-            style={{ color: 'var(--text-3)' }}
+            className="flex min-h-[32px] w-full items-center gap-2 rounded-[--r-md] px-2 text-left text-[12.5px] transition-colors duration-[180ms] hover:bg-[--surface-2]"
+            style={{ color: 'var(--text-2)' }}
             onClick={() => setYieldOpen(true)}
             aria-haspopup="dialog"
-            title={yieldSettings ? `내 몫 남기기: ${yieldSummary(yieldSettings)}` : '내 몫 남기기'}
+            title={tooltip}
           >
-            <span style={{ color: 'var(--text-2)' }}>내 몫 남기기</span>
-            {yieldSettings && <span>· {yieldBadge(yieldSettings)}</span>}
+            <span className="shrink-0 font-semibold">Claude</span>
+            {claude.kind !== 'unknown' && (
+              <span
+                role="progressbar"
+                aria-label={pct !== null ? 'Claude 사용량' : 'Claude 사용 시간 중 지난 시간'}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={barPct}
+                className="h-[4px] min-w-0 flex-1 overflow-hidden"
+                style={{ borderRadius: 2, background: 'var(--surface-3)' }}
+              >
+                <span
+                  className="block h-full"
+                  style={{
+                    width: `${barPct}%`,
+                    borderRadius: 2,
+                    background: resting ? 'var(--warn)' : 'var(--accent)',
+                    transition: 'width var(--dur-slow) var(--ease)',
+                  }}
+                />
+              </span>
+            )}
+            {pct !== null && <span className="nums shrink-0 text-[12px]">{pct}%</span>}
+            <span className="sr-only">
+              {claude.text}
+              {claude.usageLine ? ` · ${claude.usageLine}` : ''}
+            </span>
           </button>
-        </div>
+          {(resting || yielding || claude.kind === 'unknown') && (
+            <p className="break-words px-2 text-[12.5px] leading-snug" style={{ color: resting ? 'var(--warn)' : 'var(--text-3)' }}>
+              {claude.text}
+            </p>
+          )}
+        </>
       )}
 
       {/* On <body>: the left column can be a sliding drawer, which would trap a fixed dialog inside it. */}
       {yieldOpen &&
         createPortal(<UsageYieldDialog onClose={() => setYieldOpen(false)} onSaved={setYieldSettings} />, document.body)}
 
-      {codex && (
-        // Wraps under the name when the words do not fit beside it, instead of breaking mid-phrase.
+      {codexShown && (
         <div
-          className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 pt-2"
-          style={{ borderTop: '1px solid var(--line)' }}
+          className="flex items-baseline justify-between gap-2 px-2 text-[12.5px]"
           title="Codex(ChatGPT 구독) 사용 창 — Claude와 따로 채워져요"
         >
-          <span className="text-[13px] font-semibold" style={{ color: 'var(--text-1)' }}>
+          <span className="font-semibold" style={{ color: 'var(--text-2)' }}>
             Codex
           </span>
-          <span className="nums break-words text-[13px]" style={{ color: codex.resting ? 'var(--warn)' : 'var(--text-2)' }}>
+          <span className="nums min-w-0 truncate" style={{ color: codex.resting ? 'var(--warn)' : 'var(--text-3)' }}>
             {codex.text}
           </span>
         </div>
       )}
 
       {eta && forecast && (
-        <div
-          className="flex items-baseline justify-between gap-3 pt-2"
-          style={{ borderTop: '1px solid var(--line)' }}
-          title={forecast.basis}
-        >
-          <span className="text-[13px]" style={{ color: 'var(--text-3)' }}>
-            할 일 끝 예상
-          </span>
-          <span className="nums text-[13px] font-semibold" style={{ color: 'var(--text-1)' }}>
+        <div className="flex items-baseline justify-between gap-2 px-2 text-[12.5px]" title={forecast.basis}>
+          <span style={{ color: 'var(--text-3)' }}>끝 예상</span>
+          <span className="nums font-semibold" style={{ color: 'var(--text-2)' }}>
             {eta}
           </span>
           <span className="sr-only">{forecast.basis}</span>

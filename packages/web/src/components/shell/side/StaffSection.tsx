@@ -120,12 +120,12 @@ export function StaffSection({
   return (
     <section
       aria-labelledby="side-staff-title"
-      className="flex max-h-[55%] min-h-[96px] shrink flex-col"
+      className="side-staff flex min-h-[96px] shrink flex-col"
       style={{ borderBottom: '1px solid var(--line)' }}
     >
       <div className="flex items-center justify-between gap-2 px-4 pb-1 pt-3">
         <h2 id="side-staff-title" className="text-[14px] font-semibold" style={{ color: 'var(--text-1)' }}>
-          직원들이 지금 하는 일
+          지금 하는 일
         </h2>
         <button
           type="button"
@@ -133,7 +133,7 @@ export function StaffSection({
           style={{ color: 'var(--accent)' }}
           onClick={onOpenOffice}
         >
-          사무실 보기
+          사무실
         </button>
       </div>
 
@@ -168,8 +168,8 @@ export function StaffSection({
             )}
 
             {none ? (
-              <p className="text-[13px]" style={{ color: 'var(--text-2)' }}>
-                지금은 다들 쉬는 중이에요
+              <p className="text-[13px]" style={{ color: 'var(--text-3)' }}>
+                모두 쉬는 중
               </p>
             ) : (
               <ul className="flex flex-col gap-2">
@@ -185,22 +185,6 @@ export function StaffSection({
               </p>
             )}
 
-            {view.idle.length > 0 && (
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
-                {!none && (
-                  <span className="text-[13px]" style={{ color: 'var(--text-3)' }}>
-                    쉬는 중
-                  </span>
-                )}
-                <ul className="flex flex-wrap gap-2" aria-label="쉬고 있는 직원">
-                  {view.idle.map((m) => (
-                    <li key={m.role} className="chip text-[13px]" style={{ color: 'var(--text-2)' }}>
-                      {m.name}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
           </>
         )}
       </div>
