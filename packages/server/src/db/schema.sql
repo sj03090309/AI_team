@@ -371,3 +371,23 @@ CREATE TABLE IF NOT EXISTS stage_resume_notes (
 );
 
 CREATE INDEX IF NOT EXISTS idx_stage_resume_notes_run ON stage_resume_notes(run_id, stage, produces);
+
+-- M59 사진 첨부: 작업에 붙인 사진(버그 화면, 원하는 디자인). 파일은 DB 옆
+-- attachments/<task_id>/<idx>.<확장자>에 두고 — 주인의 작업 폴더(저장소)에는
+-- 절대 넣지 않는다, 단계마다 git add -A를 하므로 — 여기엔 메타데이터만 둔다.
+-- media_type은 서버가 파일 앞부분(매직 바이트)으로 확인한 형식. inherited_from =
+-- 이어서 작업이 앞 작업에서 물려받은 사진이면 그 사진이 처음 붙은 작업 id.
+-- 작업 행을 지우면 이 행과 파일도 함께 지운다(db/tasks.ts). FK를 걸지 않은 이유는
+-- steer_notes와 같다 — 기록표가 작업 표 재구성 마이그레이션에 끌려가지 않게.
+-- CREATE TABLE IF NOT EXISTS가 부팅마다 돌기 때문에 기존 DB도 따로 옮길 것 없이 생긴다.
+CREATE TABLE IF NOT EXISTS task_attachments (
+  task_id TEXT NOT NULL,
+  idx INTEGER NOT NULL,
+  media_type TEXT NOT NULL,
+  file_name TEXT NOT NULL,
+  name TEXT,
+  bytes INTEGER NOT NULL,
+  inherited_from TEXT,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (task_id, idx)
+);

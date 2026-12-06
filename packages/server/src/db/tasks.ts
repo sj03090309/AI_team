@@ -8,6 +8,7 @@ import {
   type TaskHoldReason,
   type TaskStatus,
 } from '@aiteam/shared';
+import { removeTaskAttachments } from '../attachments/index.js';
 import { getDb } from './index.js';
 
 interface TaskRow {
@@ -253,13 +254,18 @@ export function listTasksByWorkspace(workspacePath: string): Task[] {
   return rows.map(rowToTask);
 }
 
-/** Removes every task row for a workspace. Returns how many were deleted. */
+/** Removes every task row for a workspace (and their attached pictures, M59). Returns how many were deleted. */
 export function deleteTasksByWorkspace(workspacePath: string): number {
-  return getDb().prepare('DELETE FROM tasks WHERE workspace_path = ?').run(workspacePath).changes;
+  const ids = getDb().prepare('SELECT id FROM tasks WHERE workspace_path = ?').all(workspacePath) as Array<{ id: string }>;
+  const changes = getDb().prepare('DELETE FROM tasks WHERE workspace_path = ?').run(workspacePath).changes;
+  for (const { id } of ids) removeTaskAttachments(id);
+  return changes;
 }
 
+/** Removes one task row; its attached pictures go with it (M59). */
 export function deleteTask(id: string): boolean {
   const result = getDb().prepare('DELETE FROM tasks WHERE id = ?').run(id);
+  if (result.changes > 0) removeTaskAttachments(id);
   return result.changes > 0;
 }
 

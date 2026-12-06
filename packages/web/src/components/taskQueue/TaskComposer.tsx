@@ -10,6 +10,9 @@ import {
 import { useScheduleTick } from '../schedules/scheduleTick';
 import { useRunStore } from '../../store/runStore';
 import { openTask } from '../../store/shellStore';
+import { attachBlockReason } from '../attachments/attachModel';
+import { ImageAttachments } from '../attachments/ImageAttachments';
+import { useImageAttachments } from '../attachments/useImageAttachments';
 import { EnginePicker } from './EnginePicker';
 import { PrecheckNotice } from './PrecheckNotice';
 import { AdvancedOptions, SoloToggle, TaskOptions } from './TaskOptions';
@@ -118,6 +121,8 @@ export function TaskComposer({
   const scheduling = schedule.when !== 'now';
   /** What a request that did not open a task (a schedule, a batch) has to say. */
   const [doneNote, setDoneNote] = useState<string | null>(null);
+  /** 사진 첨부 (M59): pasted, dropped or picked pictures, shrunk in the browser. */
+  const attach = useImageAttachments({ disabled: submitting });
   const bumpSchedules = useScheduleTick((s) => s.bump);
 
   // Picking a folder tab also points the new task at it: the tab is where the
@@ -182,6 +187,15 @@ export function TaskComposer({
     }
     if (engineBlock !== null) {
       setError(engineBlock);
+      return;
+    }
+    if (attach.preparing) {
+      setError('사진을 줄이는 중이에요. 잠깐 뒤에 다시 눌러 주세요.');
+      return;
+    }
+    const attachBlock = attachBlockReason({ count: attach.images.length, scheduling, splitLines });
+    if (attachBlock) {
+      setError(attachBlock);
       return;
     }
     submitInFlight.current = true;
@@ -277,7 +291,9 @@ export function TaskComposer({
         planFirst: planFirst || undefined,
         isolated: isolated || undefined,
         solo: checkInput.solo || undefined,
+        images: attach.uploads,
       });
+      attach.clear();
       // Keep the folder selected — queueing several tasks against one project
       // is the normal case, and re-picking it every time is the annoyance
       // this picker exists to remove.
@@ -300,7 +316,13 @@ export function TaskComposer({
   return (
     <div
       className="flex flex-col gap-5 p-6 max-sm:p-4"
-      style={{ border: '1px solid var(--line)', borderRadius: 'var(--r-lg)', background: 'var(--surface-2)' }}
+      style={{
+        border: attach.dragging ? '1px dashed var(--accent)' : '1px solid var(--line)',
+        borderRadius: 'var(--r-lg)',
+        background: 'var(--surface-2)',
+      }}
+      // A picture dropped anywhere on the card is attached (M59).
+      {...attach.dropProps}
       onKeyDown={(e) => {
         // ⌘/Ctrl + Enter from anywhere in the card. Not while a Korean word is
         // still being composed — that Enter belongs to the IME.
@@ -324,7 +346,14 @@ export function TaskComposer({
             setPrompt(e.target.value);
             setDoneNote(null);
           }}
+          onPaste={attach.onPaste}
           disabled={submitting}
+        />
+        {/* 버그 화면이나 원하는 디자인을 사진으로 (M59). */}
+        <ImageAttachments
+          state={attach}
+          disabled={submitting}
+          note={attachBlockReason({ count: attach.images.length, scheduling, splitLines })}
         />
         {/* Who picks this up shouldn't be a black box — say it in a sentence,
             once there is something to say it about. 혼자 빠르게 sits right

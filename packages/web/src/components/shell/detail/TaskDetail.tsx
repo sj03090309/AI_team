@@ -19,6 +19,7 @@ import { ProgressTab } from './ProgressTab';
 import { QuestionCard, RunQuestions } from './QuestionCard';
 import { ReplyBar } from './ReplyBar';
 import { StageStrip } from './StageStrip';
+import { TaskAttachments } from './TaskAttachments';
 import { TaskHeader } from './TaskHeader';
 import {
   bannerFor,
@@ -196,6 +197,9 @@ function Loaded({ task }: { task: Task }) {
             onDeleteWorkspace={() => setDeleteOpen(true)}
           />
 
+          {/* M59: the pictures handed over with the task. */}
+          <TaskAttachments taskId={task.id} attachments={task.attachments} />
+
           {stopLine && (
             <p
               className="line-clamp-3 break-words text-[14px] leading-relaxed"
@@ -278,6 +282,7 @@ function Loaded({ task }: { task: Task }) {
           lastNote={lastNote}
           stages={stageList}
           consumed={steer.consumed}
+          inheritable={task.attachments?.length ?? 0}
         />
       )}
 

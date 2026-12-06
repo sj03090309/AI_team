@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { TaskHoldReason } from './features.js';
+import type { TaskAttachment } from './attachments.js';
 import type { PrecheckWarning } from './precheck.js';
 
 /** Lifecycle status of a queued unattended-run task. 'cancelled' = the owner stopped it deliberately (M12). */
@@ -75,6 +76,11 @@ export interface Task {
   precheck?: PrecheckWarning[];
   /** Set while a paused task waits on the owner (e.g. plan approval), not on a rate limit. */
   holdReason?: TaskHoldReason | null;
+  /**
+   * Pictures the owner attached (M59 사진 첨부). Filled in by the routes that
+   * hand tasks to the screen (the list, create, follow-up); absent = none.
+   */
+  attachments?: TaskAttachment[];
   createdAt: string;
   updatedAt: string;
 }

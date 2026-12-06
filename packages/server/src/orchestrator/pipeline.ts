@@ -23,6 +23,7 @@ import {
   updateRunLastPauseReason,
   updateRunStatus,
 } from '../db/runs.js';
+import { renderImageNote, stageSeesImages, type StageImage } from '../attachments/index.js';
 import { runAgentStage } from '../engine/claude-agent.js';
 import { applySteerNotes } from '../engine/steer-prompt.js';
 import {
@@ -135,6 +136,11 @@ export interface RunPipelineParams {
    * plan from stopping the run a second time.
    */
   holdAfterPlan?: boolean;
+  /**
+   * Pictures the owner attached to the task (M59 사진 첨부). Each stage is told
+   * they exist; only the stages attachments/stageSeesImages picks are shown them.
+   */
+  images?: readonly StageImage[];
 }
 
 export interface RunPipelineResult {
@@ -603,6 +609,12 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     if (resumeNotes.length > 0) handoff.push(renderResumeNotes(resumeNotes));
     if (handoff.length > 0) promptText = `${promptText}\n\n${handoff.join('\n\n')}`;
 
+    // M59 사진 첨부: every stage hears that pictures exist; the ones whose job
+    // needs them (see stageSeesImages) get the pictures themselves.
+    const images = params.images ?? [];
+    const showImages = images.length > 0 && stageSeesImages(stageDef.produces);
+    if (images.length > 0) promptText = `${promptText}\n\n${renderImageNote(images, showImages)}`;
+
     const baseSha = resumeBaseSha(workspacePath, resumeNotes, headSha);
 
     const result = await runAgentStage({
@@ -620,6 +632,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
       tier: tier === 'opus' ? 'opus' : 'sonnet',
       // M59: notes taken mid-stage and questions to the owner are announced here.
       onEvent: emit,
+      images: showImages ? images : undefined,
     });
 
     recordUsage({

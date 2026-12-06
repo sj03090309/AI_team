@@ -1,4 +1,7 @@
 import './taskList.css';
+import type { Task } from '@aiteam/shared';
+import { photoMark } from '../../attachments/attachModel';
+import { PhotoIcon } from '../../attachments/ImageAttachments';
 import { ageLabel, timeText, type QueueRow, type StageProgress } from '../../taskQueue/queueGroups';
 import { doneWord, mineReason, runLine, stageSegments, taskTitle, waitInfo } from './rowText';
 
@@ -29,8 +32,20 @@ function rowAttrs(row: QueueRow, selected: boolean, onOpen: (id: string) => void
   };
 }
 
-/** "폴더 · 12분 전": the folder gives way to a long name, the time never does. */
-function Meta({ path, folder, time }: { path: string; folder: string; time: string }) {
+/** "사진 2장" with a small picture mark, when the owner attached any (M59). */
+function Photos({ task }: { task: Task }) {
+  const mark = photoMark(task);
+  if (!mark) return null;
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1 text-[12px]" style={{ color: 'var(--text-3)' }}>
+      <PhotoIcon size={12} />
+      {mark}
+    </span>
+  );
+}
+
+/** "폴더 · 12분 전 · 사진 2장": the folder gives way to a long name, the time never does. */
+function Meta({ path, folder, time, task }: { path: string; folder: string; time: string; task: Task }) {
   return (
     <span className="flex min-w-0 items-baseline gap-1.5 text-[12px]" style={{ color: 'var(--text-3)' }}>
       <span className="min-w-0 truncate" title={path}>
@@ -40,6 +55,12 @@ function Meta({ path, folder, time }: { path: string; folder: string; time: stri
         <>
           <span aria-hidden="true">·</span>
           <span className="nums shrink-0">{time}</span>
+        </>
+      )}
+      {photoMark(task) && (
+        <>
+          <span aria-hidden="true">·</span>
+          <Photos task={task} />
         </>
       )}
     </span>
@@ -62,7 +83,7 @@ export function MineCard({ row, selected, folderLabel, now, onOpen }: RowProps) 
       <span className="break-words text-[13px] font-semibold leading-snug" style={{ color: 'var(--warn)' }}>
         {mineReason(row.kind)}
       </span>
-      <Meta path={row.task.workspacePath} folder={folderLabel} time={ageLabel(row.task.updatedAt, now)} />
+      <Meta path={row.task.workspacePath} folder={folderLabel} time={ageLabel(row.task.updatedAt, now)} task={row.task} />
     </button>
   );
 }
@@ -89,7 +110,7 @@ export function RunCard({
       <span className="nums break-words text-[13px] leading-snug" style={{ color: 'var(--text-2)' }}>
         {runLine(stage, progress)}
       </span>
-      <Meta path={row.task.workspacePath} folder={folderLabel} time={timeText(row, now)} />
+      <Meta path={row.task.workspacePath} folder={folderLabel} time={timeText(row, now)} task={row.task} />
     </button>
   );
 }
@@ -110,6 +131,7 @@ export function WaitLine({
         <span className="min-w-0 flex-1 truncate text-[13.5px]" style={{ color: 'var(--text-1)' }} title={title}>
           {title}
         </span>
+        <Photos task={row.task} />
         {info.side &&
           (scheduled ? (
             <span className="chip">{info.side}</span>
@@ -138,6 +160,7 @@ export function DoneLine({ row, selected, now, onOpen }: Omit<RowProps, 'folderL
         <span className="min-w-0 flex-1 truncate text-[13.5px]" style={{ color: 'var(--text-2)' }} title={title}>
           {title}
         </span>
+        <Photos task={row.task} />
         <span className="nums shrink-0 text-[12px]">
           <span style={{ color: TONE_COLOR[tone] }}>{word}</span>
           <span style={{ color: 'var(--text-3)' }}> · {ageLabel(row.task.updatedAt, now)}</span>
