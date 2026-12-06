@@ -1,4 +1,4 @@
-import { TASK_ENGINES, type Task, type TaskEngine, type TaskStatus, type WsEvent } from '@aiteam/shared';
+import { FOLDER_HEALTH_SOURCE, TASK_ENGINES, type Task, type TaskEngine, type TaskStatus, type WsEvent } from '@aiteam/shared';
 import { config } from '../config.js';
 import { getQuotaState, rolloverWindowIfElapsed, updateQuotaState } from '../db/quota.js';
 import { listRuns, updateRunLastPauseReason, updateRunStatus } from '../db/runs.js';
@@ -18,6 +18,7 @@ import { diskState } from '../power/disk.js';
 import { setKeepAwake } from '../power/keep-awake.js';
 import { pickRoleToStudy, studyRole } from '../study/index.js';
 import { scoutForIdeas } from '../scout/index.js';
+import { checkFolderHealth, describeOutcome, nextHealthTarget } from '../health/index.js';
 import { createRun, runPipeline, type RunPipelineResult } from '../orchestrator/pipeline.js';
 import { ensureTaskWorktree } from '../orchestrator/worktree.js';
 import { presetForTask } from '../presets/compose.js';
@@ -59,6 +60,14 @@ let lastStudyAt = Date.now();
 let scouting = false;
 /** When the last scouting round started — seeded like lastStudyAt, and for the same reason. */
 let lastScoutAt = Date.now();
+/**
+ * The folder health check in flight (M59), if any — one folder at a time. Its
+ * folder sits in activeWorkspaces while it runs, so a task queued there waits
+ * the few seconds it takes the check to notice and stop.
+ */
+let healthCheck: { path: string; abort: AbortController } | null = null;
+/** No health check right after a (re)start: that is when the owner is about to queue something. */
+const bootedAt = Date.now();
 /**
  * Set when a stage reports an authentication error (expired/revoked token).
  * Unlike a rate limit, waiting won't fix it — so the scheduler stops picking
@@ -137,6 +146,8 @@ export function stopSchedulerForTests(): void {
   timer = undefined;
   started = false;
   haltedEngines.clear();
+  healthCheck?.abort.abort();
+  healthCheck = null;
   activeWorkspaces.clear();
   activeTasks.clear();
   setKeepAwake(false);
@@ -219,7 +230,7 @@ async function tick(): Promise<void> {
   // Hold the Mac awake for as long as there is real work — including a
   // rate-limit wait, which is exactly when an idle Mac falls asleep and the
   // wake-up timer stops meaning anything (see power/keep-awake.ts). Optional
-  // idle study and scouting never count.
+  // idle study, scouting and folder health checks never count.
   // No new task on a nearly full disk (see power/disk.ts). Work already in
   // flight carries on; the queue resumes by itself once space is freed.
   const disk = diskState();
@@ -253,8 +264,62 @@ async function tick(): Promise<void> {
     maybeStudy();
     maybeScout();
   }
+  // The health check calls no model, so no engine's state matters — only
+  // that the queue is empty and the disk has room for a test run.
+  if (!disk.low) maybeHealthCheck();
 
   scheduleNextTick(POLL_INTERVAL_MS);
+}
+
+/**
+ * 놀 때 폴더 건강검진 (M59) — see health/index.ts. It took scouting's place as
+ * the default idle-time job: zero tokens, and it only speaks up when a folder's
+ * tests or type check are broken.
+ *
+ * Gated like scouting — nothing queued, nothing running — plus a quiet spell
+ * after the last task moved (or the server started). One folder at a time;
+ * the folder is held while it runs, and work queued there stops it (the check
+ * watches for that itself).
+ */
+function maybeHealthCheck(now = Date.now()): void {
+  if (!config.healthCheckEnabled) return;
+  if (healthCheck) return;
+  if (activeTasks.size > 0) return;
+  if (findNextTask()) return;
+  const last = lastTaskActivityAt();
+  const quietSince = Math.max(bootedAt, last ? Date.parse(last) || 0 : 0);
+  if (now - quietSince < config.healthCheckIdleMs) return;
+
+  const path = nextHealthTarget({ now, busy: activeWorkspaces, intervalMs: config.healthCheckIntervalMs });
+  if (!path) return;
+  const abort = new AbortController();
+  healthCheck = { path, abort };
+  activeWorkspaces.add(path);
+  void runHealthCheck(path, abort);
+}
+
+async function runHealthCheck(path: string, abort: AbortController): Promise<void> {
+  try {
+    const outcome = await checkFolderHealth(path, { signal: abort.signal });
+    console.log(`[health] ${describeOutcome(path, outcome)}`);
+    if (outcome.kind === 'checked' && (outcome.added > 0 || outcome.closed > 0)) {
+      broadcast({
+        type: 'backlog-updated',
+        addedCount: outcome.added,
+        source: FOLDER_HEALTH_SOURCE,
+        at: new Date().toISOString(),
+      });
+    }
+  } catch (err) {
+    // Optional background work: a failure here must never touch the queue.
+    console.warn(`[health] 검진 실패: ${err instanceof Error ? err.message : String(err)}`);
+  } finally {
+    // Only release what this check still holds — a test teardown may have reset everything since.
+    if (healthCheck?.abort === abort) {
+      healthCheck = null;
+      activeWorkspaces.delete(path);
+    }
+  }
 }
 
 /**
@@ -293,7 +358,8 @@ function ownerDormant(now = Date.now()): boolean {
 }
 
 /**
- * Idea scouting (M26) — see scout/index.ts for what it does and why.
+ * Idea scouting (M26) — see scout/index.ts for what it does and why. Off
+ * unless AITEAM_SCOUT=1 since M59; the folder health check below took its place.
  *
  * Gated exactly like maybeStudy, and for exactly the same reason: this is
  * optional work that exists to fill an empty night, so it must never be able

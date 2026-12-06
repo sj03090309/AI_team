@@ -261,6 +261,16 @@ describe('applyEvent', () => {
     assert.ok(store().activityLog.some((e) => e.text === '테스트 담당이 요즘 흐름을 3건 정리했어요'));
   });
 
+  test('health-check backlog events: a broken folder gets a line, a closed suggestion only refreshes (M59)', () => {
+    apply({ type: 'backlog-updated', addedCount: 1, source: 'health' } as WsEvent);
+    assert.equal(store().backlogTick, 1);
+    assert.match(store().askLog.at(-1)!.text, /건강검진/);
+    const said = store().askLog.length;
+    apply({ type: 'backlog-updated', addedCount: 0, source: 'health' } as WsEvent);
+    assert.equal(store().backlogTick, 2, '닫힌 제안도 목록은 다시 불러와요');
+    assert.equal(store().askLog.length, said);
+  });
+
   test('the activity feed is newest-first and capped at 60 lines', () => {
     for (let i = 0; i < 65; i++) apply({ type: 'task-queued', taskId: `q${i}`, title: '', status: 'pending', createdAt: '' } as WsEvent);
     apply({ type: 'resumed' } as WsEvent);

@@ -137,18 +137,37 @@ export const config = {
    */
   studyDormantMs: requireEnvNumber('STUDY_DORMANT_DAYS', 7) * 24 * 60 * 60_000,
   /**
-   * Idea scouting (M26, see scout/index.ts). On by default: a team with an
-   * empty queue is worth nothing, and running out of ideas is the thing that
-   * empties it. Off with AITEAM_SCOUT=0 — this is the only feature in the
-   * program that reads the internet at all, so it gets its own switch.
+   * Idea scouting (M26, see scout/index.ts). Off unless AITEAM_SCOUT=1 (M59).
+   *
+   * It was on by default to fill empty nights, but one real install kept 0 of
+   * the 79 ideas it filed (71 turned down, the rest never answered) while
+   * every round spent tokens — and it is the only feature in the program that
+   * reads the internet at all. The idle-time folder health check below takes
+   * its slot: it costs no tokens and only speaks up when something is broken.
+   * Ideas it already filed stay in the backlog as they are.
    */
-  scoutEnabled: process.env.AITEAM_SCOUT !== '0',
+  scoutEnabled: process.env.AITEAM_SCOUT?.trim() === '1',
   /**
    * Minimum gap between scouting rounds. Twelve hours because the sources
    * themselves barely move faster than that — "이번 주 인기" is the same list
    * at 2am and 4am, and a second look costs tokens to learn nothing.
    */
   scoutIntervalMs: requireEnvNumber('SCOUT_INTERVAL_HOURS', 12) * 60 * 60_000,
+  /**
+   * 놀 때 폴더 건강검진 (M59, see health/index.ts): with the queue empty, the
+   * server runs one folder's tests (and `typecheck` script) itself and files
+   * only what is broken as a suggestion. No model call — zero tokens. On by
+   * default; off with AITEAM_HEALTH_CHECK=0.
+   */
+  healthCheckEnabled: process.env.AITEAM_HEALTH_CHECK?.trim() !== '0',
+  /** The same folder is checked at most this often (HEALTH_CHECK_INTERVAL_HOURS, default 12). */
+  healthCheckIntervalMs: requireEnvNumber('HEALTH_CHECK_INTERVAL_HOURS', 12) * 60 * 60_000,
+  /**
+   * How long the queue must have been still — no task moved, and the server
+   * not just started — before a check begins (HEALTH_CHECK_IDLE_MINUTES,
+   * default 10). Right after a task ends is when its follow-up gets queued.
+   */
+  healthCheckIdleMs: requireEnvNumber('HEALTH_CHECK_IDLE_MINUTES', 10) * 60_000,
   /**
    * Temporary single-workspace default until M7 adds a real task queue with
    * per-task workspace selection (see PLAN-DELTA-real-files.md section 7).

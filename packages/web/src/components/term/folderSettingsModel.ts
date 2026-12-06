@@ -1,10 +1,16 @@
 import {
   checkWorkspaceSettings,
   EMPTY_WORKSPACE_SETTINGS,
+  FOLDER_HEALTH_KIND_KO,
+  FOLDER_HEALTH_STATUS_KO,
+  formatTestDuration,
   WORKSPACE_RULES_MAX,
+  type FolderHealthCheck,
+  type FolderHealthSummary,
   type WorkspaceSettingsFields,
   type WorkspaceSettingsView,
 } from '@aiteam/shared';
+import { whenLabel } from '../../format';
 
 /*
  * M56 ⑨ 폴더 설정 editor — the parts that are not React, so they can be tested
@@ -94,6 +100,50 @@ export function guidesNote(guides: WorkspaceSettingsView['guides'] | undefined):
 export function testCommandWarning(view: WorkspaceSettingsView | null | undefined, dirty: boolean): string {
   if (!view || dirty || !view.testCommandAgentBlocked) return '';
   return '팀원은 이 명령을 직접 못 돌려요. 대신 작업 끝에 서버가 돌려서 확인해요.';
+}
+
+export interface HealthLine {
+  text: string;
+  tone: 'ok' | 'danger' | 'warn' | 'muted';
+  /** Hover text: what ran and how each part ended. */
+  title: string;
+}
+
+const HEALTH_TONE: Record<FolderHealthSummary['status'], HealthLine['tone']> = {
+  passed: 'ok',
+  broken: 'danger',
+  error: 'warn',
+  none: 'muted',
+};
+
+function checkWords(c: FolderHealthCheck): string {
+  const how =
+    c.status === 'passed'
+      ? '통과'
+      : c.status === 'timeout'
+        ? '시간 초과'
+        : c.status === 'failed'
+          ? `실패 (종료 코드 ${c.exitCode ?? '없음'})`
+          : '돌리지 못함';
+  return `${FOLDER_HEALTH_KIND_KO[c.kind]} ${c.command} → ${how}, ${formatTestDuration(c.durationMs)}`;
+}
+
+/**
+ * M59 건강검진: the one small line beside the test command — "마지막 검진: 통과 ·
+ * 어제 오전 03:12". The idle-time check runs the folder's tests without any
+ * model call; a broken one also lands in the 할 일 제안 page.
+ */
+export function healthLine(health: FolderHealthSummary | null | undefined, now = new Date()): HealthLine {
+  const about = '할 일이 없을 때 서버가 이 폴더의 테스트를 직접 돌려 봐요 (토큰은 안 써요).';
+  if (!health) return { text: '마지막 검진: 아직 안 했어요', tone: 'muted', title: about };
+  const parts = [`마지막 검진: ${FOLDER_HEALTH_STATUS_KO[health.status]}`, whenLabel(health.checkedAt, now)];
+  if (health.note) parts.push(health.note);
+  const details = health.checks.map(checkWords);
+  return {
+    text: parts.join(' · '),
+    tone: HEALTH_TONE[health.status],
+    title: [about, ...details, health.status === 'broken' ? '깨진 건 할 일 제안에 올려요.' : ''].filter(Boolean).join('\n'),
+  };
 }
 
 /** The last folder segment, for the dialog title. */
