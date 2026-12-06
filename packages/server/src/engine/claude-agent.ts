@@ -1,4 +1,4 @@
-import { existsSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { query, type Options, type SDKMessage } from '@anthropic-ai/claude-agent-sdk';
@@ -408,6 +408,11 @@ function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
       maxTurnsReached: false,
       errorDetail: 'cancelled by owner',
     };
+  }
+
+  // Test-only: what each fake stage was asked, so a check can read the prompt (M56 ⑨).
+  if (process.env.AITEAM_TEST_PROMPT_LOG) {
+    appendFileSync(process.env.AITEAM_TEST_PROMPT_LOG, `=== ${params.stage}\n${params.promptText}\n`);
   }
 
   const rlStage = process.env.AITEAM_TEST_RL_STAGE;

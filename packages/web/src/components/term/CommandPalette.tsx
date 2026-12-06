@@ -6,10 +6,12 @@ import { useQueueRows } from '../taskQueue/useQueueRows';
 import { folderSummaries } from '../taskQueue/taskQueueModel';
 import { rankPalette, type PaletteItem } from './paletteModel';
 import { MORE_PANELS, useTermUi, type MorePanel } from './termUiStore';
+import { FolderSettingsDialog, useFolderSettings } from './FolderSettingsDialog';
 
 const KIND_LABEL: Record<PaletteItem['kind'], string> = { task: '작업', folder: '폴더', command: '명령' };
 
 const ALL_FOLDERS = '__all__';
+const FOLDER_SETTINGS_PREFIX = 'folder-settings:';
 
 /** Focuses the new-task line, wherever it is on the page. */
 function focusComposer(): void {
@@ -39,7 +41,12 @@ export function CommandPalette() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  return open ? <PaletteDialog /> : null;
+  return (
+    <>
+      {open && <PaletteDialog />}
+      <FolderSettingsDialog />
+    </>
+  );
 }
 
 function PaletteDialog() {
@@ -95,6 +102,14 @@ function PaletteDialog() {
         keywords: f.path,
       })),
     ];
+    // M56 ⑨: each folder's settings, right after the folders themselves.
+    const folderSettings: PaletteItem[] = summaries.map((f) => ({
+      id: `${FOLDER_SETTINGS_PREFIX}${f.path}`,
+      kind: 'command' as const,
+      label: `${labels.get(f.path) ?? f.name} 폴더 설정`,
+      hint: '준비 · 테스트 · 규칙 · 캡처',
+      keywords: `설정 준비 명령 테스트 규칙 미리보기 화면 캡처 settings ${f.path}`,
+    }));
     const taskItems: PaletteItem[] = groupRows(rows, null, true)
       .flatMap((g) => g.rows)
       .map(({ task, state }) => {
@@ -107,7 +122,7 @@ function PaletteDialog() {
           keywords: task.prompt.slice(0, 400),
         };
       });
-    return [...commands, ...folders, ...taskItems];
+    return [...commands, ...folders, ...folderSettings, ...taskItems];
   }, [tasks, blocked, runs, rows, doneOpen]);
 
   const results = useMemo(() => rankPalette(items, query), [items, query]);
@@ -132,6 +147,8 @@ function PaletteDialog() {
       setTimeout(focusComposer, 0);
     } else if (item.id === 'done') {
       useTermUi.getState().setDoneOpen(!doneOpen);
+    } else if (item.id.startsWith(FOLDER_SETTINGS_PREFIX)) {
+      useFolderSettings.getState().open(item.id.slice(FOLDER_SETTINGS_PREFIX.length));
     } else if (item.id.startsWith('more:')) {
       useTermUi.getState().setMorePanel(item.id.slice(5) as MorePanel);
     }

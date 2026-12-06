@@ -11,6 +11,7 @@ import { ActivityLog } from './ActivityLog';
 import { folderName, formatDuration, isOngoing, spanLabel, taskStatusView, clockMinutes } from './journeyModel';
 import { PlanApproval } from './PlanApproval';
 import { RunConversation } from './RunConversation';
+import { RunCaptures } from './RunCaptures';
 import { StageTimeline } from './StageTimeline';
 import { SteerPanel } from './SteerPanel';
 import { useLoad } from './useLoad';
@@ -262,6 +263,7 @@ function Journey({ taskId }: { taskId: string }) {
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-[1280px] flex-col gap-3 px-3 py-3 pb-10">
           {waitingForPlan && <PlanApproval task={task} artifacts={artifacts} reloadArtifacts={reloadArtifacts} />}
+          <RunCaptures runId={runId} ongoing={ongoing} tick={tick} />
 
           <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
             <div className="flex min-w-0 flex-col gap-3">

@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { useRunStore } from '../../store/runStore';
 import { folderSummaries } from '../taskQueue/taskQueueModel';
 import { folderLabels, folderMarks, type FolderMark } from '../taskQueue/queueGroups';
+import { useFolderSettings } from './FolderSettingsDialog';
 
 const TONE_COLOR: Record<FolderMark['tone'], string> = {
   warn: 'var(--warn)',
@@ -55,6 +56,18 @@ export function FolderTabs() {
           </span>
         </button>
       ))}
+      {active && (
+        <button
+          type="button"
+          className="term-btn term-btn-quiet ml-auto"
+          style={{ minHeight: 32 }}
+          title="준비 명령 · 테스트 명령 · 규칙 · 화면 캡처"
+          onClick={() => useFolderSettings.getState().open(active)}
+        >
+          <span aria-hidden="true">⚙</span> 폴더 설정
+          <span className="sr-only"> — {labels.get(active) ?? active}</span>
+        </button>
+      )}
     </nav>
   );
 }

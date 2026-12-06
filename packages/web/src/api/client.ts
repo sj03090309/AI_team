@@ -14,6 +14,10 @@ import type {
   Task,
   TaskEngine,
   TaskStatus,
+  CaptureKind,
+  PutWorkspaceSettingsBody,
+  RunCapture,
+  WorkspaceSettingsView,
 } from '@aiteam/shared';
 import type { CreateScheduleInput, Schedule, UpdateScheduleInput } from '@aiteam/shared';
 
@@ -644,4 +648,37 @@ export async function deleteSchedule(id: string): Promise<void> {
 /** POST /api/schedules/:id/run-now — one extra run now; the regular time stays. */
 export function runScheduleNow(id: string): Promise<{ task: Task; schedule: Schedule }> {
   return postJson(`/schedules/${encodeURIComponent(id)}/run-now`, {}, '지금 실행하지 못했어요');
+}
+
+// --- M56 ⑨ 폴더별 준비 설정 · ⑥ 실행 화면 전/후 캡처 ---
+
+/** GET /api/workspace-settings?path=… */
+export async function getWorkspaceSettings(path: string): Promise<WorkspaceSettingsView> {
+  const res = await fetch(`${API_BASE}/workspace-settings?path=${encodeURIComponent(path)}`);
+  if (!res.ok) throw new Error(await parseErrorMessage(res, `폴더 설정을 불러오지 못했어요 (HTTP ${res.status})`));
+  return (await res.json()) as WorkspaceSettingsView;
+}
+
+/** PUT /api/workspace-settings — fields left out keep their saved value. */
+export async function saveWorkspaceSettings(body: PutWorkspaceSettingsBody): Promise<WorkspaceSettingsView> {
+  const res = await fetch(`${API_BASE}/workspace-settings`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res, `폴더 설정을 저장하지 못했어요 (HTTP ${res.status})`));
+  return (await res.json()) as WorkspaceSettingsView;
+}
+
+/** GET /api/runs/:id/captures — before first; empty when the folder has no preview set. */
+export async function getRunCaptures(runId: string): Promise<RunCapture[]> {
+  const res = await fetch(`${API_BASE}/runs/${encodeURIComponent(runId)}/captures`);
+  if (!res.ok) return [];
+  return ((await res.json()) as { captures: RunCapture[] }).captures;
+}
+
+/** The image address of one capture; `v` busts the browser cache when it is retaken. */
+export function runCaptureUrl(runId: string, kind: CaptureKind, v?: string): string {
+  const base = `${API_BASE}/runs/${encodeURIComponent(runId)}/captures/${kind}.png`;
+  return v ? `${base}?v=${encodeURIComponent(v)}` : base;
 }

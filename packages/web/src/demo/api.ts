@@ -1,7 +1,11 @@
 import {
   TASK_ENGINES,
+  checkWorkspaceSettings,
   reasonForDisplay,
   taskStatusSchema,
+  type WorkspaceSettings,
+  type WorkspaceSettingsFields,
+  type WorkspaceSettingsView,
   type Forecast,
   type QuotaState,
   type RollbackResult,
@@ -669,6 +673,52 @@ const ask: Handler = ({ state, body }) => {
   return ok(answer(state, message));
 };
 
+// --- M56 ⑨ 폴더 설정 · ⑥ 화면 캡처 ------------------------------------------------
+
+/** What the demo's folders "have saved". Kept per folder for the page's lifetime. */
+const demoFolderSettings = new Map<string, WorkspaceSettings>();
+
+function demoSettingsFor(path: string): WorkspaceSettings {
+  return (
+    demoFolderSettings.get(path) ?? {
+      workspacePath: path,
+      setupCommand: 'pnpm install',
+      testCommand: 'pnpm test',
+      rules: '주석과 화면 문구는 한국어로 써요.\n결제 관련 코드는 건드리기 전에 계획부터 보여 주세요.',
+      previewCommand: 'pnpm dev --port 5600',
+      previewUrl: 'http://localhost:5600',
+      updatedAt: null,
+    }
+  );
+}
+
+const getFolderSettings: Handler = ({ query }) => {
+  const path = text(query.get('path'));
+  if (!path) return fail(400, '어느 폴더인지 알려 주세요 (path)');
+  const view: WorkspaceSettingsView = { settings: demoSettingsFor(path), guides: { claudeMd: true, agentsMd: false } };
+  return ok(view);
+};
+
+const putFolderSettings: Handler = ({ body, ctx }) => {
+  const path = text(body.path);
+  if (!path) return fail(400, '어느 폴더인지 알려 주세요 (path)');
+  const current = demoSettingsFor(path);
+  const pick = (key: keyof WorkspaceSettingsFields) => (typeof body[key] === 'string' ? (body[key] as string).trim() : current[key]);
+  const next: WorkspaceSettingsFields = {
+    setupCommand: pick('setupCommand'),
+    testCommand: pick('testCommand'),
+    rules: pick('rules'),
+    previewCommand: pick('previewCommand'),
+    previewUrl: pick('previewUrl'),
+  };
+  const errors = checkWorkspaceSettings(next);
+  const first = Object.values(errors)[0];
+  if (first) return { status: 400, body: { error: first, fields: errors } };
+  const saved: WorkspaceSettings = { workspacePath: path, ...next, updatedAt: iso(ctx.now()) };
+  demoFolderSettings.set(path, saved);
+  return ok({ settings: saved, guides: { claudeMd: true, agentsMd: false } } satisfies WorkspaceSettingsView);
+};
+
 // --- the route table -----------------------------------------------------------------
 
 const ID = '([^/]+)';
@@ -737,6 +787,10 @@ const routes: Array<[string, RegExp, Handler]> = [
       call.engine.emit([queuedEvent(task)]);
       return task;
     })],
+  ['GET', /^\/workspace-settings$/, getFolderSettings],
+  ['PUT', /^\/workspace-settings$/, putFolderSettings],
+  // No screenshots in the demo: an empty list keeps the journey free of broken images.
+  ['GET', new RegExp(`^/runs/${ID}/captures$`), () => ok({ captures: [] })],
 ];
 
 function parseBody(body: unknown): Record<string, unknown> {

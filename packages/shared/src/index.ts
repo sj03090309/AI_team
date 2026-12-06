@@ -8,3 +8,4 @@ export * from './text.js';
 export * from './features.js';
 export * from './phone-notify.js';
 export * from './schedules.js';
+export * from './workspace-settings.js';

@@ -42,6 +42,9 @@ import { CODE_ARTIFACTS, publishIfApproved } from './publish.js';
 import { maybeScheduleRework, verdictNeedsRework } from './rework.js';
 import { stageCheckpoint, withStageLog } from './stage-log.js';
 import { recordUsage } from '../wallet/index.js';
+import { getWorkspaceSettings } from '../db/workspace-settings.js';
+import { appendFolderSettings, prepareFreshRun } from './folder-prep.js';
+import { maybeCaptureRunScreen } from './capture.js';
 
 // Re-exported so callers that import these from pipeline.ts keep working.
 export { publishRun, runChangedFiles } from './publish.js';
@@ -242,6 +245,15 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
       emit,
       `작업 폴더를 git 저장소로 쓸 수 없어요 (${workspacePath}) · ${errorMessage(err)}`,
     );
+  }
+
+  // M56 ⑥⑨: a FRESH run (nothing has run yet — not a resume, not a retry past
+  // its first stage) gets the folder's setup command and the "before"
+  // screenshot. Before the baseline commit, so whatever setup changes in the
+  // folder is fenced off with the owner's own work, not blamed on an agent.
+  if (listArtifactsByRun(runId).length === 0 && run.currentStage == null) {
+    const prep = await prepareFreshRun({ runId, cwd: workspacePath, settings: getWorkspaceSettings(projectPath) });
+    if (!prep.ok) return failRun(runId, emit, prep.reason);
   }
 
   // The user's own uncommitted work must never be swallowed into an agent's
@@ -470,7 +482,12 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     // the first stage that really runs afterwards, and is cleared only once that
     // stage finishes — a stage cut short by a rate limit gets it again.
     const planNote = peekPlanNote(runId);
-    const promptText = appendOwnerNote(built.promptText, planNote);
+    // M56 ⑨: the folder's rules (and, for code stages, its test command).
+    const promptText = appendFolderSettings(
+      appendOwnerNote(built.promptText, planNote),
+      getWorkspaceSettings(projectPath),
+      stageDef.stage,
+    );
 
     const baseSha = headSha;
 
@@ -832,6 +849,9 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     // the actual problem sat past the cut-off (see shared/text.verdictGist).
     updateRunLastPauseReason(runId, `팀장이 수정을 요구했어요 — ${verdictGist(finalReview) || truncate(finalReview, 180)}`);
   }
+
+  // M56 ⑥: the "after" screenshot (approved or not). Bounded and never fails the run.
+  await maybeCaptureRunScreen({ runId, kind: 'after', cwd: workspacePath, settings: getWorkspaceSettings(projectPath) });
 
   return { runId, status: 'completed', verdict };
 }
