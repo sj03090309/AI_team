@@ -9,6 +9,7 @@ import { CommandPalette } from './components/term/CommandPalette';
 import { ensureNotificationPermission } from './notifications';
 import { useRunStore } from './store/runStore';
 import { useShell } from './store/shellStore';
+import { useSocketStore } from './store/socketStore';
 
 export function App() {
   const hydrate = useRunStore((s) => s.hydrate);
@@ -24,8 +25,10 @@ export function App() {
     const disconnect = connectWs(applyEvent, {
       // Back from a drop (server restart, sleep, network): read what was missed.
       onOpen: (reconnected) => {
+        useSocketStore.setState({ connected: true });
         if (reconnected) resync().catch(() => {});
       },
+      onClose: () => useSocketStore.setState({ connected: false }),
     });
     return disconnect;
   }, [applyEvent, resync]);

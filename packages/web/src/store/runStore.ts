@@ -884,7 +884,7 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
       // by this) remains the accurate source for what every workspace is
       // actually doing.
       case 'stage-started': {
-        useJourneyStore.getState().bump();
+        useJourneyStore.getState().bump({ runId: event.runId });
         // The queue shows who is on every running task, not only the one the
         // office is following — keep that line current without a refetch.
         const brief = get().runBriefs[event.runId];
@@ -895,7 +895,7 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
       }
 
       case 'stage-completed': {
-        useJourneyStore.getState().bump();
+        useJourneyStore.getState().bump({ runId: event.runId });
         if (get().currentRun?.id !== event.runId) break;
         const status: StageUiStatus = event.status === 'completed' ? 'done' : 'failed';
         set({ stages: upsertStage(get().stages, event.stage, event.agent, status) });
@@ -958,7 +958,7 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
       case 'task-updated':
       case 'task-started':
       case 'task-completed': {
-        useJourneyStore.getState().bump();
+        useJourneyStore.getState().bump({ taskId: event.taskId, runId: 'runId' in event ? event.runId : null });
         // Any real status change resolves the "취소하는 중" state, whatever
         // it resolved to (cancelled, or the pipeline finished the stage it
         // was mid-flight on before the interrupt landed and the task carries
@@ -1022,13 +1022,13 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
       case 'question-asked': {
         const rest = get().questions.filter((q) => q.id !== event.question.id);
         set({ questions: [...rest, event.question] });
-        useJourneyStore.getState().bump();
+        useJourneyStore.getState().bump({ runId: event.question.runId });
         break;
       }
 
       case 'question-resolved': {
         get().dropQuestion(event.question.id);
-        useJourneyStore.getState().bump();
+        useJourneyStore.getState().bump({ runId: event.question.runId });
         break;
       }
 

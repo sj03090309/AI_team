@@ -4,7 +4,6 @@ import { getArtifacts, getRun, getRunCaptures, getRunQuestions, getStages } from
 import { useJourneyStore } from '../../../store/journeyStore';
 import { useRunStore } from '../../../store/runStore';
 import { openPage } from '../../../store/shellStore';
-import { usePageVisible } from '../../../usePageVisible';
 import { RunConversation } from '../../journey/RunConversation';
 import { CaptureGrid } from '../../journey/RunCaptures';
 import { captureSlots } from '../../journey/captureModel';
@@ -41,9 +40,7 @@ import { usePlanDecision } from './usePlanDecision';
 import { useFollowUp } from './useFollowUp';
 import { useSteer } from './useSteer';
 import { useTaskActions } from './useTaskActions';
-
-/** While a task is going, refetch this often in case a socket event was missed (no replay on reconnect). */
-const SAFETY_REFRESH_MS = 20_000;
+import { useDetailRefresh } from './useDetailRefresh';
 
 /**
  * Split out of the main bundle: this dialog (plus the delete-info fetching it
@@ -106,26 +103,18 @@ function Missing({ loading }: { loading: boolean }) {
 
 function Loaded({ task }: { task: Task }) {
   const watchRun = useJourneyStore((s) => s.watchRun);
-  const refreshTick = useJourneyStore((s) => s.refreshTick);
   const loadTasks = useRunStore((s) => s.loadTasks);
   const brief = useRunStore((s) => (task.runId ? s.runBriefs[task.runId] : undefined));
   /** Newest in its folder: the only finished task that can be built on. */
   const isLatest = useRunStore(
     (s) => !s.tasks.some((t) => t.workspacePath === task.workspacePath && t.position > task.position),
   );
-  const visible = usePageVisible();
 
   const runId = task.runId;
   const ongoing = isOngoing(task.status);
 
-  // Backstop for a socket event that never arrived.
-  const [pollTick, setPollTick] = useState(0);
-  useEffect(() => {
-    if (!ongoing || !visible) return;
-    const id = setInterval(() => setPollTick((n) => n + 1), SAFETY_REFRESH_MS);
-    return () => clearInterval(id);
-  }, [ongoing, visible]);
-  const tick = refreshTick + pollTick;
+  // This task's own socket news, a backstop poll, and a catch-up on return (M60).
+  const tick = useDetailRefresh(task.id, runId, ongoing);
 
   // Tell the store which run's live lines are worth keeping.
   useEffect(() => {
