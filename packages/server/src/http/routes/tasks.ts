@@ -23,6 +23,7 @@ import {
 import {
   deleteTask,
   getTask,
+  getTaskWorktreePath,
   insertTask,
   listBlockedTaskIds,
   listTasks,
@@ -32,6 +33,7 @@ import {
 import { cancelRun } from '../../engine/cancellation.js';
 import { buildFollowUpPrompt } from '../../orchestrator/followup.js';
 import { publishRun } from '../../orchestrator/pipeline.js';
+import { cleanupWorktreePath } from '../../orchestrator/worktree.js';
 import { planTask } from '../../presets/compose.js';
 import { resolvePreset } from '../../presets/index.js';
 import { githubEnabled } from '../../git/github.js';
@@ -78,6 +80,8 @@ const createTaskBodySchema = z.object({
   priority: z.number().optional(),
   /** Claude Code or Codex; Codex when omitted. */
   engine: z.enum(TASK_ENGINES).optional(),
+  /** M55: run in its own git worktree, beside other work in the same repo. */
+  isolated: z.boolean().optional(),
 });
 
 /**
@@ -107,6 +111,8 @@ const updateTaskBodySchema = z.object({
    * git history it produced, so changing it would make the record lie.
    */
   prompt: z.string().min(1).optional(),
+  /** M55: like the prompt, only while the task is still 'pending' — once it has a worktree (or has run in the shared folder) the choice is made. */
+  isolated: z.boolean().optional(),
 });
 
 /** Several tasks queued from one paste — see POST /api/tasks/batch. */
@@ -115,6 +121,7 @@ const batchTaskBodySchema = z.object({
   workspacePath: z.string().min(1, 'workspacePath is required'),
   preset: z.string().optional(),
   engine: z.enum(TASK_ENGINES).optional(),
+  isolated: z.boolean().optional(),
 });
 
 export function registerTaskRoutes(app: FastifyInstance): void {
@@ -150,6 +157,7 @@ export function registerTaskRoutes(app: FastifyInstance): void {
       workspacePath: parsed.data.workspacePath,
       priority: parsed.data.priority,
       engine: parsed.data.engine,
+      isolated: parsed.data.isolated,
     });
 
     const event: WsEvent = {
@@ -203,6 +211,7 @@ export function registerTaskRoutes(app: FastifyInstance): void {
         preset: presetName,
         workspacePath: parsed.data.workspacePath,
         engine: parsed.data.engine,
+        isolated: parsed.data.isolated,
       }),
     );
 
@@ -500,11 +509,16 @@ export function registerTaskRoutes(app: FastifyInstance): void {
     // stored request describing something other than what the artifacts and
     // git commits actually came from. Only work that hasn't started is safe
     // to reword.
-    if (parsed.data.prompt !== undefined) {
+    if (parsed.data.prompt !== undefined || parsed.data.isolated !== undefined) {
       const existing = getTask(id);
       if (!existing) return reply.code(404).send({ error: `Task "${id}" not found` });
       if (existing.status !== 'pending') {
-        return reply.code(400).send({ error: '아직 시작하지 않은 일만 내용을 고칠 수 있어요' });
+        return reply.code(400).send({
+          error:
+            parsed.data.prompt !== undefined
+              ? '아직 시작하지 않은 일만 내용을 고칠 수 있어요'
+              : '아직 시작하지 않은 일만 따로 떼어 할지 바꿀 수 있어요',
+        });
       }
     }
 
@@ -535,10 +549,15 @@ export function registerTaskRoutes(app: FastifyInstance): void {
     if (existing?.status === 'running') {
       return reply.code(409).send({ error: '진행 중인 일은 먼저 취소한 뒤에 지울 수 있어요' });
     }
+    // Read before the row is gone — the path lives on it.
+    const worktreePath = getTaskWorktreePath(id);
     const deleted = deleteTask(id);
     if (!deleted) {
       return reply.code(404).send({ error: `Task "${id}" not found` });
     }
+    // An isolated task's git worktree goes with it — unless it holds work that
+    // was never committed, which is left where it is and logged.
+    if (existing) cleanupWorktreePath(existing.workspacePath, worktreePath, '작업 삭제');
 
     // Every other mutation announces itself, but this one used to delete
     // silently — so a second open tab (or a phone left on the dashboard) kept

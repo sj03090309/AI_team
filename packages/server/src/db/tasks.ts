@@ -13,6 +13,8 @@ interface TaskRow {
   run_id: string | null;
   parent_task_id: string | null;
   engine: TaskEngine | null;
+  isolated: number | null;
+  worktree_path: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -30,6 +32,7 @@ function rowToTask(row: TaskRow): Task {
     runId: row.run_id,
     parentTaskId: row.parent_task_id,
     engine: row.engine === 'codex' ? 'codex' : 'claude',
+    isolated: row.isolated === 1,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -46,6 +49,8 @@ export interface CreateTaskInput {
   parentTaskId?: string | null;
   /** Coding agent to run it on; defaults to Codex for new work. */
   engine?: TaskEngine;
+  /** M55: run in its own git worktree, beside other work in the same repo. */
+  isolated?: boolean;
 }
 
 function nextPosition(): number {
@@ -61,8 +66,8 @@ export function insertTask(input: CreateTaskInput): Task {
   const position = nextPosition();
   getDb()
     .prepare(
-      `INSERT INTO tasks (id, title, prompt, preset, workspace_path, priority, position, status, run_id, parent_task_id, engine, created_at, updated_at)
-       VALUES (@id, @title, @prompt, @preset, @workspacePath, @priority, @position, 'pending', NULL, @parentTaskId, @engine, @createdAt, @updatedAt)`,
+      `INSERT INTO tasks (id, title, prompt, preset, workspace_path, priority, position, status, run_id, parent_task_id, engine, isolated, created_at, updated_at)
+       VALUES (@id, @title, @prompt, @preset, @workspacePath, @priority, @position, 'pending', NULL, @parentTaskId, @engine, @isolated, @createdAt, @updatedAt)`,
     )
     .run({
       id: input.id,
@@ -73,6 +78,7 @@ export function insertTask(input: CreateTaskInput): Task {
       priority: input.priority ?? 0,
       parentTaskId: input.parentTaskId ?? null,
       engine: input.engine ?? DEFAULT_TASK_ENGINE,
+      isolated: input.isolated ? 1 : 0,
       position,
       createdAt: now,
       updatedAt: now,
@@ -117,6 +123,8 @@ export interface UpdateTaskInput {
   position?: number;
   status?: TaskStatus;
   runId?: string | null;
+  /** M55: only changed while a task is still 'pending' (route), or when the scheduler falls back to the shared folder. */
+  isolated?: boolean;
 }
 
 /** Partial update — only fields present in `input` are changed. Returns undefined if the task doesn't exist. */
@@ -131,11 +139,12 @@ export function updateTask(id: string, input: UpdateTaskInput): Task | undefined
     position: input.position ?? existing.position,
     status: input.status ?? existing.status,
     runId: input.runId !== undefined ? input.runId : existing.runId,
+    isolated: (input.isolated ?? existing.isolated ?? false) ? 1 : 0,
   };
 
   getDb()
     .prepare(
-      `UPDATE tasks SET title = @title, prompt = @prompt, priority = @priority, position = @position, status = @status, run_id = @runId, updated_at = @updatedAt WHERE id = @id`,
+      `UPDATE tasks SET title = @title, prompt = @prompt, priority = @priority, position = @position, status = @status, run_id = @runId, isolated = @isolated, updated_at = @updatedAt WHERE id = @id`,
     )
     .run({ id, ...next, updatedAt: new Date().toISOString() });
 
@@ -182,6 +191,31 @@ export function deleteTask(id: string): boolean {
 }
 
 /**
+ * Where an isolated task's git worktree lives (M55), or null when it has none
+ * (not isolated, not started yet, already cleaned up). Kept apart from Task
+ * because it is the server's bookkeeping, not something the screen shows.
+ */
+export function getTaskWorktreePath(id: string): string | null {
+  const row = getDb().prepare('SELECT worktree_path FROM tasks WHERE id = ?').get(id) as
+    | { worktree_path: string | null }
+    | undefined;
+  return row?.worktree_path ?? null;
+}
+
+/** Writes the worktree path down — so a resume goes back to it — or clears it with null. */
+export function setTaskWorktreePath(id: string, path: string | null): void {
+  getDb().prepare('UPDATE tasks SET worktree_path = ? WHERE id = ?').run(path, id);
+}
+
+/** Every task in a folder that still has a worktree recorded. */
+export function listTaskWorktrees(workspacePath: string): Array<{ taskId: string; path: string }> {
+  const rows = getDb()
+    .prepare('SELECT id, worktree_path FROM tasks WHERE workspace_path = ? AND worktree_path IS NOT NULL')
+    .all(workspacePath) as Array<{ id: string; worktree_path: string }>;
+  return rows.map((r) => ({ taskId: r.id, path: r.worktree_path }));
+}
+
+/**
  * The task the scheduler should run next: highest priority, then insertion
  * order. Includes 'paused' tasks (rate-limited mid-run, per M6's pipeline
  * pause path) so they become eligible again — actual "wait until resetsAt"
@@ -191,6 +225,9 @@ export function deleteTask(id: string): boolean {
  * under the concurrent scheduler — two tasks racing `git commit` in the same
  * checkout would corrupt it, so at most one task per workspace path may be
  * in flight at a time no matter how many concurrency slots are free.
+ *
+ * Except an `isolated` task (M55): it works in its own git worktree, so it
+ * does not share that checkout and is not held back by it.
  */
 export function findNextTask(
   excludeWorkspaces: string[] = [],
@@ -199,7 +236,7 @@ export function findNextTask(
 ): Task | undefined {
   const exclusion =
     (excludeWorkspaces.length > 0
-      ? `AND t.workspace_path NOT IN (${excludeWorkspaces.map(() => '?').join(', ')})`
+      ? `AND (t.isolated = 1 OR t.workspace_path NOT IN (${excludeWorkspaces.map(() => '?').join(', ')}))`
       : '') +
     (excludeEngines.length > 0 ? ` AND t.engine NOT IN (${excludeEngines.map(() => '?').join(', ')})` : '');
 
@@ -232,6 +269,11 @@ export function findNextTask(
  *
  * Clearing the block is the existing repertoire: retry the failed task, or
  * drop it from the list. Both already exist and both are deliberate.
+ *
+ * An isolated task (M55) that failed never blocks anyone: it worked in its own
+ * worktree, so the folder's own checkout is exactly as it was. (An isolated
+ * task is still held back by a failed ordinary one — it starts from the
+ * checkout's HEAD, which that failure's [wip] commits are part of.)
  */
 const BLOCKED_BY_EARLIER_FAILURE = `
   AND (
@@ -240,6 +282,7 @@ const BLOCKED_BY_EARLIER_FAILURE = `
       SELECT 1 FROM tasks blocker
        WHERE blocker.workspace_path = t.workspace_path
          AND blocker.status = 'failed'
+         AND blocker.isolated = 0
          AND blocker.position < t.position
     )
   )`;
@@ -258,6 +301,7 @@ export function listBlockedTaskIds(): Set<string> {
             SELECT 1 FROM tasks blocker
              WHERE blocker.workspace_path = t.workspace_path
                AND blocker.status = 'failed'
+               AND blocker.isolated = 0
                AND blocker.position < t.position
           )`,
     )

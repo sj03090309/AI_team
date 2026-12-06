@@ -1,14 +1,23 @@
 import { TASK_ENGINES, type Task, type TaskEngine, type TaskStatus, type WsEvent } from '@aiteam/shared';
 import { config } from '../config.js';
 import { getQuotaState, rolloverWindowIfElapsed, updateQuotaState } from '../db/quota.js';
-import { listRuns, updateRunStatus } from '../db/runs.js';
-import { findNextTask, lastTaskActivityAt, listTasks, updateTask } from '../db/tasks.js';
+import { listRuns, updateRunLastPauseReason, updateRunStatus } from '../db/runs.js';
+import {
+  findNextTask,
+  getTaskWorktreePath,
+  lastTaskActivityAt,
+  listTasks,
+  setTaskWorktreePath,
+  updateTask,
+} from '../db/tasks.js';
+import { branchNameFor } from '../git/github.js';
 import { notifyDesktop } from '../notify/desktop.js';
 import { diskState } from '../power/disk.js';
 import { setKeepAwake } from '../power/keep-awake.js';
 import { pickRoleToStudy, studyRole } from '../study/index.js';
 import { scoutForIdeas } from '../scout/index.js';
 import { createRun, runPipeline, type RunPipelineResult } from '../orchestrator/pipeline.js';
+import { ensureTaskWorktree } from '../orchestrator/worktree.js';
 import { planTask } from '../presets/compose.js';
 import { resolvePreset } from '../presets/index.js';
 import { broadcast } from '../ws/hub.js';
@@ -28,8 +37,15 @@ let started = false;
  * workspace, up to config.maxConcurrentRuns workspaces at once" — two tasks
  * racing `git commit`/`git add -A` in the same checkout would corrupt it, so
  * the same-workspace exclusion is absolute regardless of the concurrency cap.
+ * (Ordinary tasks only — an isolated task works in its own worktree, M55.)
  */
 const activeWorkspaces = new Set<string>();
+/**
+ * Every task in flight, isolated or not (M55) — what the concurrency cap
+ * counts. activeWorkspaces alone no longer can: an isolated task works in its
+ * own git worktree, so it holds a slot but not its folder.
+ */
+const activeTasks = new Set<string>();
 /** True while an idle-time study session is in flight (M16). */
 let studying = false;
 /**
@@ -121,6 +137,7 @@ export function stopSchedulerForTests(): void {
   started = false;
   haltedEngines.clear();
   activeWorkspaces.clear();
+  activeTasks.clear();
   setKeepAwake(false);
 }
 
@@ -211,13 +228,16 @@ async function tick(): Promise<void> {
     emitQuotaUpdated();
   }
   setKeepAwake(
-    sleepingAny || activeWorkspaces.size > 0 || (!disk.low && findNextTask([], blockedEngines) != null),
+    sleepingAny || activeTasks.size > 0 || (!disk.low && findNextTask([], blockedEngines) != null),
   );
 
-  while (!disk.low && activeWorkspaces.size < config.maxConcurrentRuns) {
+  while (!disk.low && activeTasks.size < config.maxConcurrentRuns) {
     const task = findNextTask([...activeWorkspaces], blockedEngines);
     if (!task) break;
-    activeWorkspaces.add(task.workspacePath);
+    activeTasks.add(task.id);
+    // An isolated task works in its own worktree, so it does not take its
+    // folder — see runTaskSlot for what happens if it has to fall back.
+    if (!task.isolated) activeWorkspaces.add(task.workspacePath);
     void runTaskSlot(task);
   }
 
@@ -243,7 +263,7 @@ async function tick(): Promise<void> {
 function maybeStudy(): void {
   if (!config.studyEnabled) return;
   if (studying) return;
-  if (activeWorkspaces.size > 0) return;
+  if (activeTasks.size > 0) return;
   // Anything at all waiting in the queue means the team is not idle.
   if (findNextTask()) return;
   if (Date.now() - lastStudyAt < config.studyIntervalMs) return;
@@ -278,7 +298,7 @@ function ownerDormant(now = Date.now()): boolean {
 function maybeScout(): void {
   if (!config.scoutEnabled) return;
   if (scouting || studying) return;
-  if (activeWorkspaces.size > 0) return;
+  if (activeTasks.size > 0) return;
   if (findNextTask()) return;
   if (Date.now() - lastScoutAt < config.scoutIntervalMs) return;
 
@@ -319,10 +339,32 @@ async function runStudy(role: string): Promise<void> {
   }
 }
 
-/** Runs one task to completion, then frees its workspace slot and tries to fill it again. */
+/** Runs one task to completion, then frees its slot (and its folder, if it held it) and tries to fill it again. */
 async function runTaskSlot(task: Task): Promise<void> {
+  // Ordinary work holds its folder — tick() reserved it. An isolated task
+  // doesn't, unless it has to fall back to the shared folder (below).
+  let holdsFolder = !task.isolated;
   try {
-    await runTask(task);
+    let cwd: string | undefined;
+    let note: string | undefined;
+    if (task.isolated) {
+      const prepared = prepareWorktree(task);
+      if ('cwd' in prepared) {
+        cwd = prepared.cwd;
+      } else {
+        // The task now works in the shared folder like any other, so it has to
+        // take the folder like any other. It is already switched to the
+        // ordinary kind in the database, so if the folder is busy it simply
+        // goes back to waiting its turn (tick() will not pick it while the
+        // folder is held). This runs before the first await, so nothing can
+        // take the folder between the check and the claim.
+        note = prepared.note;
+        if (activeWorkspaces.has(task.workspacePath)) return;
+        activeWorkspaces.add(task.workspacePath);
+        holdsFolder = true;
+      }
+    }
+    await runTask(task, cwd, note);
   } catch (err) {
     console.error(`[scheduler] task ${task.id} threw unexpectedly:`, err);
     updateTask(task.id, { status: 'failed' });
@@ -335,9 +377,43 @@ async function runTaskSlot(task: Task): Promise<void> {
       haltAuth(task.engine, task.id, null, msg);
     }
   } finally {
-    activeWorkspaces.delete(task.workspacePath);
+    activeTasks.delete(task.id);
+    if (holdsFolder) activeWorkspaces.delete(task.workspacePath);
     scheduleNextTick(0);
   }
+}
+
+/**
+ * M55 ①: the git worktree an isolated task runs in — created on its first
+ * start, found again when it resumes after a rate-limit sleep or a retry (the
+ * path is written down in the database, and the stage commits made so far
+ * live on its branch).
+ *
+ * Never fails the task. When no worktree can be had — not a git repo, no
+ * commits yet, the directory next to the repo isn't writable, … — the task is
+ * switched back to the ordinary kind for good and runs in the shared folder
+ * the way it always did; the reason is logged and shown as the run's note.
+ */
+function prepareWorktree(task: Task): { cwd: string } | { note: string } {
+  const branch = branchNameFor(task.prompt.split('\n')[0].slice(0, 60), task.id);
+  const result = ensureTaskWorktree({
+    repoPath: task.workspacePath,
+    taskId: task.id,
+    branch,
+    existingPath: getTaskWorktreePath(task.id),
+  });
+  if (result.ok) {
+    setTaskWorktreePath(task.id, result.path);
+    console.log(
+      `[scheduler] 작업 ${task.id.slice(0, 8)}: ${result.reused ? '기존' : '새'} 작업 폴더에서 해요 — ${result.path} (가지 ${branch})`,
+    );
+    return { cwd: result.path };
+  }
+  setTaskWorktreePath(task.id, null);
+  updateTask(task.id, { isolated: false });
+  const note = `따로 떼어낸 작업 폴더를 만들지 못해 원래 폴더에서 차례대로 해요 — ${result.reason}`;
+  console.warn(`[scheduler] 작업 ${task.id.slice(0, 8)}: ${note}`);
+  return { note };
 }
 
 
@@ -373,7 +449,7 @@ function haltAuth(engine: TaskEngine, taskId: string | null, runId: string | nul
   );
 }
 
-async function runTask(task: Task): Promise<void> {
+async function runTask(task: Task, cwd?: string, note?: string): Promise<void> {
   // 'auto' composes a pipeline from the task text. Deterministic for a given
   // prompt, so a resumed task rebuilds the identical stage list.
   const preset = task.preset === 'auto' ? planTask(task.prompt).preset : resolvePreset(task.preset);
@@ -402,12 +478,15 @@ async function runTask(task: Task): Promise<void> {
     runId = run.id;
     broadcast({ type: 'task-started', taskId: task.id, runId, startedAt: new Date().toISOString() });
   }
+  // Why an isolated task is running in the shared folder (see prepareWorktree).
+  if (note) updateRunLastPauseReason(runId, note);
 
   const result = await runPipeline({
     runId,
     task: task.prompt,
     preset,
     workspacePath: task.workspacePath,
+    cwd,
     onEvent: broadcast,
     engine: task.engine,
   });

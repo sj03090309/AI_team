@@ -7,6 +7,7 @@ import { listLedgerByRun } from '../../db/ledger.js';
 import { findActiveRun, getRun, markRunPrMerged, updateRunStatus } from '../../db/runs.js';
 import { getTaskByRunId } from '../../db/tasks.js';
 import { createRun, runPipeline } from '../../orchestrator/pipeline.js';
+import { cleanupTaskWorktree } from '../../orchestrator/worktree.js';
 import { featureDevPreset } from '../../presets/feature-dev.js';
 import { listPresets, resolvePreset } from '../../presets/index.js';
 import { deleteBranch, isPullRequestMerged, mergePullRequest, parseOrigin } from '../../git/github.js';
@@ -21,6 +22,16 @@ const createRunBodySchema = z.object({
   // survives because it is NOT NULL — see orchestrator/pipeline.createRun.
   // Accepting the field here advertised a knob that silently did nothing.
 });
+
+/**
+ * Once a task's PR is on the default branch, its own git worktree (M55) has
+ * done its job. Skipped while the task could still use it — the cleanup is
+ * housekeeping and must never pull the floor out from under a run.
+ */
+function tidyWorktreeAfterMerge(task: { id: string; workspacePath: string; status: string }): void {
+  if (task.status === 'running' || task.status === 'paused' || task.status === 'pending') return;
+  cleanupTaskWorktree(task, 'PR 머지');
+}
 
 export function registerRunRoutes(app: FastifyInstance): void {
   app.get('/api/presets', async () => {
@@ -146,6 +157,7 @@ export function registerRunRoutes(app: FastifyInstance): void {
       // return before the cleanup below — so those aiteam/... branches stayed
       // on the remote forever.
       if (run.prBranch) await deleteBranch(ref, token, run.prBranch);
+      tidyWorktreeAfterMerge(task);
       return { merged: true, alreadyMerged: true, prUrl: run.prUrl };
     }
 
@@ -165,6 +177,7 @@ export function registerRunRoutes(app: FastifyInstance): void {
     // default branch. Best-effort inside deleteBranch() — the merge already
     // succeeded, so housekeeping must not turn it into an error response.
     if (run.prBranch) await deleteBranch(ref, token, run.prBranch);
+    tidyWorktreeAfterMerge(task);
 
     return { merged: true, prUrl: run.prUrl };
   });
