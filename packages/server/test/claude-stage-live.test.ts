@@ -432,3 +432,91 @@ test('Fable 모델 id는 세션을 열기 전에 거부한다', async () => {
   await assert.rejects(runClaudeStage(params, s.deps), /model policy violation/);
   assert.equal(s.options, undefined);
 });
+
+// --- M60: an interrupted stage continues its own conversation ---------------------------
+
+const ZERO = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+const RESUME = { sessionId: 'sess-old', promptText: '이어서 해 주세요' };
+
+/** Deps that hand out one scripted session per query() call, in order. */
+function sequence(sessions: FakeSession[], sessionCwd: (id: string, cwd: string) => Promise<string | null>) {
+  let next = 0;
+  return {
+    ...sessions[0].deps,
+    query: (args: Parameters<FakeSession['deps']['query']>[0]) => sessions[next++].deps.query(args),
+    sessionCwd,
+  };
+}
+
+test('멈췄던 대화가 같은 폴더에 남아 있으면 이어 열고, 짧은 이어 하기 말만 보낸다 (M60)', async () => {
+  const s = new FakeSession();
+  const { params } = stageParams({ resume: RESUME });
+  const running = runClaudeStage(params, sequence([s], async () => dir));
+  await s.waitReceived(1);
+  assert.equal(s.options?.resume, 'sess-old');
+  assert.equal(textOf(s.received[0]), '이어서 해 주세요', '원래 지시는 대화에 이미 있다');
+  s.emit(assistant('## 보고\n남은 일을 끝냈어요'));
+  s.emit(result({ result: '## 보고\n남은 일을 끝냈어요', session_id: 'sess-old' }));
+  await s.waitInputEnd();
+  s.end();
+  const r = await running;
+  assert.equal(r.isError, false);
+  assert.equal(r.resumed, true);
+  assert.equal(r.sessionId, 'sess-old');
+});
+
+for (const [why, where] of [
+  ['저장된 대화가 없으면', async () => null],
+  ['다른 폴더(따로 작업 공간으로 옮긴 뒤)의 대화면', async () => join(dir, 'elsewhere')],
+  ['찾다가 오류가 나면', async () => Promise.reject(new Error('EACCES'))],
+] as const) {
+  test(`${why} 새 대화로 처음부터 — 전체 지시를 보낸다 (M60)`, async () => {
+    const s = new FakeSession();
+    const { params } = stageParams({ resume: RESUME });
+    const running = runClaudeStage(params, sequence([s], where));
+    await s.waitReceived(1);
+    assert.equal(s.options?.resume, undefined);
+    assert.equal(textOf(s.received[0]), '할 일: 버튼 만들기');
+    s.emit(result({ session_id: 'sess-new' }));
+    await s.waitInputEnd();
+    s.end();
+    const r = await running;
+    assert.equal(r.resumed, false);
+    assert.equal(r.sessionId, 'sess-new', '새 대화의 id를 알려 준다');
+  });
+}
+
+test('CLI가 이어 열기를 거절하면(아무것도 못 하고 오류) 같은 호출에서 새 대화로 다시 (M60)', async () => {
+  const refused = new FakeSession();
+  const fresh = new FakeSession();
+  const { params } = stageParams({ resume: RESUME });
+  const running = runClaudeStage(params, sequence([refused, fresh], async () => dir));
+  await refused.waitReceived(1);
+  refused.emit(result({ subtype: 'error_during_execution', is_error: true, errors: ['No conversation found'], usage: ZERO }));
+  refused.end();
+
+  await fresh.waitReceived(1);
+  assert.equal(fresh.options?.resume, undefined);
+  assert.equal(textOf(fresh.received[0]), '할 일: 버튼 만들기');
+  fresh.emit(result({ result: '처음부터 했어요', session_id: 'sess-new' }));
+  await fresh.waitInputEnd();
+  fresh.end();
+  const r = await running;
+  assert.equal(r.isError, false);
+  assert.equal(r.resumed, false);
+  assert.equal(r.sessionId, 'sess-new');
+});
+
+test('이어 연 대화가 또 한도에 걸리면 새로 시작하지 않고 그대로 멈춤으로 보고한다 (M60)', async () => {
+  const s = new FakeSession();
+  const { params } = stageParams({ resume: RESUME });
+  const running = runClaudeStage(params, sequence([s], async () => dir));
+  await s.waitReceived(1);
+  s.emit({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: 1_900_000_000 } } as unknown as SDKMessage);
+  s.emit(result({ subtype: 'error_during_execution', is_error: true, errors: ['rate limited'], usage: ZERO, session_id: 'sess-old' }));
+  s.end();
+  const r = await running;
+  assert.deepEqual(r.rateLimit, { status: 'rejected', resetsAt: 1_900_000_000 });
+  assert.equal(r.resumed, true);
+  assert.equal(r.sessionId, 'sess-old', 'SDK가 알려 준 대화 — 다음 시도가 이것을 이어 연다');
+});

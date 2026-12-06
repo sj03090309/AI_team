@@ -1,7 +1,9 @@
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { appendFileSync, existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import {
+  getSessionInfo,
   query,
   type McpServerConfig,
   type Options,
@@ -84,6 +86,15 @@ export interface RunAgentStageParams {
    * image blocks in the first message; Codex as local_image inputs.
    */
   images?: readonly StageImage[];
+  /**
+   * M60: this stage was cut off before (rate limit, dropped connection) in the
+   * Claude session `sessionId`. When that session is still on disk for this
+   * same folder, it is continued — `promptText` here goes in as its next
+   * message — instead of a new session re-reading everything from zero. When
+   * it is gone, or the CLI refuses it, the stage starts fresh with the full
+   * prompt above. Claude only; Codex ignores it.
+   */
+  resume?: { sessionId: string; promptText: string };
 }
 
 export interface StageUsage {
@@ -159,6 +170,13 @@ export interface RunAgentStageResult {
    * session on a timer would just burn the window again.
    */
   timedOut?: boolean;
+  /**
+   * The Claude session the stage ran in (M60), when the SDK reported one — what
+   * an interrupted stage's next attempt continues. See RunAgentStageParams.resume.
+   */
+  sessionId?: string | null;
+  /** True when this stage continued an earlier session rather than starting a new one (M60). */
+  resumed?: boolean;
 }
 
 /**
@@ -573,6 +591,11 @@ function withLiveLines(result: RunAgentStageResult, lines: string[]): RunAgentSt
   return { ...result, text: `${result.text}\n\n${extra}`, report: `${result.report}\n\n${extra}` };
 }
 
+/** The fake engine treats every session it reported as still there — Claude only, like the real one (M60). */
+function fakeResumes(params: RunAgentStageParams): boolean {
+  return (params.engine ?? DEFAULT_TASK_ENGINE) === 'claude' && params.resume !== undefined;
+}
+
 function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
   const zeroUsage: StageUsage = {
     inputTokens: 0,
@@ -602,8 +625,12 @@ function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
   }
 
   // Test-only: what each fake stage was asked, so a check can read the prompt (M56 ⑨).
+  // A resumed session (M60) is asked only its continuation message.
   if (process.env.AITEAM_TEST_PROMPT_LOG) {
-    appendFileSync(process.env.AITEAM_TEST_PROMPT_LOG, `=== ${params.stage}\n${params.promptText}\n`);
+    const line = fakeResumes(params)
+      ? `=== ${params.stage} (resumed ${params.resume!.sessionId})\n${params.resume!.promptText}\n`
+      : `=== ${params.stage}\n${params.promptText}\n`;
+    appendFileSync(process.env.AITEAM_TEST_PROMPT_LOG, line);
   }
 
   const rlStage = process.env.AITEAM_TEST_RL_STAGE;
@@ -913,7 +940,9 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
   // outside a test run.
   if (process.env.AITEAM_TEST_FAKE_ENGINE === '1') {
     const liveLines = await fakeLiveWindow(params);
-    return withLiveLines(fakeRunAgentStage(params), [...fakeImageLines(params), ...liveLines]);
+    const resumed = fakeResumes(params);
+    const result = { ...fakeRunAgentStage(params), sessionId: resumed ? params.resume!.sessionId : randomUUID(), resumed };
+    return withLiveLines(result, [...fakeImageLines(params), ...liveLines]);
   }
 
   if ((params.engine ?? DEFAULT_TASK_ENGINE) === 'codex') {
@@ -936,13 +965,67 @@ export interface ClaudeStageDeps {
   loginStatus: () => Promise<{ ready: boolean; reason: string | null }>;
   /** Builds the ask_owner MCP server for a stage. A test grabs the session here to play the model's tool call. */
   askServer?: (session: AskSession, waitMs: number) => McpServerConfig;
+  /**
+   * Where a saved session ran (M60): its working folder, or null when it is not
+   * on disk. Used to decide whether an interrupted stage can be continued.
+   */
+  sessionCwd?: (sessionId: string, cwd: string) => Promise<string | null>;
 }
 
 const SDK_DEPS: ClaudeStageDeps = {
   query: (args) => query(args),
   loginStatus: () => claudeCodeStatus(true),
   askServer: askOwnerServer,
+  sessionCwd: async (sessionId, cwd) => (await getSessionInfo(sessionId, { dir: cwd }))?.cwd ?? null,
 };
+
+/** Same folder, however it was spelled (macOS /tmp vs /private/tmp). */
+function sameDir(a: string, b: string): boolean {
+  const real = (p: string) => {
+    try {
+      return realpathSync(p);
+    } catch {
+      return resolve(p);
+    }
+  };
+  return real(a) === real(b);
+}
+
+/**
+ * Whether an interrupted stage's session can be continued (M60): it is still
+ * saved, and it ran in this very folder. A task that moved into its own
+ * worktree since has a conversation full of the old folder's paths — that one
+ * starts fresh. Any doubt (lookup failed, folder unknown) means fresh.
+ */
+async function canResumeSession(deps: ClaudeStageDeps, sessionId: string, cwd: string): Promise<boolean> {
+  try {
+    const ran = await (deps.sessionCwd ?? SDK_DEPS.sessionCwd!)(sessionId, cwd);
+    return ran !== null && sameDir(ran, cwd);
+  } catch (err) {
+    console.warn(`[engine] 멈췄던 대화를 찾지 못했어요 (${err instanceof Error ? err.message : String(err)})`);
+    return false;
+  }
+}
+
+/**
+ * A resumed session that ended before doing anything, for a reason that is
+ * not one of the stops the pipeline handles itself — the CLI did not take the
+ * session back (gone, damaged, incompatible). Starting fresh is then exactly
+ * what would have happened without resume.
+ */
+function resumeRefused(r: RunAgentStageResult): boolean {
+  const nothingDone =
+    r.text === '' && r.usage.inputTokens === 0 && r.usage.outputTokens === 0 && r.usage.cacheReadTokens === 0;
+  return (
+    nothingDone &&
+    r.isError &&
+    !r.cancelled &&
+    !r.authError &&
+    !r.transientError &&
+    !r.timedOut &&
+    r.rateLimit?.status !== 'rejected'
+  );
+}
 
 const ZERO_USAGE: StageUsage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
 
@@ -977,7 +1060,29 @@ export async function runClaudeStage(
   params: RunAgentStageParams,
   deps: ClaudeStageDeps = SDK_DEPS,
 ): Promise<RunAgentStageResult> {
-  const { stage, systemPrompt, promptText, modelId, cwd, maxTurns, permissionMode, runId } = params;
+  // M60: an interrupted stage continues its own conversation when it can.
+  const resume = params.resume;
+  if (resume && (await canResumeSession(deps, resume.sessionId, params.cwd))) {
+    console.log(`[engine] "${params.stage}" 멈췄던 대화(${resume.sessionId})를 이어서 엽니다`);
+    const resumed = await runClaudeSession(params, deps, resume);
+    if (!resumeRefused(resumed)) return resumed;
+    console.warn(
+      `[engine] "${params.stage}" 멈췄던 대화를 이어 열지 못해 새로 시작합니다 · ${resumed.errorDetail ?? '상세 없음'}`,
+    );
+  }
+  return runClaudeSession(params, deps, null);
+}
+
+/** One SDK session for a stage: a new one, or (M60) the continuation of `resume.sessionId`. */
+async function runClaudeSession(
+  params: RunAgentStageParams,
+  deps: ClaudeStageDeps,
+  resume: { sessionId: string; promptText: string } | null,
+): Promise<RunAgentStageResult> {
+  const { stage, systemPrompt, modelId, cwd, maxTurns, permissionMode, runId } = params;
+  // A continued session already holds the stage prompt and the pictures; it
+  // only needs to be told to carry on.
+  const promptText = resume ? resume.promptText : params.promptText;
 
   // Last tripwire on the only Claude call site in the codebase. The router
   // policy (enforceModelPolicy) already substitutes Fable away — reaching
@@ -1029,8 +1134,10 @@ export async function runClaudeStage(
   // waits for more input instead of ending.
   const input = new StageInput();
   // M59: the attached pictures ride on the first message, ahead of the prompt.
-  const { blocks: imageBlocks } = stageImageBlocks(params.images);
+  const { blocks: imageBlocks } = stageImageBlocks(resume ? undefined : params.images);
   input.push(promptText, { images: imageBlocks });
+  /** The session id the SDK reports (M60) — the same one as `resume`'s when continuing. */
+  let sessionId: string | null = null;
   // A stage that belongs to a run (`role` set) can be talked to; side calls
   // (assistant, study, scout) stay one-shot and unattended.
   const live = params.role !== undefined;
@@ -1078,6 +1185,8 @@ export async function runClaudeStage(
       // systemPrompt + promptText.
       settingSources: [],
       title: stage,
+      // M60: continue the interrupted attempt's conversation (see runClaudeStage).
+      ...(resume ? { resume: resume.sessionId } : {}),
       // Our own in-process server is the only MCP a stage ever gets.
       ...(ask ? { mcpServers: { [ASK_SERVER_NAME]: (deps.askServer ?? askOwnerServer)(ask, askWait) } } : {}),
       canUseTool: buildToolGuard(cwd, ask ? [ASK_TOOL_ID] : []),
@@ -1108,11 +1217,12 @@ export async function runClaudeStage(
   if (live) deliverSteerNow(runId);
 
   /** Every exit below goes through here, so neither the timer nor the live channel outlives the stage. */
-  const finish = (r: RunAgentStageResult): RunAgentStageResult => {
+  const finish = (stageResult: RunAgentStageResult): RunAgentStageResult => {
     timer.clear();
     closeLive();
     input.close();
     ask?.dispose();
+    const r: RunAgentStageResult = { ...stageResult, sessionId: sessionId ?? resume?.sessionId ?? null, resumed: resume !== null };
     if (!timedOut || r.cancelled) return r;
     return {
       ...r,
@@ -1129,6 +1239,7 @@ export async function runClaudeStage(
 
   try {
     for await (const message of q) {
+      sessionId ??= (message as { session_id?: string }).session_id || null;
       // M59: once the session is about to go onto overage credits (the guard
       // below interrupts it), nothing more goes in — a queued note must not
       // start another turn on credits.

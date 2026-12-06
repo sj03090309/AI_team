@@ -294,7 +294,9 @@ test('사용량 한도로 멈춘 단계는 [wip] 커밋을 이어받아 계속�
   const ws = initWorkspace();
   writeFileSync(promptLog, '');
   const run = createRun({ task: '이어 하기', preset: solo, tokenBudget: 200_000 });
-  const args = { runId: run.id, task: '이어 하기', preset: solo, workspacePath: ws };
+  // Codex: no session to continue (M60), so the second attempt is a new
+  // session told what the first one left — the hand-off note path.
+  const args = { runId: run.id, task: '이어 하기', preset: solo, workspacePath: ws, engine: 'codex' as const };
 
   process.env.AITEAM_TEST_RL_STAGE = 'backend';
   try {
@@ -318,4 +320,62 @@ test('사용량 한도로 멈춘 단계는 [wip] 커밋을 이어받아 계속�
   const files = (diff.payload as DiffPayload).filesChanged;
   assert.ok(files.includes('backend.txt') && files.includes('.faketest-rl-backend'), files.join(','));
   assert.deepEqual(listPendingResumeNotes(run.id, 'backend', 'diff'), [], '끝난 단계의 메모는 정리된다');
+});
+
+// --- M60: 멈춘 Claude 대화를 그대로 이어 열기 ---------------------------------------------
+
+const resumedPromptsOf = (stage: string) =>
+  readFileSync(promptLog, 'utf8')
+    .split('=== ')
+    .filter((s) => s.startsWith(`${stage} (resumed `));
+
+for (const [why, env, reason] of [
+  ['사용량 한도', 'AITEAM_TEST_RL_STAGE', 'rate-limit'],
+  ['연결 끊김', 'AITEAM_TEST_NET_STAGE', 'connection'],
+] as const) {
+  test(`Claude 단계가 ${why}으로 멈추면 다음 시도는 같은 대화를 이어 열고, 짧은 이어 하기 말만 보낸다 (M60)`, async () => {
+    const ws = initWorkspace();
+    writeFileSync(promptLog, '');
+    const run = createRun({ task: '이어 하기', preset: solo, tokenBudget: 200_000 });
+    const args = { runId: run.id, task: '이어 하기', preset: solo, workspacePath: ws, engine: 'claude' as const };
+
+    process.env[env] = 'backend';
+    try {
+      assert.equal((await runPipeline(args)).status, 'paused');
+    } finally {
+      delete process.env[env];
+    }
+    const [note] = listPendingResumeNotes(run.id, 'backend', 'diff');
+    assert.equal(note.reason, reason);
+    assert.ok(note.sessionId, '멈춘 대화의 id를 남긴다');
+    assert.equal(handoff.resumableSessionId([note]), note.sessionId);
+
+    assert.equal((await runPipeline(args)).status, 'completed');
+    assert.equal(promptsOf('backend').length, 1, '새 대화는 첫 시도 한 번뿐');
+    const [resumed] = resumedPromptsOf('backend');
+    assert.ok(resumed?.startsWith(`backend (resumed ${note.sessionId})\n`), '같은 대화를 이어 열었다');
+    assert.ok(resumed.includes(ctx.SESSION_RESUME_HEADING));
+    assert.ok(!resumed.includes('## Task'), '원래 지시는 대화에 이미 있으니 다시 보내지 않는다');
+    assert.ok(note.wipSha && resumed.includes(note.wipSha.slice(0, 10)), '멈춘 자리의 커밋을 알려 준다');
+
+    const diff = listArtifactsByRun(run.id).find((a) => a.type === 'diff')!;
+    const files = (diff.payload as DiffPayload).filesChanged;
+    assert.ok(files.includes('backend.txt'), files.join(','));
+    assert.deepEqual(listPendingResumeNotes(run.id, 'backend', 'diff'), []);
+  });
+}
+
+test('이어 열 대화: 마지막으로 멈춘 이유가 한도·연결일 때만 — 오류·시간 초과·취소·폭주는 새로 (M60)', () => {
+  const note = (reason: string, sessionId: string | null = 'sess-1') =>
+    ({ id: 1, stage: 'backend', produces: 'diff', baseSha: 'a', wipSha: null, files: [], reportTail: '', reason, sessionId, createdAt: '' }) as Parameters<
+      typeof handoff.resumableSessionId
+    >[0][number];
+  assert.equal(handoff.resumableSessionId([note('rate-limit')]), 'sess-1');
+  assert.equal(handoff.resumableSessionId([note('connection')]), 'sess-1');
+  for (const r of ['error', 'over-budget', 'cancelled', 'auth']) {
+    assert.equal(handoff.resumableSessionId([note(r)]), null, r);
+  }
+  assert.equal(handoff.resumableSessionId([note('rate-limit', null)]), null, '대화 id가 없으면 새로');
+  assert.equal(handoff.resumableSessionId([note('rate-limit', 'old'), note('error', 'new')]), null, '마지막 것만 본다');
+  assert.equal(handoff.resumableSessionId([]), null);
 });

@@ -32,6 +32,7 @@ import {
   readRepoGuide,
   renderResumeNotes,
   renderRunChanges,
+  renderSessionResume,
   summaryCapFor,
   truncate,
   type ParentArtifactRef,
@@ -57,7 +58,13 @@ import { appendFolderSettings, prepareFreshRun } from './folder-prep.js';
 import { maybeCaptureRunScreen } from './capture.js';
 import { usageGateBeforeStage } from '../scheduler/usage-gate.js';
 import { consumeResumeNotes, listPendingResumeNotes, setRunBaseSha } from '../db/run-stages.js';
-import { checkpointInterruptedStage, collectRunChanges, resolveRunBase, resumeBaseSha } from './handoff.js';
+import {
+  checkpointInterruptedStage,
+  collectRunChanges,
+  resolveRunBase,
+  resumableSessionId,
+  resumeBaseSha,
+} from './handoff.js';
 import {
   agentCanRunTestCommand,
   autoSkipSummary,
@@ -623,11 +630,26 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
 
     const baseSha = resumeBaseSha(workspacePath, resumeNotes, headSha);
 
+    // M55 ③: what the owner added while the run was going goes in here.
+    const stagePrompt = applySteerNotes({ runId, stage: stageDef.stage, promptText, emit });
+    // M60: cut off by a rate limit or a dropped connection, a Claude stage
+    // continues its own conversation instead of re-reading everything from
+    // zero. The engine falls back to `stagePrompt` when that conversation is
+    // gone. Notes the owner sent are repeated in the continuation too (the
+    // second call only re-lists what the first one handed to this stage).
+    const resumeSession = engine === 'claude' ? resumableSessionId(resumeNotes) : null;
+    const resume = resumeSession
+      ? {
+          sessionId: resumeSession,
+          promptText: applySteerNotes({ runId, stage: stageDef.stage, promptText: renderSessionResume(resumeNotes) }),
+        }
+      : undefined;
+
     const result = await runAgentStage({
       stage: stageDef.stage,
       systemPrompt,
-      // M55 ③: what the owner added while the run was going goes in here.
-      promptText: applySteerNotes({ runId, stage: stageDef.stage, promptText, emit }),
+      promptText: stagePrompt,
+      resume,
       modelId,
       cwd: workspacePath,
       maxTurns: stageDef.maxTurns,
@@ -660,6 +682,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
       produces: stageDef.produces,
       attemptBase: baseSha,
       report: result.report || result.text,
+      sessionId: result.sessionId ?? null,
     };
 
     const afterUsageRun = getRun(runId);
