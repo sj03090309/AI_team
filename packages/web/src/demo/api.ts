@@ -21,6 +21,7 @@ import type {
 } from '../api/client';
 import type { DemoEngine } from './engine';
 import { type Ctx, cancelTask, windowOf } from './lifecycle';
+import { demoGetPhoneNotify, demoPutPhoneNotify, demoTestPhoneNotify } from './phone';
 import { planFor } from './plan';
 import {
   type DemoState,
@@ -753,6 +754,9 @@ const routes: Array<[string, RegExp, Handler]> = [
   ['POST', /^\/backlog\/dismiss-all$/, dismissAllBacklog],
   ['POST', new RegExp(`^/backlog/${ID}/queue$`), queueBacklog],
   ['POST', new RegExp(`^/backlog/${ID}/dismiss$`), dismissBacklog],
+  ['GET', /^\/phone-notify$/, ({ state }) => demoGetPhoneNotify(state)],
+  ['PUT', /^\/phone-notify$/, ({ state, body }) => demoPutPhoneNotify(state, body)],
+  ['POST', /^\/phone-notify\/test$/, () => demoTestPhoneNotify()],
 ];
 
 function parseBody(body: unknown): Record<string, unknown> {

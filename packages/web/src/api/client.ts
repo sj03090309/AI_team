@@ -3,6 +3,9 @@ import type {
   Artifact,
   ArtifactType,
   Forecast,
+  PhoneNotifyInfo,
+  PhoneNotifySettings,
+  PhoneNotifyTestResult,
   QuotaState,
   RollbackResult,
   Run,
@@ -611,4 +614,29 @@ export function approvePlan(taskId: string, note?: string): Promise<{ approved: 
 /** POST /api/tasks/:id/revise-plan — redo the plan with this feedback, then wait again. */
 export function revisePlan(taskId: string, feedback: string): Promise<{ revising: boolean }> {
   return postJson(`/tasks/${taskId}/revise-plan`, { feedback }, '계획 수정을 맡기지 못했어요');
+}
+
+// --- M56-⑪ 휴대폰 알림 (ntfy) ---
+
+/** GET /api/phone-notify */
+export async function getPhoneNotify(): Promise<PhoneNotifyInfo> {
+  const res = await fetch(`${API_BASE}/phone-notify`);
+  if (!res.ok) throw new Error(`휴대폰 알림 설정을 불러오지 못했어요 (HTTP ${res.status})`);
+  return (await res.json()) as PhoneNotifyInfo;
+}
+
+/** PUT /api/phone-notify — the server validates and answers with the saved settings. */
+export async function savePhoneNotify(settings: PhoneNotifySettings): Promise<PhoneNotifyInfo> {
+  const res = await fetch(`${API_BASE}/phone-notify`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(settings),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res, `저장하지 못했어요 (HTTP ${res.status})`));
+  return (await res.json()) as PhoneNotifyInfo;
+}
+
+/** POST /api/phone-notify/test — sends one push with the saved settings. */
+export function testPhoneNotify(): Promise<PhoneNotifyTestResult> {
+  return postJson<PhoneNotifyTestResult>('/phone-notify/test', {}, '시험 알림을 보내지 못했어요');
 }

@@ -213,3 +213,21 @@ CREATE TABLE IF NOT EXISTS run_commits (
 );
 
 CREATE INDEX IF NOT EXISTS idx_run_commits_run ON run_commits(run_id, id);
+
+-- M56-⑪ 휴대폰 알림(ntfy): 설정은 한 줄짜리 JSON. 휴대폰 알림의 "계획 승인" /
+-- "다시 시도" 버튼은 이 표의 토큰 하나로만 움직인다 — 한 번 쓰면 끝, 24시간 뒤
+-- 만료. 토큰 원문은 저장하지 않고 sha256만 둔다(백업 파일에서 새어도 못 쓰게).
+CREATE TABLE IF NOT EXISTS phone_notify_settings (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  json TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS phone_action_tokens (
+  token_hash TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL,
+  action TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  used_at TEXT
+);

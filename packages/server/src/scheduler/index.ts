@@ -12,7 +12,7 @@ import {
   updateTask,
 } from '../db/tasks.js';
 import { branchNameFor } from '../git/github.js';
-import { notifyDesktop } from '../notify/desktop.js';
+import { notifyOwner } from '../notify/owner.js';
 import { diskState } from '../power/disk.js';
 import { setKeepAwake } from '../power/keep-awake.js';
 import { pickRoleToStudy, studyRole } from '../study/index.js';
@@ -443,10 +443,11 @@ function haltAuth(engine: TaskEngine, taskId: string | null, runId: string | nul
   console.error(`[scheduler] ${engine} 로그인 문제로 ${engine} 작업을 멈췄어요 — ${message}\n  ${fix}`);
   // The worst overnight outcome there is: this engine's queue is stalled and
   // only a human can start it again.
-  notifyDesktop(
+  notifyOwner(
+    'auth-problem',
     engine === 'codex' ? 'Codex 로그인이 풀렸어요' : '로그인이 풀렸어요',
     engine === 'codex' ? 'codex login으로 다시 로그인해야 이어서 할 수 있어요 🔑' : '열쇠를 다시 발급해야 이어서 할 수 있어요 🔑',
-    true,
+    { sound: true },
   );
 }
 
@@ -555,12 +556,12 @@ async function runTask(task: Task, cwd?: string, note?: string): Promise<void> {
   // A failure gets a sound: it is the one outcome that needs a human.
   const label = taskLabel(task);
   if (finalStatus === 'completed') {
-    notifyDesktop(label, '일을 다 끝냈어요 ✅');
+    notifyOwner('done', label, '일을 다 끝냈어요 ✅', { taskId: task.id });
   } else if (finalStatus === 'needs-review') {
     // No sound: nothing is broken and nothing is blocked — it just wants eyes.
-    notifyDesktop(label, '다 했지만 팀장이 수정을 요구했어요 — 확인해 주세요 👀');
+    notifyOwner('needs-review', label, '다 했지만 팀장이 수정을 요구했어요 — 확인해 주세요 👀', { taskId: task.id });
   } else {
-    notifyDesktop(label, '일이 실패했어요 — 확인해 주세요', true);
+    notifyOwner('failed', label, '일이 실패했어요 — 확인해 주세요', { sound: true, taskId: task.id });
   }
 
   emitQuotaUpdated();
@@ -583,7 +584,7 @@ function holdForOwner(task: Task): void {
   // Overnight nobody is watching the page; this is the one task state that
   // needs a person before anything else can happen to it. No sound — it is a
   // request, not a failure.
-  notifyDesktop(taskLabel(task), '계획이 나왔어요 — 읽어 보고 승인해 주세요 📝');
+  notifyOwner('plan-approval', taskLabel(task), '계획이 나왔어요 — 읽어 보고 승인해 주세요 📝', { taskId: task.id });
 }
 
 /** Short human name for a task, for notification subtitles. */

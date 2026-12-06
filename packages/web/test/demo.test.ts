@@ -76,6 +76,7 @@ const GET_ENDPOINTS: Array<{ shape: string; urls: string[] }> = [
   { shape: '/runs/${runId}/steer', urls: [`/api/runs/${RUN}/steer`] },
   { shape: '/forecast', urls: ['/api/forecast'] },
   { shape: '/runs/${runId}/stages', urls: [`/api/runs/${RUN}/stages`, `/api/runs/${IDS.failedRun}/stages`] },
+  { shape: '/phone-notify', urls: ['/api/phone-notify'] },
 ];
 
 describe('demo: GET endpoints', () => {
