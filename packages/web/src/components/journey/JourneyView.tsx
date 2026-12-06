@@ -8,6 +8,7 @@ import { useNow } from '../../useNow';
 import { usePageVisible } from '../../usePageVisible';
 import { ENGINE_LABEL, STATUS_TOKEN, STOPPED } from '../taskQueue/taskQueueModel';
 import { ActivityLog } from './ActivityLog';
+import { CodeReview } from './CodeReview';
 import { folderName, formatDuration, isOngoing, spanLabel, taskStatusView, clockMinutes } from './journeyModel';
 import { PlanApproval } from './PlanApproval';
 import { RunConversation } from './RunConversation';
@@ -275,6 +276,8 @@ function Journey({ taskId }: { taskId: string }) {
               <RunConversation runId={runId} artifacts={artifacts} reload={reloadArtifacts} />
             </div>
           </div>
+
+          <CodeReview task={task} artifacts={artifacts} />
         </div>
       </div>
     </Frame>

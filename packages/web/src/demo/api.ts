@@ -1,7 +1,9 @@
 import {
   TASK_ENGINES,
   checkWorkspaceSettings,
+  formatReviewComments,
   reasonForDisplay,
+  reviewCommentsRequestSchema,
   taskStatusSchema,
   type WorkspaceSettings,
   type WorkspaceSettingsFields,
@@ -450,6 +452,34 @@ const followUp: Handler = (call) => {
   return ok(task, 201);
 };
 
+/** M56-②: like followUp, with the owner's line comments as the request. Nothing leaves the page. */
+const reviewComments: Handler = (call) => {
+  const parent = taskById(call.state, call.params[0]);
+  if (!parent) return notFoundTask(call.params[0]);
+  if (parent.status !== 'completed' && parent.status !== 'needs-review') {
+    return fail(409, '끝났거나 봐달라고 한 작업에서만 코멘트로 다시 시킬 수 있어요.');
+  }
+  const parsed = reviewCommentsRequestSchema.safeParse(call.body);
+  if (!parsed.success) return fail(400, '보낸 코멘트 형식이 올바르지 않아요.');
+  const { comments, note } = parsed.data;
+  const task = addTask(call, {
+    title: `${parent.title || '이전 작업'} — 리뷰 코멘트 ${comments.length}개 반영`,
+    prompt: formatReviewComments(comments, note),
+    workspacePath: parent.workspacePath,
+    engine: parent.engine,
+    parentTaskId: parent.id,
+  });
+  const events: WsEvent[] = [queuedEvent(task)];
+  const acceptedParent = parent.status === 'needs-review';
+  if (acceptedParent) {
+    parent.status = 'completed';
+    parent.updatedAt = iso(call.ctx.now());
+    events.push(updatedEvent(parent));
+  }
+  call.engine.emit(events);
+  return ok({ task, acceptedParent, prUrl: null, publishError: null }, 201);
+};
+
 const cancel: Handler = ({ engine, state, params, ctx }) => {
   const task = taskById(state, params[0]);
   if (!task) return notFoundTask(params[0]);
@@ -745,6 +775,7 @@ const routes: Array<[string, RegExp, Handler]> = [
   ['PATCH', new RegExp(`^/tasks/${ID}$`), patchTask],
   ['DELETE', new RegExp(`^/tasks/${ID}$`), removeTask],
   ['POST', new RegExp(`^/tasks/${ID}/follow-up$`), followUp],
+  ['POST', new RegExp(`^/tasks/${ID}/review-comments$`), reviewComments],
   ['POST', new RegExp(`^/tasks/${ID}/cancel$`), cancel],
   ['POST', new RegExp(`^/tasks/${ID}/retry$`), retry],
   ['POST', new RegExp(`^/tasks/${ID}/accept$`), accept],
