@@ -15,6 +15,7 @@ import { loadAgentDefinition } from '../agents/loader.js';
 import { config } from '../config.js';
 import { insertArtifact, listArtifactsByRun } from '../db/artifacts.js';
 import { insertBacklogItem } from '../db/backlog.js';
+import { setLedgerArtifactId } from '../db/ledger.js';
 import { getQuotaState } from '../db/quota.js';
 import {
   getRun,
@@ -640,7 +641,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
       images: showImages ? images : undefined,
     });
 
-    recordUsage({
+    const { ledgerEntry } = recordUsage({
       runId,
       engine,
       agent: agent.name,
@@ -919,6 +920,8 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     });
 
     artifactsByType.set(stageDef.produces, { id: artifactId, producedBy: agent.name, payload });
+    // What this session's spend bought (M60) — see setLedgerArtifactId.
+    setLedgerArtifactId(ledgerEntry.id, artifactId);
 
     emit({
       type: 'artifact-created',

@@ -81,6 +81,31 @@ test('CEO 판정은 재작업과 재검토가 끝난 뒤 마지막에 — 고치
   }
 });
 
+test('장부: 산출물을 낸 세션은 그 산출물 id를, 중간에 멈춘 세션은 빈칸을 남긴다 (M60)', async () => {
+  const preset = composePipeline('backend', 'medium');
+  const task = '사용자 API에 필터를 추가해줘';
+  const run = createRun({ task, preset, tokenBudget: 200_000 });
+  const args = { runId: run.id, task, preset, workspacePath: initWorkspace(), engine: 'claude' as const };
+
+  process.env.AITEAM_TEST_RL_STAGE = 'backend';
+  try {
+    assert.equal((await runPipeline(args)).status, 'paused');
+  } finally {
+    delete process.env.AITEAM_TEST_RL_STAGE;
+  }
+  assert.equal((await runPipeline(args)).status, 'completed');
+
+  const artifacts = new Map(listArtifactsByRun(run.id).map((a) => [a.id, a]));
+  const rows = listLedgerByRun(run.id);
+  assert.deepEqual(
+    rows.map((r) => `${r.agent}:${r.artifactId ? artifacts.get(r.artifactId)?.type : 'none'}`),
+    ['pm:plan', 'backend:none', 'backend:diff', 'techlead:review'],
+  );
+  for (const r of rows.filter((x) => x.artifactId)) {
+    assert.equal(artifacts.get(r.artifactId!)?.producedBy, r.agent);
+  }
+});
+
 test('기획자는 잘리는 길이보다 짧게, 수용 기준을 먼저 쓰라고 듣는다 (M60)', () => {
   // 8개 중 4개 계획이 정확히 6001자 — 잘린 끝에 있던 수용 기준이 팀에 안 갔다.
   const pm = loadAgentDefinition('pm')!;
