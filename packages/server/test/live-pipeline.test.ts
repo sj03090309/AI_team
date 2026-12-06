@@ -1,10 +1,9 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { OwnerQuestion, SteerNote, WsEvent } from '@aiteam/shared';
+import { initWorkspace, useTestDb } from './helpers.js';
 
 /**
  * M59 through the real pipeline with the fake engine (no tokens): a note sent
@@ -13,10 +12,7 @@ import type { OwnerQuestion, SteerNote, WsEvent } from '@aiteam/shared';
  * the dashboard, runs out into an assumption, or is withdrawn by a cancel.
  */
 
-const dir = mkdtempSync(join(tmpdir(), 'aiteam-live-pipe-'));
-process.env.DB_PATH = join(dir, 'db.sqlite');
-process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
-process.env.AITEAM_TEST_FAKE_ENGINE = '1';
+const dir = useTestDb('aiteam-live-pipe-', { fakeEngine: true });
 process.env.AITEAM_DESKTOP_NOTIFICATIONS = '0';
 const promptLog = join(dir, 'prompts.log');
 process.env.AITEAM_TEST_PROMPT_LOG = promptLog;
@@ -35,14 +31,6 @@ registerHttpRoutes(app);
 await app.ready();
 
 const preset = resolvePreset('build-fix')!; // pm -> devops -> techlead
-
-function initWorkspace(): string {
-  const cwd = mkdtempSync(join(tmpdir(), 'aiteam-live-pipe-ws-'));
-  const run = (args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf-8' });
-  run(['init', '-q', '.']);
-  run(['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init']);
-  return cwd;
-}
 
 afterEach(() => {
   delete process.env.AITEAM_TEST_STAGE_DELAY_MS;

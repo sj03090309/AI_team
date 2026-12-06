@@ -1,8 +1,10 @@
-import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import type { Task } from '@aiteam/shared';
 import { getTaskWorktreePath, listTaskWorktrees, setTaskWorktreePath } from '../db/tasks.js';
+import { errorMessage } from '../errors.js';
+import { GIT_MAX_BUFFER, runGit } from '../git/exec.js';
+import { realOrResolved, samePath } from '../paths.js';
 
 /**
  * Per-task git worktrees (M55 ①) — what lets an `isolated` task run beside
@@ -30,44 +32,21 @@ import { getTaskWorktreePath, listTaskWorktrees, setTaskWorktreePath } from '../
 
 export const WORKTREES_DIR_NAME = '.aiteam-worktrees';
 
-/** `git worktree` output is small, but `git status` in a big checkout is not. */
-const GIT_MAX_BUFFER = 64 * 1024 * 1024;
-
 /**
  * Runs git and returns trimmed stdout. Unlike workspace-git's git(), stderr is
  * captured and folded into the thrown message: these commands are expected to
  * fail sometimes (not a repo, branch taken), and the reason ends up in front of
- * the owner, not in a log nobody reads.
+ * the owner, not in a log nobody reads. (`git worktree` output is small, but
+ * `git status` in a big checkout is not — hence the larger buffer.)
  */
 function gitOut(cwd: string, args: string[]): string {
   try {
-    return execFileSync('git', args, {
-      cwd,
-      encoding: 'utf-8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-      maxBuffer: GIT_MAX_BUFFER,
-    }).trim();
+    return runGit(cwd, args, { stderr: 'capture', maxBuffer: GIT_MAX_BUFFER });
   } catch (err) {
     const stderr = (err as { stderr?: Buffer | string }).stderr;
-    const detail = (stderr ? String(stderr) : err instanceof Error ? err.message : String(err)).trim();
+    const detail = (stderr ? String(stderr) : errorMessage(err)).trim();
     throw new Error(detail || 'git 명령이 실패했어요');
   }
-}
-
-function realOrResolved(p: string): string {
-  try {
-    return realpathSync(p);
-  } catch {
-    return resolve(p);
-  }
-}
-
-function samePath(a: string, b: string): boolean {
-  return realOrResolved(a) === realOrResolved(b);
-}
-
-function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }
 
 interface ListedWorktree {
@@ -153,7 +132,7 @@ export function ensureTaskWorktree(params: {
   try {
     return createOrFind(params);
   } catch (err) {
-    return { ok: false, reason: errorText(err) };
+    return { ok: false, reason: errorMessage(err) };
   }
 }
 
@@ -211,7 +190,7 @@ function createOrFind(params: {
   try {
     mkdirSync(dirname(target), { recursive: true });
   } catch (err) {
-    throw new Error(`작업 폴더를 둘 자리를 만들지 못했어요 (${dirname(target)}) — ${errorText(err)}`);
+    throw new Error(`작업 폴더를 둘 자리를 만들지 못했어요 (${dirname(target)}) — ${errorMessage(err)}`);
   }
 
   let branchExists = true;
@@ -275,7 +254,7 @@ export function removeTaskWorktree(repoPath: string, worktreePath: string): Work
     gitOut(repoPath, ['worktree', 'prune']);
     return { status: 'removed', path: abs };
   } catch (err) {
-    return kept(`정리하지 못했어요 — ${errorText(err)}`);
+    return kept(`정리하지 못했어요 — ${errorMessage(err)}`);
   }
 }
 

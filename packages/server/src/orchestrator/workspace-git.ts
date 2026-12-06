@@ -1,4 +1,5 @@
-import { execFileSync } from 'node:child_process';
+import { errorMessage } from '../errors.js';
+import { gitErrorOutput, runGit, shortGitOutput } from '../git/exec.js';
 import { looksLikeSecretPath } from '../security/secret-paths.js';
 
 /**
@@ -6,8 +7,9 @@ import { looksLikeSecretPath } from '../security/secret-paths.js';
  *
  * Split out of pipeline.ts so it can be exercised directly: pipeline.ts pulls
  * in config (which requires a live OAuth token at import time) and the Agent
- * SDK, neither of which a git-behavior test should need. secret-paths.js has
- * zero dependencies of its own, so importing it here doesn't compromise that.
+ * SDK, neither of which a git-behavior test should need. secret-paths.js (like
+ * errors.js and git/exec.js) has no dependencies of its own, so importing it
+ * here doesn't compromise that.
  */
 
 export const GIT_COMMIT_AUTHOR = ['-c', 'user.name=AITeam Bot', '-c', 'user.email=aiteam-bot@localhost'];
@@ -22,11 +24,7 @@ export const GIT_COMMIT_AUTHOR = ['-c', 'user.name=AITeam Bot', '-c', 'user.emai
 const GIT_MAX_BUFFER = 256 * 1024 * 1024;
 
 export function git(cwd: string, args: string[]): string {
-  return execFileSync('git', args, {
-    cwd,
-    encoding: 'utf-8',
-    maxBuffer: GIT_MAX_BUFFER,
-  }).trim();
+  return runGit(cwd, args, { maxBuffer: GIT_MAX_BUFFER });
 }
 
 /**
@@ -125,7 +123,7 @@ export function gitDiff(
 /** True when `sha` is part of the checked-out branch's history. An unknown object counts as "no". */
 export function gitIsAncestorOfHead(cwd: string, sha: string): boolean {
   try {
-    execFileSync('git', ['merge-base', '--is-ancestor', sha, 'HEAD'], { cwd, stdio: 'ignore' });
+    runGit(cwd, ['merge-base', '--is-ancestor', sha, 'HEAD'], { stderr: 'ignore' });
     return true;
   } catch (err) {
     const status = (err as { status?: number | null }).status;
@@ -139,11 +137,7 @@ export function gitIsAncestorOfHead(cwd: string, sha: string): boolean {
 /** The commit a local branch points at, or null when there is no such branch (M59-E). */
 export function gitBranchTip(cwd: string, branch: string): string | null {
   try {
-    return execFileSync('git', ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}^{commit}`], {
-      cwd,
-      encoding: 'utf-8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim();
+    return runGit(cwd, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}^{commit}`], { stderr: 'ignore' });
   } catch {
     return null;
   }
@@ -184,26 +178,23 @@ const GIT_REVERT_TIMEOUT_MS = 120_000;
  */
 export function gitRevert(cwd: string, sha: string): { ok: true } | { ok: false; error: string } {
   try {
-    execFileSync('git', [...GIT_COMMIT_AUTHOR, 'revert', '--no-edit', sha], {
-      cwd,
-      encoding: 'utf-8',
+    runGit(cwd, [...GIT_COMMIT_AUTHOR, 'revert', '--no-edit', sha], {
+      stderr: 'capture',
       maxBuffer: GIT_MAX_BUFFER,
       timeout: GIT_REVERT_TIMEOUT_MS,
-      stdio: ['ignore', 'pipe', 'pipe'],
     });
     return { ok: true };
   } catch (err) {
-    const e = err as { stderr?: string | Buffer; stdout?: string | Buffer; message?: string };
-    let detail = String(e.stderr ?? '').trim() || String(e.stdout ?? '').trim() || e.message || String(err);
+    let detail = gitErrorOutput(err);
     try {
       git(cwd, ['revert', '--abort']);
     } catch (abortErr) {
       // "no revert in progress" is the normal answer when git refused before
       // starting. Only a folder that is STILL dirty afterwards needs saying.
       if (gitHasChanges(cwd)) {
-        detail += ` (되돌리기 취소도 실패했어요: ${abortErr instanceof Error ? abortErr.message : String(abortErr)})`;
+        detail += ` (되돌리기 취소도 실패했어요: ${errorMessage(abortErr)})`;
       }
     }
-    return { ok: false, error: detail.split('\n').slice(0, 6).join(' ').slice(0, 400) };
+    return { ok: false, error: shortGitOutput(detail) };
   }
 }

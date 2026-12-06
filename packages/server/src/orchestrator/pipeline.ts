@@ -17,6 +17,7 @@ import { insertArtifact, listArtifactsByRun } from '../db/artifacts.js';
 import { insertBacklogItem } from '../db/backlog.js';
 import { setLedgerArtifactId } from '../db/ledger.js';
 import { getQuotaState } from '../db/quota.js';
+import { errorMessage } from '../errors.js';
 import {
   getRun,
   insertRun,
@@ -1085,10 +1086,6 @@ function cancelBetweenStages(runId: string, emit: (event: WsEvent) => void, reas
   updateRunLastPauseReason(runId, reason);
   emit({ type: 'run-completed', runId, status: 'cancelled', completedAt: new Date().toISOString() });
   return { runId, status: 'cancelled', reason };
-}
-
-function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }
 
 function failRun(runId: string, emit: (event: WsEvent) => void, reason: string): RunPipelineResult {

@@ -1,11 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { initWorkspace, useTestDb } from './helpers.js';
 
 /**
  * M59 사용량 양보, the scheduler's side: in the owner's hours, past their
@@ -14,20 +11,9 @@ import { setTimeout as sleep } from 'node:timers/promises';
  * move again on the next tick.
  */
 
-const dir = mkdtempSync(join(tmpdir(), 'aiteam-usage-sched-'));
-process.env.DB_PATH = join(dir, 'db.sqlite');
-process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
-process.env.AITEAM_TEST_FAKE_ENGINE = '1';
+useTestDb('aiteam-usage-sched-', { fakeEngine: true });
 process.env.AITEAM_STUDY = '0';
 process.env.AITEAM_HEALTH_CHECK = '0';
-
-function initWorkspace(): string {
-  const cwd = mkdtempSync(join(tmpdir(), 'aiteam-usage-sched-ws-'));
-  const run = (args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf-8' });
-  run(['init', '-q', '.']);
-  run(['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init']);
-  return cwd;
-}
 
 const { insertTask, getTask } = await import('../src/db/tasks.js');
 const { saveUsageReading } = await import('../src/db/quota.js');

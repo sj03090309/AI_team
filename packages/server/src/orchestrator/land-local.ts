@@ -1,5 +1,4 @@
-import { execFileSync } from 'node:child_process';
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
   PREVIEW_FILE_LIMIT,
@@ -10,6 +9,9 @@ import {
 } from '@aiteam/shared';
 import { getRun, markRunPrMerged } from '../db/runs.js';
 import { getTask, getTaskWorkHead, listTasksByWorkspace } from '../db/tasks.js';
+import { errorMessage } from '../errors.js';
+import { GIT_MAX_BUFFER, gitErrorOutput, runGit, shortGitOutput } from '../git/exec.js';
+import { samePath } from '../paths.js';
 import { GIT_COMMIT_AUTHOR } from './workspace-git.js';
 import { tidyWorktreeAfterMerge } from './worktree.js';
 
@@ -29,7 +31,6 @@ import { tidyWorktreeAfterMerge } from './worktree.js';
 
 /** A merge or fetch must not hold the server forever (a signing prompt, a hung network). */
 const GIT_TIMEOUT_MS = 120_000;
-const GIT_MAX_BUFFER = 64 * 1024 * 1024;
 /** Unsaved files listed back to the owner — enough to recognise, not a wall. */
 const DIRTY_LIST_LIMIT = 8;
 
@@ -44,20 +45,17 @@ class GitError extends Error {
 
 function git(cwd: string, args: string[], opts: { timeout?: number; redact?: string } = {}): string {
   try {
-    return execFileSync('git', ['-c', 'core.quotePath=false', ...args], {
-      cwd,
-      encoding: 'utf-8',
-      stdio: ['ignore', 'pipe', 'pipe'],
+    return runGit(cwd, ['-c', 'core.quotePath=false', ...args], {
+      stderr: 'capture',
       maxBuffer: GIT_MAX_BUFFER,
       timeout: opts.timeout ?? GIT_TIMEOUT_MS,
       // Never wait for a password on a terminal nobody is looking at.
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
-    }).trim();
+      env: { GIT_TERMINAL_PROMPT: '0' },
+    });
   } catch (err) {
-    const e = err as { stderr?: string | Buffer; stdout?: string | Buffer; status?: number | null; message?: string };
-    let detail = String(e.stderr ?? '').trim() || String(e.stdout ?? '').trim() || e.message || String(err);
+    let detail = gitErrorOutput(err);
     if (opts.redact) detail = detail.split(opts.redact).join('***');
-    throw new GitError(detail.split('\n').slice(0, 6).join(' ').slice(0, 400), e.status ?? null);
+    throw new GitError(shortGitOutput(detail), (err as { status?: number | null }).status ?? null);
   }
 }
 
@@ -78,17 +76,6 @@ function lines(text: string): string[] {
   return text.split('\n').filter(Boolean);
 }
 
-function samePath(a: string, b: string): boolean {
-  const real = (p: string) => {
-    try {
-      return realpathSync(p);
-    } catch {
-      return resolve(p);
-    }
-  };
-  return real(a) === real(b);
-}
-
 /**
  * The folder's unsaved changes — modified, staged and untracked files; ignored
  * files are left out, as git itself leaves them out. Null when git cannot say
@@ -97,11 +84,10 @@ function samePath(a: string, b: string): boolean {
 export function ownerFolderChanges(folder: string): string[] | null {
   let out: string;
   try {
-    out = execFileSync('git', ['-c', 'core.quotePath=false', 'status', '--porcelain=v1', '-z'], {
-      cwd: folder,
-      encoding: 'utf-8',
-      stdio: ['ignore', 'pipe', 'ignore'],
+    out = runGit(folder, ['-c', 'core.quotePath=false', 'status', '--porcelain=v1', '-z'], {
+      stderr: 'ignore',
       maxBuffer: GIT_MAX_BUFFER,
+      trim: false,
     });
   } catch {
     return null;
@@ -546,7 +532,7 @@ export function pullAfterRemoteMerge(params: {
     git(folder, ['merge', '--ff-only', tracking]);
     return { pulled: true, message: `내 폴더(「${branch}」)에도 가져왔어요.` };
   } catch (err) {
-    let detail = err instanceof Error ? err.message : String(err);
+    let detail = errorMessage(err);
     if (secret) detail = detail.split(secret).join('***');
     return { pulled: false, message: `GitHub에서 내 폴더로 가져오지 못했어요 (${detail}). 나중에 git pull 하면 들어와요.` };
   }

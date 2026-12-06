@@ -1,6 +1,5 @@
-import { execFileSync } from 'node:child_process';
 import { existsSync, statSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   FOLDER_HEALTH_KIND_KO,
@@ -23,6 +22,7 @@ import {
 } from '../db/folder-health.js';
 import { listRecentWorkspaces, listTasks } from '../db/tasks.js';
 import { getWorkspaceSettings } from '../db/workspace-settings.js';
+import { runGit } from '../git/exec.js';
 import { outputTail, type ProcDeps } from '../orchestrator/owner-commands.js';
 import {
   detectTestCommand,
@@ -32,6 +32,7 @@ import {
   runTestCommand,
   type FolderReader,
 } from '../orchestrator/test-gate.js';
+import { isInside } from '../paths.js';
 
 /**
  * M59 놀 때 폴더 건강검진 (idle-time folder health check).
@@ -72,11 +73,6 @@ const DETAIL_OUTPUT_CHARS = 2_500;
 const GIT_TIMEOUT_MS = 30_000;
 
 const ACTIVE_TASK: ReadonlySet<TaskStatus> = new Set<TaskStatus>(['pending', 'paused', 'running']);
-
-function isInside(parent: string, child: string): boolean {
-  const rel = relative(parent, child);
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
-}
 
 /**
  * This repository or one of its worktrees (their `.git` is a file pointing back
@@ -166,12 +162,11 @@ export function folderHasPendingWork(path: string): boolean {
 
 /** Read-only git, without taking the index lock the owner's own git might want. */
 function gitRead(cwd: string, args: string[]): string {
-  return execFileSync('git', args, {
-    cwd,
-    encoding: 'utf-8',
+  return runGit(cwd, args, {
+    stderr: 'ignore',
     timeout: GIT_TIMEOUT_MS,
-    stdio: ['ignore', 'pipe', 'ignore'],
-    env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
+    env: { GIT_OPTIONAL_LOCKS: '0' },
+    trim: false,
   });
 }
 

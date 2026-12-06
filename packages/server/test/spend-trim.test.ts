@@ -1,33 +1,19 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import type { ArtifactType } from '@aiteam/shared';
 import type { StageDefinition } from '../src/presets/feature-dev.js';
+import { initWorkspace, useTestDb } from './helpers.js';
 
 /**
  * M60 돈 줄이기, end to end on the fake engine: which stages run on Opus, where
  * the CEO's verdict sits, and what the ledger remembers about each session.
  */
 
-const dir = mkdtempSync(join(tmpdir(), 'aiteam-spend-'));
-process.env.DB_PATH = join(dir, 'db.sqlite');
-process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
-process.env.AITEAM_TEST_FAKE_ENGINE = '1';
+useTestDb('aiteam-spend-', { fakeEngine: true });
 // Big enough that the small-diff auto-approve doesn't skip the review sessions.
 process.env.AITEAM_TEST_BIG_DIFF = '1';
 delete process.env.GITHUB_TOKEN;
 delete process.env.GH_TOKEN;
-
-function initWorkspace(): string {
-  const cwd = mkdtempSync(join(tmpdir(), 'aiteam-spend-ws-'));
-  const run = (args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf-8' });
-  run(['init', '-q', '.']);
-  run(['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init']);
-  return cwd;
-}
 
 const { createRun, runPipeline } = await import('../src/orchestrator/pipeline.js');
 const { maybeScheduleRework } = await import('../src/orchestrator/rework.js');
