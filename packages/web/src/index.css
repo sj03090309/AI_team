@@ -977,6 +977,10 @@
   overflow-y: auto;
   background: var(--surface-1);
 }
+/* Enter on a list card hands focus to the pane; the pane itself needs no ring. */
+#main:focus {
+  outline: none;
+}
 .shell-side {
   grid-area: side;
   min-height: 0;

@@ -41,7 +41,7 @@ export function App() {
       <div className="shell-list">
         <TaskList />
       </div>
-      <main className="shell-main" id="main">
+      <main className="shell-main" id="main" tabIndex={-1}>
         {/* The one stop that never clears itself — above everything. */}
         <div className="flex flex-col gap-2 empty:hidden">
           <AuthBanner />

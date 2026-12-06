@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useRunStore } from '../../store/runStore';
-import { useJourneyStore } from '../../store/journeyStore';
+import { openPage, openTask, SHELL_PAGES } from '../../store/shellStore';
 import { groupRows, folderLabels } from '../taskQueue/queueGroups';
 import { useQueueRows } from '../taskQueue/useQueueRows';
 import { folderSummaries } from '../taskQueue/taskQueueModel';
 import { rankPalette, type PaletteItem } from './paletteModel';
-import { MORE_PANELS, useTermUi, type MorePanel } from './termUiStore';
+import { useTermUi } from './termUiStore';
 import { FolderSettingsDialog, useFolderSettings } from './FolderSettingsDialog';
 
 const KIND_LABEL: Record<PaletteItem['kind'], string> = { task: '작업', folder: '폴더', command: '명령' };
@@ -13,17 +13,8 @@ const KIND_LABEL: Record<PaletteItem['kind'], string> = { task: '작업', folder
 const ALL_FOLDERS = '__all__';
 const FOLDER_SETTINGS_PREFIX = 'folder-settings:';
 
-/** Focuses the new-task line, wherever it is on the page. */
-function focusComposer(): void {
-  const el = document.getElementById('task-composer-input');
-  if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) {
-    el.focus();
-    el.scrollIntoView({ block: 'nearest' });
-  }
-}
-
 /**
- * ⌘K / Ctrl+K (and "/"): one box that finds a task (and opens its journey), a
+ * ⌘K / Ctrl+K: one box that finds a task (and opens it in the main pane), a
  * folder (and narrows the list to it) or a command. It is mounted once; the
  * dialog itself exists only while open, so every opening starts empty.
  */
@@ -74,7 +65,7 @@ function PaletteDialog() {
 
   const items = useMemo<PaletteItem[]>(() => {
     const commands: PaletteItem[] = [
-      { id: 'new', kind: 'command', label: '새 작업', hint: 'n · 입력줄로 가요', keywords: '만들기 추가 맡기기' },
+      { id: 'new', kind: 'command', label: '새 작업 맡기기', hint: 'n', keywords: '만들기 추가 맡기기' },
       {
         id: 'done',
         kind: 'command',
@@ -82,11 +73,11 @@ function PaletteDialog() {
         hint: '끝남 목록',
         keywords: '완료 지난',
       },
-      ...MORE_PANELS.map((p) => ({
-        id: `more:${p.key}`,
+      ...SHELL_PAGES.map((p) => ({
+        id: `page:${p.key}`,
         kind: 'command' as const,
         label: `${p.label} 열기`,
-        hint: '더 보기',
+        hint: '페이지',
         keywords: p.label,
       })),
     ];
@@ -139,18 +130,17 @@ function PaletteDialog() {
   function choose(item: PaletteItem) {
     close();
     if (item.kind === 'task') {
-      useJourneyStore.getState().open(item.id);
+      openTask(item.id);
     } else if (item.kind === 'folder') {
       useRunStore.getState().setFolderFilter(item.id === ALL_FOLDERS ? null : item.id);
     } else if (item.id === 'new') {
-      // After the dialog has gone, or the focus it hands back would win.
-      setTimeout(focusComposer, 0);
+      openPage('new');
     } else if (item.id === 'done') {
       useTermUi.getState().setDoneOpen(!doneOpen);
     } else if (item.id.startsWith(FOLDER_SETTINGS_PREFIX)) {
       useFolderSettings.getState().open(item.id.slice(FOLDER_SETTINGS_PREFIX.length));
-    } else if (item.id.startsWith('more:')) {
-      useTermUi.getState().setMorePanel(item.id.slice(5) as MorePanel);
+    } else if (item.id.startsWith('page:')) {
+      openPage(item.id.slice(5) as (typeof SHELL_PAGES)[number]['key']);
     }
   }
 
