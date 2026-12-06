@@ -17,8 +17,8 @@ export function ScheduleChoice({
   const hint = draftHint(draft);
   return (
     <div className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-center gap-2.5">
-        <span className="w-full shrink-0 text-[12.5px] sm:w-28" style={{ color: 'var(--text-3)' }} id="schedule-when-label">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <span className="shrink-0 text-[14px]" style={{ color: 'var(--text-2)' }} id="schedule-when-label">
           언제 할까요
         </span>
         <div className="flex flex-wrap items-center gap-1" role="group" aria-labelledby="schedule-when-label">
@@ -63,7 +63,7 @@ export function ScheduleChoice({
         )}
       </div>
       {hint && (
-        <p className="text-[12px] leading-relaxed sm:pl-[7.625rem]" style={{ color: 'var(--text-3)' }}>
+        <p className="text-[13px] leading-relaxed" style={{ color: 'var(--text-3)' }}>
           {hint} 이 컴퓨터가 켜져 있어야 해요 — 꺼져 있던 사이 놓친 건 켜질 때 한 번만 맡겨요.
         </p>
       )}

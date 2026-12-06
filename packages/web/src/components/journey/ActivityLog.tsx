@@ -97,7 +97,7 @@ export function ActivityLog({ runId, task, tick }: { runId: string | null; task:
         <h3 id="journey-activity-title" className="h-title flex items-center gap-2">
           실시간 기록
           {ongoing && (
-            <span className="flex items-center gap-1 text-[12.5px] font-normal" style={{ color: 'var(--accent)' }}>
+            <span className="flex items-center gap-1 text-[13px] font-normal" style={{ color: 'var(--accent)' }}>
               <span aria-hidden="true" className="animate-pulse">
                 ●
               </span>
@@ -106,7 +106,7 @@ export function ActivityLog({ runId, task, tick }: { runId: string | null; task:
           )}
         </h3>
         {entries.length > 0 && (
-          <span className="nums text-[12.5px]" style={{ color: 'var(--text-3)' }}>
+          <span className="nums text-[13px]" style={{ color: 'var(--text-3)' }}>
             {entries.length >= ACTIVITY_CAP ? `최근 ${ACTIVITY_CAP}줄` : `${entries.length}줄`}
           </span>
         )}
@@ -169,7 +169,7 @@ export function ActivityLog({ runId, task, tick }: { runId: string | null; task:
         )}
       </div>
 
-      <p className="flex flex-wrap gap-x-4 gap-y-1 px-4 py-2.5 text-[12.5px]" style={{ borderTop: '1px solid var(--line)', color: 'var(--text-3)' }}>
+      <p className="flex flex-wrap gap-x-4 gap-y-1 px-4 py-2.5 text-[13px]" style={{ borderTop: '1px solid var(--line)', color: 'var(--text-3)' }}>
         {LEGEND_KINDS.map((k) => {
           const v = kindView(k);
           return (

@@ -2,15 +2,15 @@ import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { createSchedule, createTask, createTasksBatch, previewPlan, type PlanPreview } from '../../api/client';
 import {
   DEFAULT_SCHEDULE_DRAFT,
-  draftHint,
   draftRule,
   scheduledNotice,
   type ScheduleDraft,
 } from '../schedules/scheduleModel';
 import { useScheduleTick } from '../schedules/scheduleTick';
 import { useRunStore } from '../../store/runStore';
+import { openTask } from '../../store/shellStore';
 import { EnginePicker } from './EnginePicker';
-import { TaskOptions } from './TaskOptions';
+import { AdvancedOptions, TaskOptions } from './TaskOptions';
 import { WorkspacePicker } from './WorkspacePicker';
 import {
   engineSubmitBlock,
@@ -22,52 +22,42 @@ import {
 import { useEngineChoice } from './useEngineChoice';
 import { useWorkspaceChoice } from './useWorkspaceChoice';
 
-/** Narrow enough that the long placeholder would wrap out of sight inside the one-line input. */
-const NARROW = '(max-width: 640px)';
-
-/** Whether the screen is narrow, following a resize or a turn of the phone. */
-function useNarrow(): boolean {
-  const [narrow, setNarrow] = useState(() => window.matchMedia(NARROW).matches);
-  useEffect(() => {
-    const mq = window.matchMedia(NARROW);
-    const onChange = () => setNarrow(mq.matches);
-    mq.addEventListener('change', onChange);
-    return () => mq.removeEventListener('change', onChange);
-  }, []);
-  return narrow;
-}
-
-/** The input grows with what is typed, up to this tall, then scrolls. */
-const MAX_INPUT_HEIGHT = 160;
-
 /**
  * "한 줄에 하나씩" takes planFirst / isolated too, but the batch call's declared
  * input predates them — this is the same call with the two extra fields.
  */
 type BatchInput = Parameters<typeof createTasksBatch>[0];
 
+/** The key that hands it over: ⌘ on a Mac, Ctrl elsewhere. */
+const SEND_KEY = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
+
 /**
- * The add-task line under the list: `> 새 작업`, the text, the folder, 옵션,
- * 맡기기. Everything rarely touched — which AI, the task's name, which team,
- * plan first, own workspace, one task per line — sits behind 옵션.
- *
- * `submitting`/`error` are owned by the queue because the rows' follow-up box
- * and buttons share them — one submission in flight at a time, one message line.
+ * What the old queue passed down because its follow-up and edit boxes shared
+ * the one-submission-at-a-time flag and the message line. The new-task page
+ * has no such neighbours, so every part is optional: left out, the composer
+ * keeps its own.
  */
-export function TaskComposer({
-  submitting,
-  setSubmitting,
-  submitInFlight,
-  error,
-  setError,
-  notice,
-}: {
+export interface ComposerShared {
   submitting: boolean;
   setSubmitting: (submitting: boolean) => void;
   submitInFlight: MutableRefObject<boolean>;
   error: string | null;
   setError: (error: string | null) => void;
   notice: string | null;
+}
+
+/**
+ * The new-task card (M58): what to make, in which folder, with which AI, and
+ * the few switches that matter — plan first, own workspace, when. Everything
+ * rarer sits behind 자세한 설정. ⌘/Ctrl + Enter hands it over; a task that
+ * starts now opens right away, a scheduled one says so and stays.
+ */
+export function TaskComposer({
+  autoFocus = false,
+  ...shared
+}: Partial<ComposerShared> & {
+  /** Put the cursor in the text box when it appears (the page was opened on purpose). */
+  autoFocus?: boolean;
 }) {
   const presets = useRunStore((s) => s.presets);
   const loadTasks = useRunStore((s) => s.loadTasks);
@@ -75,14 +65,27 @@ export function TaskComposer({
   const setTaskDraft = useRunStore((s) => s.setTaskDraft);
   const folderFilter = useRunStore((s) => s.folderFilter);
 
+  const [ownSubmitting, setOwnSubmitting] = useState(false);
+  const ownInFlight = useRef(false);
+  const [ownError, setOwnError] = useState<string | null>(null);
+  const submitting = shared.submitting ?? ownSubmitting;
+  const setSubmitting = shared.setSubmitting ?? setOwnSubmitting;
+  const submitInFlight = shared.submitInFlight ?? ownInFlight;
+  const error = shared.error !== undefined ? shared.error : ownError;
+  const setError = shared.setError ?? setOwnError;
+
   const [title, setTitle] = useState('');
   const [prompt, setPrompt] = useState('');
   const promptRef = useRef<HTMLTextAreaElement>(null);
 
+  useEffect(() => {
+    if (autoFocus) promptRef.current?.focus();
+  }, [autoFocus]);
+
   // A scouted idea arrives here rather than going straight into the queue
   // (M26): it describes a program that doesn't exist yet, so the folder is the
-  // one thing only the owner can supply. Filling the form and scrolling to it
-  // asks that question instead of guessing at the answer.
+  // one thing only the owner can supply. Filling the form and putting the
+  // cursor in it asks that question instead of guessing at the answer.
   useEffect(() => {
     if (taskDraft == null) return;
     setPrompt(taskDraft);
@@ -103,16 +106,17 @@ export function TaskComposer({
   const [isolated, setIsolated] = useState(false);
   /** "한 줄에 하나씩" — split the text into one task per line (M15). */
   const [splitLines, setSplitLines] = useState(false);
-  /** Everything but the text and the folder lives behind 옵션. */
-  const [showOptions, setShowOptions] = useState(false);
+  /** The rarely touched settings, folded away. */
+  const [showAdvanced, setShowAdvanced] = useState(false);
   /** ⑧ (M56) 지금 맡길지, 정해진 시각에 맡길지. */
   const [schedule, setSchedule] = useState<ScheduleDraft>(DEFAULT_SCHEDULE_DRAFT);
   const scheduling = schedule.when !== 'now';
-  const [scheduledNote, setScheduledNote] = useState<string | null>(null);
+  /** What a request that did not open a task (a schedule, a batch) has to say. */
+  const [doneNote, setDoneNote] = useState<string | null>(null);
   const bumpSchedules = useScheduleTick((s) => s.bump);
 
-  // Picking a folder tab above also points the new task at it: the tab is
-  // where the owner is working. Only folders the picker knows can be selected.
+  // Picking a folder tab also points the new task at it: the tab is where the
+  // owner is working. Only folders the picker knows can be selected.
   useEffect(() => {
     if (!folderFilter || manualPath) return;
     const known = [...workspaces.recent, ...workspaces.discovered].some((w) => w.path === folderFilter);
@@ -122,14 +126,6 @@ export function TaskComposer({
   const lineCount = splitPromptLines(prompt).length;
 
   const effectivePreset = preset || 'auto';
-
-  // The input grows to fit what was typed or pasted, then scrolls.
-  useEffect(() => {
-    const el = promptRef.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, MAX_INPUT_HEIGHT)}px`;
-  }, [prompt]);
 
   // Live "who will work on this" preview. Automatic assignment shouldn't be a
   // black box — the operator sees the team before queueing. Debounced because
@@ -158,6 +154,7 @@ export function TaskComposer({
     if (submitInFlight.current) return;
     if (!prompt.trim()) {
       setError('무엇을 만들지 적어주세요.');
+      promptRef.current?.focus();
       return;
     }
     if (!workspacePath.trim()) {
@@ -171,7 +168,7 @@ export function TaskComposer({
     submitInFlight.current = true;
     setSubmitting(true);
     setError(null);
-    setScheduledNote(null);
+    setDoneNote(null);
     try {
       // 예약: 지금 큐에 넣지 않고, 정해진 시각에 서버가 넣도록 예약만 만든다 (M56-⑧).
       if (scheduling) {
@@ -181,7 +178,7 @@ export function TaskComposer({
           return;
         }
         if (splitLines) {
-          setError('예약은 한 번에 하나씩만 만들 수 있어요. 옵션에서 “한 줄에 하나씩 따로 맡기기”를 꺼 주세요.');
+          setError('예약은 한 번에 하나씩만 만들 수 있어요. 자세한 설정에서 “한 줄에 하나씩 따로 맡기기”를 꺼 주세요.');
           return;
         }
         const created = await createSchedule({
@@ -197,7 +194,7 @@ export function TaskComposer({
           weekday: rule.weekday ?? null,
         });
         rememberWorkspace(workspacePath.trim());
-        setScheduledNote(scheduledNotice(created));
+        setDoneNote(scheduledNotice(created));
         setTitle('');
         setPrompt('');
         setUrgent(false);
@@ -224,7 +221,7 @@ export function TaskComposer({
           planFirst: planFirst || undefined,
           isolated: isolated || undefined,
         };
-        await createTasksBatch(batch);
+        const created = await createTasksBatch(batch);
         rememberWorkspace(workspacePath.trim());
         setTitle('');
         setPrompt('');
@@ -232,10 +229,11 @@ export function TaskComposer({
         setPlanFirst(false);
         setIsolated(false);
         await loadTasks();
+        setDoneNote(`${created.length}개의 일을 줄마다 따로 맡겼어요. 왼쪽 목록에서 볼 수 있어요.`);
         return;
       }
 
-      await createTask({
+      const created = await createTask({
         title: title.trim() || undefined,
         prompt: prompt.trim(),
         preset: effectivePreset || undefined,
@@ -249,12 +247,9 @@ export function TaskComposer({
       // is the normal case, and re-picking it every time is the annoyance
       // this picker exists to remove.
       rememberWorkspace(workspacePath.trim());
-      setTitle('');
-      setPrompt('');
-      setUrgent(false);
-      setPlanFirst(false);
-      setIsolated(false);
+      // Wait for the list to know the new task, or the pane would open onto "찾지 못했어요".
       await loadTasks();
+      openTask(created.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -263,45 +258,59 @@ export function TaskComposer({
     }
   }
 
-  const narrow = useNarrow();
   const hasText = prompt.trim().length > 0;
   const submitDisabled = submitting || checkingEngine || !engines?.[engine]?.ready;
+  const note = doneNote ?? shared.notice ?? null;
 
   return (
     <div
-      className="flex flex-col gap-3 p-3"
-      style={{ border: '1px solid var(--line)', borderRadius: 'var(--r-md)', background: 'var(--surface-1)' }}
+      className="flex flex-col gap-5 p-6 max-sm:p-4"
+      style={{ border: '1px solid var(--line)', borderRadius: 'var(--r-lg)', background: 'var(--surface-2)' }}
+      onKeyDown={(e) => {
+        // ⌘/Ctrl + Enter from anywhere in the card. Not while a Korean word is
+        // still being composed — that Enter belongs to the IME.
+        if (e.key !== 'Enter' || !(e.metaKey || e.ctrlKey) || e.nativeEvent.isComposing) return;
+        e.preventDefault();
+        void handleAdd();
+      }}
     >
-      <div className="flex flex-wrap items-start gap-2">
-        <label
-          className="flex w-full shrink-0 items-center font-bold sm:w-auto"
-          style={{ color: 'var(--accent)', minHeight: 36 }}
-          htmlFor="task-composer-input"
-        >
-          &gt; 새 작업
+      <div className="flex flex-col gap-2">
+        <label className="h-label" htmlFor="task-composer-input">
+          무엇을 맡길까요?
         </label>
         <textarea
           id="task-composer-input"
           ref={promptRef}
-          rows={1}
-          className="field field-sm min-w-0 flex-[1_1_320px] resize-none"
-          placeholder={narrow ? '만들고 싶은 걸 한 줄로 적어주세요' : '만들고 싶은 걸 한 줄로 — 예: 로그인 세션 만료 처리'}
+          rows={4}
+          className="field min-h-[112px] resize-y leading-relaxed"
+          placeholder="예) 로그인 세션이 만료되면 로그인 화면으로 보내 주세요"
           value={prompt}
           onChange={(e) => {
             setPrompt(e.target.value);
-            setScheduledNote(null);
-          }}
-          onKeyDown={(e) => {
-            // Enter hands it over; Shift+Enter adds a line. Not while a Korean
-            // word is still being composed — that Enter belongs to the IME.
-            if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || e.keyCode === 229) return;
-            e.preventDefault();
-            void handleAdd();
+            setDoneNote(null);
           }}
           disabled={submitting}
         />
+        {/* Who picks this up shouldn't be a black box — say it in a sentence, but
+            only once there is something to say it about. */}
+        {hasText && (
+          <p
+            className="flex min-w-0 items-start gap-2 text-[13px] leading-relaxed"
+            style={{ color: plan || effectivePreset !== 'auto' ? 'var(--text-2)' : 'var(--text-3)' }}
+          >
+            <span aria-hidden="true" style={{ opacity: 0.65 }}>
+              {splitLines ? '≡' : '›'}
+            </span>
+            <span className="min-w-0 break-words">
+              {planHint({ splitLines, lineCount, preset: effectivePreset, plan, engine })}
+              {!splitLines && lineCount > 1 && ' 줄이 여러 개예요 — 자세한 설정에서 “한 줄에 하나씩”을 켜면 줄마다 따로 맡겨요.'}
+            </span>
+          </p>
+        )}
+      </div>
+
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,320px),1fr))] gap-5">
         <WorkspacePicker
-          compact
           workspacePath={workspacePath}
           setWorkspacePath={setWorkspacePath}
           workspaces={workspaces}
@@ -310,91 +319,41 @@ export function TaskComposer({
           setManualPath={setManualPath}
           submitting={submitting}
         />
-        <button
-          type="button"
-          className="term-btn"
-          onClick={() => setShowOptions((v) => !v)}
-          aria-expanded={showOptions}
-          aria-controls="task-composer-options"
-        >
-          옵션
-          <span aria-hidden="true">{showOptions ? '▴' : '▾'}</span>
-        </button>
-        <button
-          type="button"
-          className="term-btn term-btn-primary ml-auto"
-          onClick={() => void handleAdd()}
-          disabled={submitDisabled}
-          title={
-            engines?.[engine]?.ready
-              ? `Enter 로 ${scheduling ? '예약해요' : '맡겨요'} (줄바꿈은 Shift + Enter)`
-              : '선택한 AI의 로그인을 먼저 확인해 주세요'
-          }
-        >
-          <span aria-hidden="true">⏎</span>
-          {submitting ? (scheduling ? '예약하는 중…' : '맡기는 중…') : scheduling ? '예약하기' : '맡기기'}
-        </button>
+        <EnginePicker
+          compact
+          engine={engine}
+          pickEngine={pickEngine}
+          engines={engines}
+          checkingEngine={checkingEngine}
+          engineError={engineError}
+          recheck={recheck}
+          submitting={submitting}
+        />
       </div>
 
-      {/* Who picks this up shouldn't be a black box — say it in a sentence, but
-          only once there is something to say it about. */}
-      {hasText && (
-        <p
-          className="flex min-w-0 items-start gap-2 text-[13px] leading-relaxed"
-          style={{ color: plan || effectivePreset !== 'auto' ? 'var(--text-2)' : 'var(--text-3)' }}
+      <TaskOptions
+        planFirst={planFirst}
+        setPlanFirst={setPlanFirst}
+        isolated={isolated}
+        setIsolated={setIsolated}
+        schedule={schedule}
+        setSchedule={setSchedule}
+        submitting={submitting}
+      />
+
+      <div className="flex flex-col gap-3">
+        <button
+          type="button"
+          className="btn-quiet min-h-[40px] self-start text-[14px]"
+          onClick={() => setShowAdvanced((v) => !v)}
+          aria-expanded={showAdvanced}
+          aria-controls="task-composer-advanced"
         >
-          <span aria-hidden="true" style={{ opacity: 0.65 }}>
-            {splitLines ? '≡' : '›'}
-          </span>
-          <span className="min-w-0 break-words">
-            {planHint({ splitLines, lineCount, preset: effectivePreset, plan, engine })}
-            {!splitLines && lineCount > 1 && ' 줄이 여러 개예요 — 옵션에서 “한 줄에 하나씩”을 켜면 줄마다 따로 맡겨요.'}
-          </span>
-        </p>
-      )}
-
-      {/* A schedule is picked behind 옵션 — say so here too, since 옵션 may be folded. */}
-      {scheduling && (
-        <p className="flex min-w-0 items-start gap-2 text-[13px] leading-relaxed" style={{ color: 'var(--accent)' }}>
-          <span aria-hidden="true">◷</span>
-          <span className="min-w-0 break-words">
-            {draftHint(schedule)}{' '}
-            <button
-              type="button"
-              className="underline underline-offset-2"
-              style={{ color: 'var(--text-3)' }}
-              onClick={() => setSchedule({ ...schedule, when: 'now' })}
-              disabled={submitting}
-            >
-              지금 맡기기로 바꾸기
-            </button>
-          </span>
-        </p>
-      )}
-
-      {/* The AI can't take work (not installed / not signed in): say so here,
-          because the picker that explains it is folded away. */}
-      {!checkingEngine && engineBlock !== null && (
-        <p className="flex min-w-0 items-start gap-2 text-[13px] leading-relaxed" style={{ color: 'var(--warn)' }} role="status">
-          <span aria-hidden="true" className="font-bold">
-            !
-          </span>
-          <span className="min-w-0 break-words">{engineBlock} 옵션에서 로그인 상태를 다시 확인할 수 있어요.</span>
-        </p>
-      )}
-
-      {showOptions && (
-        <div id="task-composer-options" className="anim-rise flex flex-col gap-3">
-          <EnginePicker
-            engine={engine}
-            pickEngine={pickEngine}
-            engines={engines}
-            checkingEngine={checkingEngine}
-            engineError={engineError}
-            recheck={recheck}
-            submitting={submitting}
-          />
-          <TaskOptions
+          자세한 설정
+          <span aria-hidden="true">{showAdvanced ? '▴' : '▾'}</span>
+        </button>
+        {showAdvanced && (
+          <AdvancedOptions
             title={title}
             setTitle={setTitle}
             preset={effectivePreset}
@@ -402,47 +361,57 @@ export function TaskComposer({
             presets={presets}
             urgent={urgent}
             setUrgent={setUrgent}
-            planFirst={planFirst}
-            setPlanFirst={setPlanFirst}
-            isolated={isolated}
-            setIsolated={setIsolated}
             splitLines={splitLines}
             setSplitLines={setSplitLines}
-            schedule={schedule}
-            setSchedule={setSchedule}
             submitting={submitting}
           />
-        </div>
-      )}
+        )}
+      </div>
 
-      {(scheduledNote ?? notice) && !error && (
-        <p
-          className="flex items-start gap-2 p-3 text-[13px]"
-          style={{ borderRadius: 'var(--r-md)', background: 'var(--ok-dim)', color: 'var(--ok)' }}
-          role="status"
-        >
-          <span aria-hidden="true">✓</span>
-          <span className="min-w-0 break-words">{scheduledNote ?? notice}</span>
-        </p>
-      )}
+      <div aria-live="polite" className="empty:hidden">
+        {note && !error && (
+          <p
+            className="flex items-start gap-2 p-3 text-[14px]"
+            style={{ borderRadius: 'var(--r-md)', background: 'var(--ok-dim)', color: 'var(--ok)' }}
+            role="status"
+          >
+            <span aria-hidden="true">✓</span>
+            <span className="min-w-0 break-words">{note}</span>
+          </p>
+        )}
+        {error && (
+          <p
+            className="flex items-start gap-2 p-3 text-[14px]"
+            style={{
+              borderRadius: 'var(--r-md)',
+              background: 'var(--danger-dim)',
+              border: '1px solid color-mix(in srgb, var(--danger) 35%, transparent)',
+              color: 'var(--text-1)',
+            }}
+            role="alert"
+          >
+            <span aria-hidden="true" className="font-bold" style={{ color: 'var(--danger)' }}>
+              !
+            </span>
+            <span className="min-w-0 break-words">{error}</span>
+          </p>
+        )}
+      </div>
 
-      {error && (
-        <p
-          className="flex items-start gap-2 p-3 text-[13px]"
-          style={{
-            borderRadius: 'var(--r-md)',
-            background: 'var(--danger-dim)',
-            border: '1px solid color-mix(in srgb, var(--danger) 35%, transparent)',
-            color: 'var(--text-1)',
-          }}
-          role="alert"
+      <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-2">
+        <span className="text-[13px] max-sm:hidden" style={{ color: 'var(--text-3)' }}>
+          <kbd className="kbd">{SEND_KEY}</kbd> <kbd className="kbd">Enter</kbd> 로 {scheduling ? '예약해요' : '맡겨요'}
+        </span>
+        <button
+          type="button"
+          className="btn-primary min-w-[120px]"
+          onClick={() => void handleAdd()}
+          disabled={submitDisabled}
+          title={engines?.[engine]?.ready ? undefined : '선택한 AI의 로그인을 먼저 확인해 주세요'}
         >
-          <span aria-hidden="true" className="font-bold" style={{ color: 'var(--danger)' }}>
-            !
-          </span>
-          <span className="min-w-0 break-words">{error}</span>
-        </p>
-      )}
+          {submitting ? (scheduling ? '예약하는 중…' : '맡기는 중…') : scheduling ? '예약하기' : '맡기기'}
+        </button>
+      </div>
     </div>
   );
 }

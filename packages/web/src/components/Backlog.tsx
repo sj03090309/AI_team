@@ -29,7 +29,7 @@ const SCOUT_PREVIEW = 3;
  * team's come first, the assistant's fold to three, and they can be cleared
  * in one press.
  */
-export function Backlog() {
+export function Backlog({ embedded = false }: { embedded?: boolean }) {
   const tasks = useRunStore((s) => s.tasks);
   const backlogTick = useRunStore((s) => s.backlogTick);
   const loadTasks = useRunStore((s) => s.loadTasks);
@@ -117,11 +117,11 @@ export function Backlog() {
             aria-expanded={expanded === item.id}
           >
             {item.title}
-            <span aria-hidden="true" className="ml-1.5 text-[12px]" style={{ color: 'var(--text-3)' }}>
+            <span aria-hidden="true" className="ml-1.5 text-[13px]" style={{ color: 'var(--text-3)' }}>
               {expanded === item.id ? '▴' : '▾'}
             </span>
           </button>
-          <div className="mt-1 flex items-center gap-2 text-[12px]" style={{ color: 'var(--text-3)' }}>
+          <div className="mt-1 flex items-center gap-2 text-[13px]" style={{ color: 'var(--text-3)' }}>
             <span className="shrink-0">{item.source === SCOUT ? '비서가 찾아온 것' : `${roleKo(item.source)} 제안`}</span>
             <span aria-hidden="true" style={{ color: 'var(--text-4)' }}>
               ·
@@ -138,7 +138,7 @@ export function Backlog() {
           </div>
           {expanded === item.id && (
             <p
-              className="anim-rise mt-2 whitespace-pre-wrap break-words p-3 text-[12.5px] leading-relaxed"
+              className="anim-rise mt-2 whitespace-pre-wrap break-words p-3 text-[13px] leading-relaxed"
               style={{
                 borderRadius: 'var(--r-sm)',
                 border: '1px solid var(--line)',
@@ -184,7 +184,7 @@ export function Backlog() {
     <section className="panel flex flex-col">
       <div className="panel-head">
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h2 className="h-title">이렇게 더 하면 좋겠어요</h2>
+          {!embedded && <h2 className="h-title">이렇게 더 하면 좋겠어요</h2>}
           <p className="h-sub mt-0">
             {team.length > 0 ? '팀이 일하다 떠올린 것' : '할 일이 없을 때 비서가 찾아온 것'}
             {team.length > 0 && scout.length > 0 ? '과 비서가 찾아온 것' : ''}이에요.
@@ -203,7 +203,7 @@ export function Backlog() {
       {scout.length > 0 && (
         <>
           <div
-            className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2 text-[12.5px]"
+            className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2 text-[13px]"
             style={{
               borderTop: team.length > 0 ? '1px solid var(--line)' : undefined,
               background: 'var(--surface-2)',

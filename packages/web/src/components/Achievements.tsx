@@ -21,7 +21,7 @@ function Stat({ label, value, hint }: { label: string; value: number; hint: stri
  * and nothing else. No estimated "hours saved", no money: only numbers the
  * list itself can back up.
  */
-export function Achievements() {
+export function Achievements({ embedded = false }: { embedded?: boolean }) {
   const tasks = useRunStore((s) => s.tasks);
   const runs = useRunStore((s) => s.runBriefs);
   const hydrated = useRunStore((s) => s.hydrated);
@@ -31,12 +31,14 @@ export function Achievements() {
 
   return (
     <section className="panel flex flex-col" aria-label="성과">
-      <div className="panel-head">
-        <div className="min-w-0">
-          <h2 className="h-title">성과</h2>
-          <p className="h-sub">맡긴 일 목록에서 세어 본 숫자예요.</p>
+      {!embedded && (
+        <div className="panel-head">
+          <div className="min-w-0">
+            <h2 className="h-title">성과</h2>
+            <p className="h-sub">맡긴 일 목록에서 세어 본 숫자예요.</p>
+          </div>
         </div>
-      </div>
+      )}
 
       {!hydrated ? (
         <div className="skeleton m-4 h-[88px]" aria-hidden="true" />
