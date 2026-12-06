@@ -403,14 +403,6 @@ export interface Briefing {
   suggestions: number;
 }
 
-/** GET /api/briefing — assembled from stored state, so it costs nothing to ask. */
-export async function getBriefing(since: string | null): Promise<Briefing> {
-  const qs = since ? `?since=${encodeURIComponent(since)}` : '';
-  const res = await fetch(`${API_BASE}/briefing${qs}`);
-  if (!res.ok) throw new Error(`Failed to fetch briefing (HTTP ${res.status})`);
-  return (await res.json()) as Briefing;
-}
-
 /** GET /api/trends — what each teammate concluded while idle, newest first. */
 export async function getTrends(): Promise<RoleTrends[]> {
   const res = await fetch(`${API_BASE}/trends`);
