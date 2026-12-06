@@ -1,11 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { initWorkspace, useTestDb } from './helpers.js';
 
 /**
  * The one rule idle-time study must never break: real work comes first.
@@ -17,10 +14,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
  * queue is busy a real result rather than a timing accident.
  */
 
-const dir = mkdtempSync(join(tmpdir(), 'aiteam-study-yield-'));
-process.env.DB_PATH = join(dir, 'db.sqlite');
-process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
-process.env.AITEAM_TEST_FAKE_ENGINE = '1';
+useTestDb('aiteam-study-yield-', { fakeEngine: true });
 process.env.AITEAM_TEST_TREND_TEXT = '1';
 // Off by default since M60.
 process.env.AITEAM_STUDY = '1';
@@ -28,14 +22,6 @@ process.env.AITEAM_STUDY = '1';
 // assertions below run.
 process.env.AITEAM_TEST_STAGE_DELAY_MS = '300';
 process.env.STUDY_INTERVAL_HOURS = '0';
-
-function initWorkspace(): string {
-  const cwd = mkdtempSync(join(tmpdir(), 'aiteam-study-yield-ws-'));
-  const run = (args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf-8' });
-  run(['init', '-q', '.']);
-  run(['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init']);
-  return cwd;
-}
 
 const { insertTask, listTasks } = await import('../src/db/tasks.js');
 const { startScheduler, stopSchedulerForTests } = await import('../src/scheduler/index.js');

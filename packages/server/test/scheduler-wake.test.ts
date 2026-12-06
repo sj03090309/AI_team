@@ -1,11 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { initWorkspace, useTestDb } from './helpers.js';
 
 /**
  * M60: an idle scheduler no longer looks every five seconds — it waits for a
@@ -15,20 +12,9 @@ import { setTimeout as sleep } from 'node:timers/promises';
  * the moment the sleep ends.
  */
 
-const dir = mkdtempSync(join(tmpdir(), 'aiteam-sched-wake-'));
-process.env.DB_PATH = join(dir, 'db.sqlite');
-process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
-process.env.AITEAM_TEST_FAKE_ENGINE = '1';
+useTestDb('aiteam-sched-wake-', { fakeEngine: true });
 process.env.AITEAM_HEALTH_CHECK = '0';
 process.env.AITEAM_STUDY = '';
-
-function initWorkspace(): string {
-  const cwd = mkdtempSync(join(tmpdir(), 'aiteam-sched-wake-ws-'));
-  const run = (args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf-8' });
-  run(['init', '-q', '.']);
-  run(['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init']);
-  return cwd;
-}
 
 const { insertTask, getTask, updateTask, deleteTask } = await import('../src/db/tasks.js');
 const { updateQuotaState } = await import('../src/db/quota.js');
