@@ -13,7 +13,16 @@ const SERVER_ORIGIN = `http://localhost:${SERVER_PORT}`;
  */
 const HOSTNAME = 'aiteam.localhost';
 
+/**
+ * The app is only ever opened in Chrome, so the real build targets a recent
+ * Chrome and skips the syntax down-levelling older engines need. The public
+ * demo (VITE_DEMO=1) is seen in whatever browser a visitor has, so it keeps
+ * Vite's broad default.
+ */
+const IS_DEMO = process.env.VITE_DEMO === '1';
+
 export default defineConfig({
+  build: IS_DEMO ? {} : { target: 'chrome120' },
   plugins: [
     react(),
     {

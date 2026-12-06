@@ -270,7 +270,6 @@ export function CharacterOffice() {
                   background: 'rgba(38, 30, 58, 0.72)',
                   border: '1px solid rgba(255, 255, 255, 0.18)',
                   backdropFilter: 'blur(10px)',
-                  WebkitBackdropFilter: 'blur(10px)',
                   boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.12), 0 8px 20px rgba(10,6,24,0.4)',
                   left: `${(m.x / W) * 100}%`,
                   top: `${((m.y - 20) / H) * 100}%`,

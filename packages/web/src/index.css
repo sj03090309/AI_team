@@ -149,24 +149,12 @@
     color: var(--text-1);
   }
 
-  /* Slim scrollbars — the default macOS bars sit awkwardly on dark panels. */
+  /* Slim scrollbars — the default macOS bars sit awkwardly on dark panels.
+     Standard properties only: Chrome (121+) ignores ::-webkit-scrollbar rules
+     once these are set, so those would be dead code. */
   * {
     scrollbar-width: thin;
     scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
-  }
-  *::-webkit-scrollbar {
-    width: 10px;
-    height: 10px;
-  }
-  *::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.12);
-    border-radius: 99px;
-    border: 3px solid transparent;
-    background-clip: content-box;
-  }
-  *::-webkit-scrollbar-thumb:hover {
-    background: rgba(255, 255, 255, 0.2);
-    background-clip: content-box;
   }
 }
 

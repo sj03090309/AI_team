@@ -301,7 +301,6 @@ function AgentMessage({
               ...(!open && summary.length > 280
                 ? {
                     maskImage: 'linear-gradient(to bottom, black 72%, transparent)',
-                    WebkitMaskImage: 'linear-gradient(to bottom, black 72%, transparent)',
                   }
                 : {}),
             }}

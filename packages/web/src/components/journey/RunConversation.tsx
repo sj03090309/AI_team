@@ -112,7 +112,6 @@ function Message({
           ...(!open && long
             ? {
                 maskImage: 'linear-gradient(to bottom, black 72%, transparent)',
-                WebkitMaskImage: 'linear-gradient(to bottom, black 72%, transparent)',
               }
             : {}),
         }}
