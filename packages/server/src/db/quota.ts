@@ -1,4 +1,10 @@
-import { DEFAULT_TASK_ENGINE, type QuotaState, type TaskEngine } from '@aiteam/shared';
+import {
+  DEFAULT_TASK_ENGINE,
+  isUsageWindowType,
+  type QuotaState,
+  type TaskEngine,
+  type UsageReading,
+} from '@aiteam/shared';
 import { getDb } from './index.js';
 
 /**
@@ -183,4 +189,60 @@ export function incrementWindowTokens(delta: number, engine: TaskEngine = DEFAUL
     },
     engine,
   );
+}
+
+// --- M59: the plan-usage reading and the window-end hold ----------------------
+// Kept apart from QuotaState/updateQuotaState on purpose: those carry the
+// sleep machinery every engine path writes, and none of them should have to
+// know these columns exist to leave them alone. Claude's row by default — only
+// Claude sends a usage reading (the default task engine is Codex since M52).
+
+interface UsageRow {
+  usage_pct: number | null;
+  usage_window: string | null;
+  usage_resets_at: string | null;
+  usage_seen_at: string | null;
+  window_end_hold_until: string | null;
+}
+
+function usageRow(engine: TaskEngine): UsageRow {
+  const id = ROW_ID[engine];
+  ensureRow(id);
+  return getDb()
+    .prepare('SELECT usage_pct, usage_window, usage_resets_at, usage_seen_at, window_end_hold_until FROM quota_state WHERE id = ?')
+    .get(id) as UsageRow;
+}
+
+/** The last reading stored for the engine, stale or not — null if Claude never sent one. */
+export function getUsageReading(engine: TaskEngine = 'claude'): UsageReading | null {
+  const row = usageRow(engine);
+  if (row.usage_pct == null || row.usage_resets_at == null || row.usage_seen_at == null) return null;
+  return {
+    utilizationPct: row.usage_pct,
+    windowType: isUsageWindowType(row.usage_window) ? row.usage_window : null,
+    resetsAt: row.usage_resets_at,
+    seenAt: row.usage_seen_at,
+  };
+}
+
+export function saveUsageReading(reading: UsageReading, engine: TaskEngine = 'claude'): void {
+  const id = ROW_ID[engine];
+  ensureRow(id);
+  getDb()
+    .prepare(
+      `UPDATE quota_state SET usage_pct = @pct, usage_window = @window, usage_resets_at = @resetsAt, usage_seen_at = @seenAt
+       WHERE id = @id`,
+    )
+    .run({ id, pct: reading.utilizationPct, window: reading.windowType, resetsAt: reading.resetsAt, seenAt: reading.seenAt });
+}
+
+/** When the sleep an Opus build took near the window's end lets go (ISO), if one was ever taken. */
+export function getWindowEndHoldUntil(engine: TaskEngine = 'claude'): string | null {
+  return usageRow(engine).window_end_hold_until;
+}
+
+export function setWindowEndHoldUntil(until: string | null, engine: TaskEngine = 'claude'): void {
+  const id = ROW_ID[engine];
+  ensureRow(id);
+  getDb().prepare('UPDATE quota_state SET window_end_hold_until = ? WHERE id = ?').run(until, id);
 }

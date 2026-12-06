@@ -73,6 +73,7 @@ const GET_ENDPOINTS: Array<{ shape: string; urls: string[] }> = [
   { shape: '/forecast', urls: ['/api/forecast'] },
   { shape: '/runs/${runId}/stages', urls: [`/api/runs/${RUN}/stages`, `/api/runs/${IDS.failedRun}/stages`] },
   { shape: '/phone-notify', urls: ['/api/phone-notify'] },
+  { shape: '/usage-yield', urls: ['/api/usage-yield'] },
   { shape: '/schedules', urls: ['/api/schedules'] },
   { shape: '/workspace-settings?path=${encodeURIComponent(path)}', urls: ['/api/workspace-settings?path=%2Fdemo%2Ftodo-app'] },
   { shape: '/runs/${encodeURIComponent(runId)}/captures', urls: [`/api/runs/${RUN}/captures`] },

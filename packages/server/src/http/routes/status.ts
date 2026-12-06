@@ -5,6 +5,7 @@ import { getAuthHalt, resumeAfterAuthFix } from '../../scheduler/index.js';
 import { codexStatus } from '../../engine/codex-agent.js';
 import { claudeCodeStatus } from '../../engine/login-status.js';
 import { diskState } from '../../power/disk.js';
+import { currentUsageGate, currentUsageReading } from '../../scheduler/usage-gate.js';
 
 export function registerStatusRoutes(app: FastifyInstance): void {
   // --- M8: quota / sleep state (read-only snapshot for the dashboard) ---
@@ -17,6 +18,9 @@ export function registerStatusRoutes(app: FastifyInstance): void {
       authHalt: getAuthHalt(),
       disk: diskState(),
       codex: { sleeping: codex.sleeping, sleepUntil: codex.sleepUntil, windowTokensUsed: codex.windowTokensUsed },
+      // M59: how much of the plan window Claude said is used, and whether new stages are held back.
+      usageReading: currentUsageReading(),
+      usageGate: currentUsageGate(),
     };
   });
 

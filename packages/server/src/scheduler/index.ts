@@ -13,6 +13,7 @@ import {
 } from '../db/tasks.js';
 import { branchNameFor } from '../git/github.js';
 import { notifyOwner } from '../notify/owner.js';
+import { usageGateHeldEngines } from './usage-gate.js';
 import { diskState } from '../power/disk.js';
 import { setKeepAwake } from '../power/keep-awake.js';
 import { pickRoleToStudy, studyRole } from '../study/index.js';
@@ -209,6 +210,11 @@ async function tick(): Promise<void> {
     broadcast({ type: 'waking', taskId: q.activeTaskId, runId: q.activeRunId, wokeAt: new Date().toISOString() });
     emitQuotaUpdated();
   }
+  // M59: in the owner's hours, past their threshold, no new Claude work starts (see usage-gate.ts).
+  // Waiting on the clock like a rate-limit sleep, so the Mac stays up to resume when the hours end.
+  const yielding = usageGateHeldEngines();
+  for (const engine of yielding) unavailable.add(engine);
+  if (yielding.length > 0 && findNextTask() != null) sleepingAny = true;
   const blockedEngines = [...unavailable];
 
   // Hold the Mac awake for as long as there is real work — including a

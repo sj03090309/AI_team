@@ -19,6 +19,7 @@ import type {
   CaptureKind,
   PutWorkspaceSettingsBody,
   RunCapture,
+  UsageYieldSettings,
   WorkspaceSettingsView,
 } from '@aiteam/shared';
 import type { CreateScheduleInput, Schedule, UpdateScheduleInput } from '@aiteam/shared';
@@ -631,6 +632,26 @@ export async function savePhoneNotify(settings: PhoneNotifySettings): Promise<Ph
 /** POST /api/phone-notify/test — sends one push with the saved settings. */
 export function testPhoneNotify(): Promise<PhoneNotifyTestResult> {
   return postJson<PhoneNotifyTestResult>('/phone-notify/test', {}, '시험 알림을 보내지 못했어요');
+}
+
+// --- M59 사용량 양보 ---
+
+/** GET /api/usage-yield — the owner's hours and threshold. */
+export async function getUsageYield(): Promise<UsageYieldSettings> {
+  const res = await fetch(`${API_BASE}/usage-yield`);
+  if (!res.ok) throw new Error(`내 몫 남기기 설정을 불러오지 못했어요 (HTTP ${res.status})`);
+  return (await res.json()) as UsageYieldSettings;
+}
+
+/** PUT /api/usage-yield — the server validates and answers with what it saved. */
+export async function saveUsageYield(settings: UsageYieldSettings): Promise<UsageYieldSettings> {
+  const res = await fetch(`${API_BASE}/usage-yield`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(settings),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res, `저장하지 못했어요 (HTTP ${res.status})`));
+  return (await res.json()) as UsageYieldSettings;
 }
 
 // --- M56-⑧ 반복·예약 작업 ---

@@ -133,7 +133,17 @@ CREATE TABLE IF NOT EXISTS quota_state (
   -- Consecutive rate-limit hits with no usable resetsAt — drives the
   -- exponential-backoff fallback (see scheduler/index.ts).
   consecutive_failures INTEGER NOT NULL DEFAULT 0,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  -- M59 사용량 양보: how much of the plan window Claude last said is used
+  -- (percent, the window's name, when it refills, when we heard), and when an
+  -- Opus build put to sleep near the window's end may start. All NULL until
+  -- Claude sends a reading. Older databases get these from
+  -- migrateQuotaAddUsageReading (db/index.ts).
+  usage_pct REAL,
+  usage_window TEXT,
+  usage_resets_at TEXT,
+  usage_seen_at TEXT,
+  window_end_hold_until TEXT
 );
 
 -- Improvement backlog: things the CEO (or a review) flagged as worth doing
@@ -267,5 +277,12 @@ CREATE TABLE IF NOT EXISTS workspace_settings (
   rules TEXT NOT NULL DEFAULT '',
   preview_command TEXT NOT NULL DEFAULT '',
   preview_url TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL
+);
+
+-- M59 사용량 양보: the owner's hours and threshold, one JSON row (shared/src/usage-yield.ts).
+CREATE TABLE IF NOT EXISTS usage_yield_settings (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  json TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );

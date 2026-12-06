@@ -1,12 +1,19 @@
-import type { CSSProperties } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
+import { createPortal } from 'react-dom';
+import type { UsageYieldSettings } from '@aiteam/shared';
+import { getUsageYield } from '../../../api/client';
 import { useRunStore } from '../../../store/runStore';
 import { useNow } from '../../../useNow';
 import { etaLabel } from '../../term/statusModel';
 import { useForecast } from '../../term/useForecast';
 import { claudeUsage, codexUsage } from './usageModel';
+import { UsageYieldDialog } from './UsageYieldDialog';
+import { yieldBadge, yieldSummary } from './usageYieldModel';
 
 /** The "쉬는 중" tag: warm, with the word — colour is never the only signal. */
 const RESTING_CHIP = { '--chip-fg': 'var(--warn)', '--chip-bg': 'var(--warn-dim)' } as CSSProperties;
+/** The "양보 중" tag (M59): calm — nothing is wrong, the owner asked for this. */
+const YIELDING_CHIP = { '--chip-fg': 'var(--accent-hi)', '--chip-bg': 'var(--accent-dim)' } as CSSProperties;
 
 /**
  * One card for how much of the usage allowance is left to the team — what the
@@ -21,9 +28,25 @@ export function UsageCard() {
   const claude = claudeUsage(quota, hydrated, now);
   const codex = codexUsage(quota, now);
   const resting = claude.kind === 'sleeping';
+  const yielding = claude.kind === 'yielding';
   // When the queue should be empty (M55 ⑦) — it used to sit in the top status line.
   const forecast = useForecast();
   const eta = etaLabel(forecast?.etaAt, now);
+  // M59 내 몫 남기기: read once for the one-line summary, refreshed by the panel's save.
+  const [yieldSettings, setYieldSettings] = useState<UsageYieldSettings | null>(null);
+  const [yieldOpen, setYieldOpen] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    getUsageYield().then(
+      (s) => {
+        if (!cancelled) setYieldSettings(s);
+      },
+      () => {},
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   return (
     <section
@@ -46,6 +69,11 @@ export function UsageCard() {
             {resting && (
               <span className="chip" style={RESTING_CHIP}>
                 쉬는 중
+              </span>
+            )}
+            {yielding && (
+              <span className="chip" style={YIELDING_CHIP}>
+                양보 중
               </span>
             )}
           </div>
@@ -73,8 +101,28 @@ export function UsageCard() {
           <p className="break-words text-[13px] leading-snug" style={{ color: resting ? 'var(--warn)' : 'var(--text-2)' }}>
             {claude.text}
           </p>
+          {claude.usageLine && (
+            <p className="nums break-words text-[13px] leading-snug" style={{ color: 'var(--text-2)' }}>
+              {claude.usageLine}
+            </p>
+          )}
+          <button
+            type="button"
+            className="flex flex-wrap items-baseline gap-x-1.5 text-left text-[12.5px] underline-offset-2 hover:underline"
+            style={{ color: 'var(--text-3)' }}
+            onClick={() => setYieldOpen(true)}
+            aria-haspopup="dialog"
+            title={yieldSettings ? `내 몫 남기기: ${yieldSummary(yieldSettings)}` : '내 몫 남기기'}
+          >
+            <span style={{ color: 'var(--text-2)' }}>내 몫 남기기</span>
+            {yieldSettings && <span>· {yieldBadge(yieldSettings)}</span>}
+          </button>
         </div>
       )}
+
+      {/* On <body>: the left column can be a sliding drawer, which would trap a fixed dialog inside it. */}
+      {yieldOpen &&
+        createPortal(<UsageYieldDialog onClose={() => setYieldOpen(false)} onSaved={setYieldSettings} />, document.body)}
 
       {codex && (
         // Wraps under the name when the words do not fit beside it, instead of breaking mid-phrase.

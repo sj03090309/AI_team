@@ -45,6 +45,7 @@ import { recordUsage } from '../wallet/index.js';
 import { getWorkspaceSettings } from '../db/workspace-settings.js';
 import { appendFolderSettings, prepareFreshRun } from './folder-prep.js';
 import { maybeCaptureRunScreen } from './capture.js';
+import { usageGateBeforeStage } from '../scheduler/usage-gate.js';
 
 // Re-exported so callers that import these from pipeline.ts keep working.
 export { publishRun, runChangedFiles } from './publish.js';
@@ -363,6 +364,17 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     if (tier !== resolved.tier) {
       console.log(`[pipeline] stage "${stageDef.stage}" model: ${resolved.tier} -> ${tier} (workload policy)`);
     }
+
+    // M59: leave the owner their share / no big build into the window's end — see scheduler/usage-gate.ts.
+    const usageHold = await usageGateBeforeStage({
+      runId,
+      engine,
+      stage: stageDef.stage,
+      tier,
+      implementation: CODE_ARTIFACTS.has(stageDef.produces),
+      emit,
+    });
+    if (usageHold) return usageHold;
 
     emit({
       type: 'stage-started',
