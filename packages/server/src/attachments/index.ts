@@ -1,6 +1,5 @@
-import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { copyFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import {
   IMAGE_MEDIA_TYPES,
   MAX_IMAGE_BYTES,
@@ -14,6 +13,8 @@ import {
 } from '@aiteam/shared';
 import { config } from '../config.js';
 import { getDb } from '../db/index.js';
+import { runGit } from '../git/exec.js';
+import { isInside, realOrResolved } from '../paths.js';
 
 /**
  * M59 사진 첨부 — where a task's pictures live and who gets to see them.
@@ -115,20 +116,6 @@ export function decodeImageUploads(
   return { ok: true, images };
 }
 
-/** True when `child` is `parent` or inside it. */
-function isInside(parent: string, child: string): boolean {
-  const rel = relative(parent, child);
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
-}
-
-function realOrResolved(path: string): string {
-  try {
-    return realpathSync(path);
-  } catch {
-    return resolve(path);
-  }
-}
-
 /**
  * Refuses pictures when the server's attachment folder would sit inside the
  * task's repository where git would pick it up — the one setup (DB_PATH
@@ -142,7 +129,7 @@ export function attachmentsLandInRepo(workspacePath: string): boolean {
   if (!isInside(workspace, root)) return false;
   try {
     // Exit 0 = ignored. Asked about a path that may not exist yet, which git allows.
-    execFileSync('git', ['check-ignore', '-q', join(root, 'probe.png')], { cwd: workspace, stdio: 'ignore' });
+    runGit(workspace, ['check-ignore', '-q', join(root, 'probe.png')], { stderr: 'ignore' });
     return false;
   } catch {
     return true;

@@ -1,5 +1,5 @@
-import { execFileSync } from 'node:child_process';
 import { getGithubToken } from '../config.js';
+import { runGit } from './exec.js';
 
 /**
  * Branch push + PR creation, run by the ORCHESTRATOR only.
@@ -17,10 +17,6 @@ import { getGithubToken } from '../config.js';
 
 const API = 'https://api.github.com';
 
-function git(cwd: string, args: string[]): string {
-  return execFileSync('git', args, { cwd, encoding: 'utf-8' }).trim();
-}
-
 export interface RepoRef {
   owner: string;
   repo: string;
@@ -29,7 +25,7 @@ export interface RepoRef {
 /** Parses `origin` into owner/repo, or null when there's no GitHub remote. */
 export function parseOrigin(cwd: string): RepoRef | null {
   try {
-    const url = git(cwd, ['remote', 'get-url', 'origin']);
+    const url = runGit(cwd, ['remote', 'get-url', 'origin']);
     const m = /github\.com[:/]([^/]+)\/(.+?)(?:\.git)?$/.exec(url);
     return m ? { owner: m[1], repo: m[2] } : null;
   } catch {
@@ -85,7 +81,7 @@ export function pushBranch(
   const authUrl = `https://x-access-token:${token}@github.com/${ref.owner}/${ref.repo}.git`;
   // `<commit>:refs/heads/<branch>` pushes without switching branches locally —
   // the workspace stays exactly as the agents left it.
-  git(cwd, ['push', '--force-with-lease', authUrl, `${commit}:refs/heads/${branch}`]);
+  runGit(cwd, ['push', '--force-with-lease', authUrl, `${commit}:refs/heads/${branch}`]);
 }
 
 /**

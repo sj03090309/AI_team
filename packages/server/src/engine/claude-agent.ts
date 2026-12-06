@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import {
@@ -13,6 +13,7 @@ import {
 import { isCancelled, registerSession, unregisterSession } from './cancellation.js';
 import { DEFAULT_TASK_ENGINE, detectImageType, type SteerNote, type TaskEngine, type WsEvent } from '@aiteam/shared';
 import type { StageImage } from '../attachments/index.js';
+import { samePath } from '../paths.js';
 import { looksLikeSecretPath } from '../security/secret-paths.js';
 import { recordActivity, recordToolUse, type ActivityContext } from './activity.js';
 import {
@@ -979,18 +980,6 @@ const SDK_DEPS: ClaudeStageDeps = {
   sessionCwd: async (sessionId, cwd) => (await getSessionInfo(sessionId, { dir: cwd }))?.cwd ?? null,
 };
 
-/** Same folder, however it was spelled (macOS /tmp vs /private/tmp). */
-function sameDir(a: string, b: string): boolean {
-  const real = (p: string) => {
-    try {
-      return realpathSync(p);
-    } catch {
-      return resolve(p);
-    }
-  };
-  return real(a) === real(b);
-}
-
 /**
  * Whether an interrupted stage's session can be continued (M60): it is still
  * saved, and it ran in this very folder. A task that moved into its own
@@ -1000,7 +989,8 @@ function sameDir(a: string, b: string): boolean {
 async function canResumeSession(deps: ClaudeStageDeps, sessionId: string, cwd: string): Promise<boolean> {
   try {
     const ran = await (deps.sessionCwd ?? SDK_DEPS.sessionCwd!)(sessionId, cwd);
-    return ran !== null && sameDir(ran, cwd);
+    // Same folder, however it was spelled (macOS /tmp vs /private/tmp).
+    return ran !== null && samePath(ran, cwd);
   } catch (err) {
     console.warn(`[engine] 멈췄던 대화를 찾지 못했어요 (${err instanceof Error ? err.message : String(err)})`);
     return false;

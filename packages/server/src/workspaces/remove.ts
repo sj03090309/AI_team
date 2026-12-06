@@ -1,16 +1,13 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runGit } from '../git/exec.js';
+import { isInside } from '../paths.js';
 
 /** This repo's own root — the runner must never be able to delete itself. */
 const SELF_ROOT = resolve(join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..'));
-
-function isInside(parent: string, child: string): boolean {
-  const rel = relative(parent, child);
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
-}
 
 /**
  * Refuses any path whose deletion would be catastrophic rather than merely
@@ -62,11 +59,7 @@ export function moveToTrash(workspacePath: string): void {
  */
 export function githubUrlOf(workspacePath: string): string | null {
   try {
-    const remote = execFileSync('git', ['remote', 'get-url', 'origin'], {
-      cwd: workspacePath,
-      encoding: 'utf-8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim();
+    const remote = runGit(workspacePath, ['remote', 'get-url', 'origin'], { stderr: 'ignore' });
     const match = /github\.com[:/]([^/]+)\/(.+?)(?:\.git)?$/.exec(remote);
     return match ? `https://github.com/${match[1]}/${match[2]}` : null;
   } catch {
