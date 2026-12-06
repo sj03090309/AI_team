@@ -42,7 +42,7 @@ import {
   gitHeadSha,
 } from './workspace-git.js';
 import { buildDifficultyPreset, type MissionPreset, type StageDefinition } from '../presets/feature-dev.js';
-import { assessWorkload, enforceModelPolicy, resolveModel } from '../router/index.js';
+import { assessWorkload, enforceModelPolicy, resolveModel, WORKLOAD_UPGRADED_ARTIFACTS } from '../router/index.js';
 import { renderPrinciplesForPrompt } from '../owner/profile.js';
 import { addLessons, extractLessons, renderLessonsForPrompt } from '../owner/lessons.js';
 import { renderTrendsForPrompt } from '../owner/trends.js';
@@ -441,12 +441,12 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
       config.models,
     );
 
-    // 작업양에 맞는 자동 선택: implementation stages (the ones that write
-    // code) get Opus when the task is architecture-sized, Sonnet otherwise.
-    // Verification/planning stages always stay on Sonnet — reviewing heavy
-    // work is much cheaper than producing it.
+    // 작업양에 맞는 자동 선택: the first implementation pass gets Opus when
+    // the task is architecture-sized, Sonnet otherwise. Verification/planning
+    // stages and the fix passes (rework, test-fix) always stay on Sonnet —
+    // reviewing or patching heavy work is much cheaper than producing it (M60).
     let chosenTier = resolved.tier;
-    if (CODE_ARTIFACTS.has(stageDef.produces)) {
+    if (WORKLOAD_UPGRADED_ARTIFACTS.has(stageDef.produces)) {
       const spec = artifactsByType.get('plan');
       const specChars = ((spec?.payload as { summary?: string } | null)?.summary ?? '').length;
       if (assessWorkload(params.request ?? task, specChars) === 'heavy') chosenTier = 'opus';

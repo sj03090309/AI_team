@@ -109,11 +109,16 @@ const HEAVY_HINT =
  *
  * - architecture-level keywords -> heavy
  * - a long task prompt (lots of requirements) -> heavy
- * - a long PM spec (the acceptance-criteria count in disguise) -> heavy
+ * - a very long PM spec -> heavy
  * - everything else -> light
  *
- * Only stages that WRITE code act on 'heavy' (see pipeline) — verification
- * and planning stay on Sonnet, where they're already strong.
+ * Only the first implementation pass acts on 'heavy' (see
+ * WORKLOAD_UPGRADED_ARTIFACTS) — verification, planning and the fix passes
+ * stay on Sonnet, where they're already strong.
+ *
+ * The spec line used to be 2800 characters (M60). An ordinary PM spec runs
+ * 3.5k–6k, so nearly every planned run went to Opus on the spec alone — Opus
+ * was 46% of the ledger. Only a spec far past the usual size counts now.
  *
  * `taskPrompt` must be the owner's own request (M59) — for a follow-up, the
  * new words only. The context a follow-up carries (earlier request, file
@@ -124,9 +129,19 @@ const HEAVY_HINT =
 export function assessWorkload(taskPrompt: string, specChars = 0): Workload {
   if (HEAVY_HINT.test(stripCodeRefs(taskPrompt))) return 'heavy';
   if (taskPrompt.length > 600) return 'heavy';
-  if (specChars > 2800) return 'heavy';
+  if (specChars > HEAVY_SPEC_CHARS) return 'heavy';
   return 'light';
 }
+
+/** A PM spec longer than this alone makes the task heavy (M60: was 2800). */
+export const HEAVY_SPEC_CHARS = 8000;
+
+/**
+ * The stages a heavy workload moves to Opus (M60): the first implementation
+ * pass only. A rework or test-fix pass fixes named findings in code that
+ * already exists — Sonnet's job, however big the task was.
+ */
+export const WORKLOAD_UPGRADED_ARTIFACTS: ReadonlySet<string> = new Set(['diff', 'ui-diff']);
 
 /** Steps a tier down one level (opus -> sonnet -> haiku). Returns null if already at the lowest tier. */
 export function downgradeTier(tier: ModelTier): ModelTier | null {
