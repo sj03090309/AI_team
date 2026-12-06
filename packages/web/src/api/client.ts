@@ -3,6 +3,9 @@ import type {
   Artifact,
   ArtifactType,
   Forecast,
+  LocalMergePreview,
+  LocalMergeResult,
+  LocalSyncOutcome,
   OwnerQuestion,
   PhoneNotifyInfo,
   PhoneNotifySettings,
@@ -545,12 +548,53 @@ export async function deleteWorkspace(taskId: string, confirm: string): Promise<
 
 // --- GitHub PR: 자동 생성된 PR을 한 번에 머지 ---
 
-/** POST /api/runs/:id/merge — PR 머지 (원클릭 "반영하기"). 머지 커밋 우선, 저장소가 막으면 다른 방식. */
-export async function mergeRunPr(runId: string): Promise<void> {
+/**
+ * POST /api/runs/:id/merge — PR 머지 (원클릭 "반영하기"). 머지 커밋 우선, 저장소가 막으면 다른 방식.
+ * `localSync` (M59-E): whether the owner's own folder was brought up to date afterwards.
+ */
+export async function mergeRunPr(runId: string): Promise<{ localSync: LocalSyncOutcome | null }> {
   const res = await fetch(`${API_BASE}/runs/${runId}/merge`, { method: 'POST' });
   if (!res.ok) {
     throw new Error(await parseErrorMessage(res, `머지 실패 (HTTP ${res.status})`));
   }
+  const body = (await parseJsonSafe(res)) as { localSync?: LocalSyncOutcome } | undefined;
+  return { localSync: body?.localSync ?? null };
+}
+
+// --- M59-E: 내 폴더에 반영 — a separate workspace's result into the owner's folder, no GitHub ---
+
+/** GET /api/tasks/:id/local-merge — what pressing 내 폴더에 반영 would do, before it is done. */
+export async function getLocalMergePreview(taskId: string): Promise<LocalMergePreview> {
+  const res = await fetch(`${API_BASE}/tasks/${taskId}/local-merge`);
+  if (!res.ok) throw new Error(await parseErrorMessage(res, `반영할 내용을 확인하지 못했어요 (HTTP ${res.status})`));
+  return (await res.json()) as LocalMergePreview;
+}
+
+type LocalMergeRefusal = Extract<LocalMergeResult, { ok: false }>;
+export type LocalMergeDone = Extract<LocalMergeResult, { ok: true }>;
+
+/** A refused 내 폴더에 반영, with the files that were in the way (conflicts or unsaved changes). */
+export class LocalMergeError extends Error {
+  readonly reason: LocalMergeRefusal['reason'] | null;
+  readonly conflictFiles: string[];
+  readonly dirtyFiles: string[];
+  constructor(message: string, body: Partial<LocalMergeRefusal> | undefined) {
+    super(message);
+    this.name = 'LocalMergeError';
+    this.reason = body?.reason ?? null;
+    this.conflictFiles = body?.conflictFiles ?? [];
+    this.dirtyFiles = body?.dirtyFiles ?? [];
+  }
+}
+
+/** POST /api/tasks/:id/local-merge — throws LocalMergeError when the folder or git said no. */
+export async function mergeTaskLocally(taskId: string): Promise<LocalMergeDone> {
+  const res = await fetch(`${API_BASE}/tasks/${taskId}/local-merge`, { method: 'POST' });
+  const body = (await parseJsonSafe(res)) as (Partial<LocalMergeRefusal> & { error?: string }) | undefined;
+  if (!res.ok) {
+    throw new LocalMergeError(body?.message ?? body?.error ?? `반영하지 못했어요 (HTTP ${res.status})`, body);
+  }
+  return body as unknown as LocalMergeDone;
 }
 
 // --- M55: activity, steering, forecast, stages, plan approval, rollback ---

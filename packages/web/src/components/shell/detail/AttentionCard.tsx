@@ -17,6 +17,7 @@ export function AttentionCard({
   kind,
   reason,
   pr,
+  local = false,
   ctl,
   decision,
   planReady,
@@ -27,6 +28,8 @@ export function AttentionCard({
   /** Why it stopped, already in plain Korean; may be empty. */
   reason: string;
   pr: PrInfo | null;
+  /** M59-E: a 'merge' with no PR — the result goes straight into the owner's folder. */
+  local?: boolean;
   ctl: TaskActionsController;
   decision: PlanDecision;
   /** False while the plan is still being fetched — approving unseen is not offered. */
@@ -53,14 +56,16 @@ export function AttentionCard({
           내 차례
         </p>
         <h2 className="text-[17px] font-bold leading-snug" style={{ color: 'var(--warn-text)' }}>
-          {TITLE[kind]}
+          {kind === 'merge' && local ? LOCAL_TITLE : TITLE[kind]}
         </h2>
         {(kind === 'failed' || kind === 'review') && reason && (
           <p className="line-clamp-4 max-w-[960px] break-words text-[14px] font-medium leading-relaxed" title={reason}>
             {reason}
           </p>
         )}
-        <p className="max-w-[960px] break-words text-[14px] leading-relaxed">{GUIDANCE[kind]}</p>
+        <p className="max-w-[960px] break-words text-[14px] leading-relaxed">
+          {kind === 'merge' && local ? LOCAL_GUIDANCE : GUIDANCE[kind]}
+        </p>
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -98,7 +103,16 @@ export function AttentionCard({
           </>
         )}
 
-        {kind === 'merge' && (
+        {kind === 'merge' && local && (
+          <>
+            <button type="button" className="btn-ghost min-h-[40px]" style={WARM_GHOST} onClick={onShowCode}>
+              바뀐 코드 보기
+            </button>
+            <ActionButton action="mergeLocal" ctl={ctl} look="primary" />
+          </>
+        )}
+
+        {kind === 'merge' && !local && (
           <>
             {pr?.url && (
               <a
@@ -146,6 +160,11 @@ const TITLE: Record<BannerKind, string> = {
   review: '다 됐어요. 바뀐 코드를 확인해 주세요',
   merge: '확인용 변경이 올라가 있어요',
 };
+
+/** M59-E: finished in a separate workspace, and there is no PR — the folder is still as it was. */
+const LOCAL_TITLE = '내 폴더에 반영할 차례예요';
+const LOCAL_GUIDANCE =
+  '따로 작업 공간에서 끝냈어요. 아직 내 폴더에는 안 들어갔어요. 바뀐 코드를 보고 괜찮으면 ‘내 폴더에 반영’을 누르세요. 누르면 어느 폴더·가지에 어떤 파일이 들어가는지 먼저 보여 줘요.';
 
 const GUIDANCE: Record<BannerKind, string> = {
   plan: '기획자가 만들 내용을 정리했어요. 아직 코드는 한 줄도 쓰지 않았어요. 괜찮으면 승인하고, 아니면 고칠 점을 적어서 계획부터 다시 세우게 하세요.',

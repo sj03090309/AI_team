@@ -278,7 +278,7 @@ function readiness(task: Task): Readiness | ReadinessError {
       ...base,
       blocked: {
         reason: 'dirty',
-        message: `내 폴더에 저장(커밋)하지 않은 변경이 ${dirty.length}개 있어서 시작하지 않았어요. 그 변경을 커밋하거나 정리한 뒤에 다시 눌러 주세요. 내 변경은 그대로 뒀어요.`,
+        message: `내 폴더에 저장(커밋)하지 않은 변경이 ${dirty.length}개 있어서 지금은 합치지 않아요. 그 변경을 커밋하거나 정리한 뒤에 다시 눌러 주세요. 내 변경은 건드리지 않아요.`,
         dirtyFiles: dirty.slice(0, DIRTY_LIST_LIMIT),
       },
     };

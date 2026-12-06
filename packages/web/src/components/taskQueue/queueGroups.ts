@@ -1,4 +1,4 @@
-import { reasonForDisplay, type Task } from '@aiteam/shared';
+import { awaitsLocalMerge, continuedOnBranch, needsLanding, reasonForDisplay, type Task } from '@aiteam/shared';
 import type { RunBrief } from '../../api/client';
 import { roleKo, withParticle } from '../../agents';
 
@@ -186,7 +186,8 @@ export function classifyAll(tasks: readonly Task[], ctx: QueueContext): QueueRow
   const rows = tasks.map((task): QueueRow => {
     const run = runOf(task);
     const reason = reasonForDisplay(run?.lastPauseReason) || null;
-    const needsMerge = task.status === 'completed' && run?.prNumber != null && run.prMergedAt == null;
+    // A PR to merge, or (M59-E) a separate workspace's result still outside the owner's folder.
+    const needsMerge = needsLanding(task, run, tasks);
     // A running task whose teammate asked the owner something is the owner's turn while the question is open.
     const asking = task.status === 'running' && task.runId !== null && (ctx.askingRunIds?.has(task.runId) ?? false);
     const group = asking ? 'mine' : groupOf(task, needsMerge);
@@ -266,12 +267,15 @@ export function classifyAll(tasks: readonly Task[], ctx: QueueContext): QueueRow
         return row('queued', '·', 'muted', `대기 ${rank.get(task.id) ?? 1}번`, null);
       }
       case 'completed':
+        if (needsMerge && awaitsLocalMerge(task, run, tasks)) {
+          return row('merge', '↓', 'ok', '반영하면 끝', LOCAL_MERGE_NOTE);
+        }
         if (needsMerge) {
           return row('merge', '↑', 'ok', '올리면 끝', '확인용 변경이 올라가 있어요. 이대로 반영하면 일이 끝나요.');
         }
-        return run?.prMergedAt
-          ? row('merged', '✓', 'muted', '반영됨', null)
-          : row('done', '✓', 'muted', '끝', null);
+        if (run?.prMergedAt) return row('merged', '✓', 'muted', '반영됨', null);
+        // Its branch went on in a later task; that one's 내 폴더에 반영 brings this in too.
+        return row('done', '✓', 'muted', '끝', continuedOnBranch(task, tasks) ? CARRIED_NOTE : null);
       case 'cancelled':
         return row('cancelled', '−', 'muted', '취소함', reason);
     }
@@ -279,6 +283,11 @@ export function classifyAll(tasks: readonly Task[], ctx: QueueContext): QueueRow
 
   return rows;
 }
+
+/** M59-E: finished in its own workspace, the owner's folder still as it was. */
+export const LOCAL_MERGE_NOTE = '따로 작업 공간에서 끝냈어요. ‘내 폴더에 반영’을 눌러야 내 폴더에 들어와요.';
+/** M59-E: the later task on the same branch carries this one's result in. */
+export const CARRIED_NOTE = '이어서 시킨 작업을 반영하면 이 결과도 함께 들어와요.';
 
 /** One group as the list draws it. */
 export interface GroupView {

@@ -1,6 +1,15 @@
-import type { Run, StageRecord, Task } from '@aiteam/shared';
+import {
+  awaitsLocalMerge,
+  continuedOnBranch,
+  type LocalMergePreview,
+  type LocalMergeResult,
+  type LocalSyncOutcome,
+  type Run,
+  type StageRecord,
+  type Task,
+} from '@aiteam/shared';
 import { jobKo, roleKo } from '../../../agents';
-import { formatDuration, stageView } from '../../journey/journeyModel';
+import { folderName, formatDuration, stageView } from '../../journey/journeyModel';
 import { CANCELLABLE, RETRYABLE, STOPPED, URGENT_PRIORITY } from '../../taskQueue/taskQueueModel';
 
 /**
@@ -39,6 +48,127 @@ export function prOf(brief: PrFields | undefined, run: PrFields | undefined): Pr
 /** A PR that exists and nobody has landed yet — the "이대로 반영하기" case. */
 export function hasOpenPr(pr: PrInfo | null): boolean {
   return pr !== null && pr.number !== null && pr.mergedAt === null;
+}
+
+// --- the separate workspace's result (M59-E) -----------------------------------
+
+type LandingTask = Pick<Task, 'id' | 'status' | 'workspacePath' | 'position'> &
+  Partial<Pick<Task, 'workBranch' | 'isolated' | 'isolatedReason'>>;
+type LandingRun = Pick<Run, 'prNumber' | 'prMergedAt'>;
+
+/** Where a task's result stands against the owner's own folder. */
+export interface LandingView {
+  /** Finished in its own workspace, no PR, still outside the folder — 내 폴더에 반영 is the way in. */
+  localPending: boolean;
+  /** A later task on the same branch carries this one's result in when that one lands. */
+  carried: boolean;
+  /** Brought into the folder here, without a PR. */
+  landedLocally: boolean;
+}
+
+export function landingView(
+  task: LandingTask,
+  run: LandingRun | undefined,
+  tasks: readonly LandingTask[],
+): LandingView {
+  const merged = Boolean(run?.prMergedAt);
+  return {
+    localPending: awaitsLocalMerge(task, run, tasks),
+    carried: !merged && task.status === 'completed' && continuedOnBranch(task, tasks),
+    landedLocally: merged && run?.prNumber == null && Boolean(task.workBranch),
+  };
+}
+
+export interface MergeFact {
+  label: string;
+  value: string;
+  /** The full text when `value` is shortened (the folder's whole path). */
+  title?: string;
+}
+
+/** The lines of the 내 폴더에 반영 confirmation: where to, from where, how much. */
+export function localMergeFacts(p: LocalMergePreview): MergeFact[] {
+  const facts: MergeFact[] = [
+    { label: '내 폴더', value: folderName(p.folder), title: p.folder },
+    { label: '들어갈 가지', value: p.targetBranch ? `「${p.targetBranch}」` : '가지가 없어요 (특정 커밋에 있어요)' },
+    { label: '가져올 가지', value: `「${p.sourceBranch}」` },
+  ];
+  if (!p.alreadyMerged) {
+    facts.push({
+      label: '바뀌는 파일',
+      value: p.commitCount > 0 ? `${p.fileCount}개 · 커밋 ${p.commitCount}개` : `${p.fileCount}개`,
+    });
+  }
+  return facts;
+}
+
+/** The confirm button's words: an already-merged result is only marked. */
+export function localMergeButton(p: Pick<LocalMergePreview, 'alreadyMerged'>): string {
+  return p.alreadyMerged ? '반영한 걸로 표시' : '반영하기';
+}
+
+/** What the header says after 내 폴더에 반영 went through. */
+export function localMergeNotice(result: Extract<LocalMergeResult, { ok: true }>): string {
+  if (result.alreadyMerged) return '이미 내 폴더에 들어와 있었어요. 반영한 걸로 표시했어요.';
+  const files = result.fileCount > 0 ? ` · 파일 ${result.fileCount}개` : '';
+  const earlier = result.landedTaskIds.length - 1;
+  const along = earlier > 0 ? ` 앞에서 이어 온 작업 ${earlier}개도 함께 들어왔어요.` : '';
+  return `내 폴더(「${result.targetBranch}」)에 반영했어요${files}.${along}`;
+}
+
+/** What the header says after a PR merge — and whether the owner's folder came along (M59-E). */
+export function prMergeNotice(localSync: LocalSyncOutcome | null): string {
+  return localSync?.message ? `반영했어요. ${localSync.message}` : '반영했어요.';
+}
+
+/** Hover text of the 따로 작업 공간 chip: why this task is in one. */
+export function isolatedChipTitle(reason: Task['isolatedReason']): string {
+  switch (reason) {
+    case 'dirty-folder':
+      return '폴더에 저장 안 된 변경이 있어서, 그걸 건드리지 않도록 따로 떼어 둔 작업 공간에서 일해요.';
+    case 'parent':
+      return '아직 반영 전인 앞 작업에 이어서, 그 작업 공간에서 일해요.';
+    default:
+      return '내 폴더를 건드리지 않도록 따로 떼어 둔 작업 공간에서 일해요. 같은 폴더의 다른 작업과 동시에 할 수도 있어요.';
+  }
+}
+
+const GOING: ReadonlySet<Task['status']> = new Set(['pending', 'running', 'paused']);
+
+/**
+ * The line under the header of a task in its own workspace: why it went there
+ * when the owner did not ask (the folder had unsaved changes; it continues
+ * unmerged work), and — until it has landed — that the folder is still as it
+ * was. Null for a task in the folder itself, or when the 내 차례 card already
+ * says it.
+ */
+export function isolationNote(task: LandingTask, landing: LandingView, pr: PrInfo | null): string | null {
+  if (!task.isolated) return null;
+  const going = GOING.has(task.status);
+  const why =
+    task.isolatedReason === 'dirty-folder'
+      ? going
+        ? '폴더에 저장 안 된 변경이 있어서, 건드리지 않게 따로 작업 공간에서 해요.'
+        : '폴더에 저장 안 된 변경이 있어서, 건드리지 않게 따로 작업 공간에서 했어요.'
+      : task.isolatedReason === 'parent'
+        ? going
+          ? '아직 반영 전인 앞 작업에 이어서, 같은 작업 공간에서 해요.'
+          : '반영 전이던 앞 작업에 이어서, 같은 작업 공간에서 했어요.'
+        : null;
+  const landed = landing.landedLocally || Boolean(pr?.mergedAt);
+  const after = landed
+    ? null
+    : landing.carried
+      ? '이어서 시킨 작업을 반영하면 이 결과도 함께 들어와요.'
+      : going
+        ? '결과는 끝난 뒤 ‘내 폴더에 반영’을 눌러야 내 폴더에 들어와요.'
+        : task.status === 'needs-review'
+          ? '받아들인 뒤 반영해야 내 폴더에 들어와요.'
+          : task.status === 'failed' || task.status === 'cancelled'
+            ? '내 폴더는 그대로예요.'
+            : null; // completed and waiting: the 내 차례 card says what to do
+  const text = [why, after].filter(Boolean).join(' ');
+  return text || null;
 }
 
 // --- tabs -------------------------------------------------------------------
@@ -111,14 +241,15 @@ export function resolveTab(tabs: readonly DetailTab[], selected: DetailTab): Det
 export type BannerKind = 'plan' | 'failed' | 'review' | 'merge';
 
 /**
- * The owner's pending decision on this task, most blocking first. `hasOpenPr`:
- * the run opened a PR that nobody has landed yet.
+ * The owner's pending decision on this task, most blocking first. `toLand`:
+ * the result still has to be let in — a PR nobody has merged yet, or (M59-E)
+ * a separate workspace's result waiting for 내 폴더에 반영.
  */
-export function bannerFor(task: Pick<Task, 'status' | 'holdReason'>, hasOpenPr: boolean): BannerKind | null {
+export function bannerFor(task: Pick<Task, 'status' | 'holdReason'>, toLand: boolean): BannerKind | null {
   if (isWaitingForPlan(task)) return 'plan';
   if (task.status === 'failed') return 'failed';
   if (task.status === 'needs-review') return 'review';
-  if (task.status === 'completed' && hasOpenPr) return 'merge';
+  if (task.status === 'completed' && toLand) return 'merge';
   return null;
 }
 
@@ -140,6 +271,7 @@ export type TaskAction =
   | 'retry'
   | 'accept'
   | 'merge'
+  | 'mergeLocal'
   | 'bump'
   | 'edit'
   | 'removeFromList'
@@ -152,12 +284,12 @@ export interface ActionPlan {
   more: TaskAction[];
 }
 
-/** Which action the 내 차례 card carries itself, so the header does not repeat it. */
-const CARRIED_BY_BANNER: Record<BannerKind, TaskAction | null> = {
-  plan: null,
-  failed: 'retry',
-  review: 'accept',
-  merge: 'merge',
+/** Which actions the 내 차례 card carries itself, so the header does not repeat them. */
+const CARRIED_BY_BANNER: Record<BannerKind, readonly TaskAction[]> = {
+  plan: [],
+  failed: ['retry'],
+  review: ['accept'],
+  merge: ['merge', 'mergeLocal'],
 };
 
 /**
@@ -171,12 +303,14 @@ const CARRIED_BY_BANNER: Record<BannerKind, TaskAction | null> = {
  */
 export function taskActions(
   task: Pick<Task, 'status' | 'priority' | 'holdReason'>,
-  opts: { hasOpenPr: boolean; banner: BannerKind | null },
+  opts: { hasOpenPr: boolean; banner: BannerKind | null; localMerge?: boolean },
 ): ActionPlan {
   const { status } = task;
   const applicable = new Set<TaskAction>();
   if (status === 'needs-review') applicable.add('accept');
   if (opts.hasOpenPr) applicable.add('merge');
+  // M59-E: no PR to merge — the result goes straight into the owner's folder.
+  else if (opts.localMerge && status === 'completed') applicable.add('mergeLocal');
   if (RETRYABLE.has(status)) applicable.add('retry');
   if (CANCELLABLE.has(status)) applicable.add('cancel');
   if (status === 'pending' && task.priority < URGENT_PRIORITY) applicable.add('bump');
@@ -191,14 +325,16 @@ export function taskActions(
         ? ['retry']
         : opts.hasOpenPr
           ? ['merge']
-          : CANCELLABLE.has(status)
+          : applicable.has('mergeLocal')
+            ? ['mergeLocal']
+            : CANCELLABLE.has(status)
             ? ['cancel']
             : [];
 
-  const carried = opts.banner ? CARRIED_BY_BANNER[opts.banner] : null;
-  const visible = wanted.filter((a) => applicable.has(a) && a !== carried);
+  const carried: readonly TaskAction[] = opts.banner ? CARRIED_BY_BANNER[opts.banner] : [];
+  const visible = wanted.filter((a) => applicable.has(a) && !carried.includes(a));
   const order: TaskAction[] = ['edit', 'bump', 'retry', 'cancel', 'removeFromList', 'deleteWorkspace'];
-  const more = order.filter((a) => applicable.has(a) && !visible.includes(a) && a !== carried);
+  const more = order.filter((a) => applicable.has(a) && !visible.includes(a) && !carried.includes(a));
   return { visible, more };
 }
 

@@ -9,6 +9,8 @@ import {
   type WorkspaceSettingsFields,
   type WorkspaceSettingsView,
   type Forecast,
+  type LocalMergePreview,
+  type LocalMergeResult,
   type QuotaState,
   type RollbackResult,
   type SteerNote,
@@ -277,6 +279,38 @@ const deleteInfo: Handler = ({ state, params }) => {
     githubUrl: null,
   };
   return ok(body);
+};
+
+/**
+ * 내 폴더에 반영 (M59-E). The demo has no real folder or git, so it says so
+ * instead of pretending to merge — the dialog still opens and reads right.
+ */
+const DEMO_NO_FOLDER = '체험판에는 진짜 폴더가 없어서 내 폴더에 반영해 볼 수는 없어요.';
+
+const localMergePreview: Handler = ({ state, params }) => {
+  const task = taskById(state, params[0]);
+  if (!task) return notFoundTask(params[0]);
+  const body: LocalMergePreview = {
+    taskId: task.id,
+    folder: task.workspacePath,
+    targetBranch: 'main',
+    sourceBranch: task.workBranch ?? `aiteam/${task.id}`,
+    files: [],
+    fileCount: 0,
+    commitCount: 0,
+    includes: [],
+    alreadyMerged: false,
+    blockedReason: DEMO_NO_FOLDER,
+    dirtyFiles: [],
+  };
+  return ok(body);
+};
+
+const localMerge: Handler = ({ state, params }) => {
+  const task = taskById(state, params[0]);
+  if (!task) return notFoundTask(params[0]);
+  const body: LocalMergeResult = { ok: false, reason: 'not-ready', message: DEMO_NO_FOLDER };
+  return { status: 409, body: { ...body, error: DEMO_NO_FOLDER } };
 };
 
 // --- one run -----------------------------------------------------------------
@@ -814,6 +848,8 @@ const routes: Array<[string, RegExp, Handler]> = [
   ['POST', new RegExp(`^/tasks/${ID}/revise-plan$`), revisePlan],
   ['GET', new RegExp(`^/tasks/${ID}/delete-info$`), deleteInfo],
   ['POST', new RegExp(`^/tasks/${ID}/delete-workspace$`), deleteWorkspace],
+  ['GET', new RegExp(`^/tasks/${ID}/local-merge$`), localMergePreview],
+  ['POST', new RegExp(`^/tasks/${ID}/local-merge$`), localMerge],
   ['POST', /^\/tasks\/precheck$/, precheck],
   ['GET', /^\/workspaces$/, workspaces],
   ['GET', /^\/quota$/, quota],

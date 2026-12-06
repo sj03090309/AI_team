@@ -17,6 +17,7 @@ import { WorkspacePicker } from './WorkspacePicker';
 import {
   engineSubmitBlock,
   planHint,
+  ISOLATED_BY_DEFAULT,
   precheckKey,
   rememberWorkspace,
   splitPromptLines,
@@ -105,8 +106,13 @@ export function TaskComposer({
   const [urgent, setUrgent] = useState(false);
   /** ④ Stop after the plan and wait for the owner's OK (M55). */
   const [planFirst, setPlanFirst] = useState(false);
-  /** ① Run in its own workspace beside other work in the same repository (M55). */
-  const [isolated, setIsolated] = useState(false);
+  /**
+   * ① Run in its own workspace beside other work in the same repository (M55).
+   * On by default (M59-E): the owner's folder stays untouched until 내 폴더에 반영.
+   * Always sent as a plain true/false — the server's own default stays off for
+   * callers that never ask (API compatibility).
+   */
+  const [isolated, setIsolated] = useState(ISOLATED_BY_DEFAULT);
   /** 혼자 빠르게 — one engineer, nothing else (M59). */
   const [solo, setSolo] = useState(false);
   /** "한 줄에 하나씩" — split the text into one task per line (M15). */
@@ -218,7 +224,7 @@ export function TaskComposer({
           workspacePath: workspacePath.trim(),
           engine,
           planFirst: planFirst || undefined,
-          isolated: isolated || undefined,
+          isolated,
           solo: checkInput.solo || undefined,
           repeat: rule.repeat,
           timeOfDay: rule.timeOfDay,
@@ -230,7 +236,7 @@ export function TaskComposer({
         setPrompt('');
         setUrgent(false);
         setPlanFirst(false);
-        setIsolated(false);
+        setIsolated(ISOLATED_BY_DEFAULT);
         setSolo(false);
         setSchedule({ ...schedule, when: 'now' });
         bumpSchedules();
@@ -251,7 +257,7 @@ export function TaskComposer({
           preset: effectivePreset || undefined,
           engine,
           planFirst: planFirst || undefined,
-          isolated: isolated || undefined,
+          isolated,
           solo: checkInput.solo || undefined,
         };
         const created = await createTasksBatch(batch);
@@ -260,7 +266,7 @@ export function TaskComposer({
         setPrompt('');
         setUrgent(false);
         setPlanFirst(false);
-        setIsolated(false);
+        setIsolated(ISOLATED_BY_DEFAULT);
         setSolo(false);
         await loadTasks();
         setDoneNote(`${created.length}개의 일을 줄마다 따로 맡겼어요. 왼쪽 목록에서 볼 수 있어요.`);
@@ -275,7 +281,7 @@ export function TaskComposer({
         priority: urgent ? URGENT_PRIORITY : undefined,
         engine,
         planFirst: planFirst || undefined,
-        isolated: isolated || undefined,
+        isolated,
         solo: checkInput.solo || undefined,
       });
       // Keep the folder selected — queueing several tasks against one project
