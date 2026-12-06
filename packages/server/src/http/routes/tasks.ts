@@ -7,6 +7,7 @@ import {
   taskStatusSchema,
   type ArtifactType,
   type DiffPayload,
+  type Task,
   type TaskEngine,
   type TaskStatus,
   type WsEvent,
@@ -128,6 +129,82 @@ const batchTaskBodySchema = z.object({
   isolated: z.boolean().optional(),
   planFirst: z.boolean().optional(),
 });
+
+/**
+ * True when the folder has a task queued after `parent` — follow-up context
+ * built from an older result would describe code that has since moved on.
+ */
+export function hasNewerTaskInFolder(parent: Task): boolean {
+  return listTasksByWorkspace(parent.workspacePath).some((task) => task.position > parent.position);
+}
+
+/**
+ * Queues a follow-up on top of `parent` — the 이어서 작업 path, also used by
+ * the owner's line-comment review (M56-②): the earlier request, its files and
+ * the last verdict are prepended; same folder, same engine, preset auto.
+ * Callers check the status, the newer-task guard and the folder first.
+ */
+export function queueFollowUpTask(parent: Task, request: string, title: string): Task {
+  const task = insertTask({
+    id: randomUUID(),
+    title,
+    prompt: buildFollowUpPrompt(parent, request),
+    preset: 'auto',
+    workspacePath: parent.workspacePath,
+    parentTaskId: parent.id,
+    // Continue on the same engine the earlier work was done with.
+    engine: parent.engine,
+  });
+
+  broadcast({
+    type: 'task-queued',
+    taskId: task.id,
+    title: task.title,
+    status: task.status,
+    createdAt: task.createdAt,
+  });
+  return task;
+}
+
+/**
+ * Marks a 봐주세요 task completed as it is and, when the folder has a GitHub
+ * origin, opens its PR — the body of POST /api/tasks/:id/accept (M46), also
+ * used when the owner reviews the code line by line (M56-②). The status flips
+ * before the first await, so a caller's synchronous checks stay atomic.
+ */
+export async function acceptAsIs(task: Task): Promise<{ prUrl: string | null; publishError: string | null }> {
+  const updated = updateTask(task.id, { status: 'completed' });
+  broadcast({ type: 'task-updated', taskId: task.id, status: 'completed', updatedAt: updated!.updatedAt });
+
+  let prUrl: string | null = null;
+  let publishError: string | null = null;
+  const run = task.runId ? getRun(task.runId) : undefined;
+  if (run && !run.prNumber && githubEnabled()) {
+    const artifacts = listArtifactsByRun(run.id);
+    // The newest code stage that actually changed something — an empty one
+    // would publish the folder's existing tip as a duplicate PR.
+    const code = [...artifacts]
+      .reverse()
+      .find((a) => CODE_ARTIFACT_TYPES.has(a.type) && ((a.payload as DiffPayload).filesChanged?.length ?? 0) > 0);
+    const review = [...artifacts].reverse().find((a) => a.type === 'review');
+    const commit = (code?.payload as DiffPayload | undefined)?.commitSha;
+    if (code && commit) {
+      try {
+        prUrl = await publishRun({
+          runId: run.id,
+          task: run.task,
+          workspacePath: task.workspacePath,
+          reviewText: (review?.payload as { summary?: string } | undefined)?.summary ?? '',
+          commit,
+          acceptedByOwner: true,
+        });
+      } catch (err) {
+        publishError = `받아들였지만 GitHub에 올리지는 못했어요: ${err instanceof Error ? err.message : String(err)}`;
+      }
+    }
+  }
+  return { prUrl, publishError };
+}
 
 export function registerTaskRoutes(app: FastifyInstance): void {
   // --- M7 task queue (pure CRUD — the scheduler drains it independently) ---
@@ -296,31 +373,14 @@ export function registerTaskRoutes(app: FastifyInstance): void {
     if (parent.status !== 'completed') {
       return reply.code(409).send({ error: '끝난 작업에서만 이어서 만들 수 있어요. 현재 작업이 끝난 뒤 다시 확인해 주세요.' });
     }
-    if (listTasksByWorkspace(parent.workspacePath).some((task) => task.position > parent.position)) {
+    if (hasNewerTaskInFolder(parent)) {
       return reply.code(409).send({ error: '이 폴더에 더 최근 작업이 있어요. 목록을 새로 확인하고 마지막으로 끝난 작업에서 이어서 만들어 주세요.' });
     }
 
     const workspaceError = validateWorkspacePath(parent.workspacePath);
     if (workspaceError) return reply.code(400).send({ error: workspaceError });
 
-    const task = insertTask({
-      id: randomUUID(),
-      title: parsed.data.title?.trim() || `${parent.title || '이전 작업'} — 이어서`,
-      prompt: buildFollowUpPrompt(parent, parsed.data.prompt),
-      preset: 'auto',
-      workspacePath: parent.workspacePath,
-      parentTaskId: parent.id,
-      // Continue on the same engine the earlier work was done with.
-      engine: parent.engine,
-    });
-
-    broadcast({
-      type: 'task-queued',
-      taskId: task.id,
-      title: task.title,
-      status: task.status,
-      createdAt: task.createdAt,
-    });
+    const task = queueFollowUpTask(parent, parsed.data.prompt, parsed.data.title?.trim() || `${parent.title || '이전 작업'} — 이어서`);
     return reply.code(201).send(task);
   });
 
@@ -472,36 +532,7 @@ export function registerTaskRoutes(app: FastifyInstance): void {
       return reply.code(400).send({ error: '팀장이 수정을 요구한 일(봐주세요)만 이대로 받아들일 수 있어요' });
     }
 
-    const updated = updateTask(id, { status: 'completed' });
-    broadcast({ type: 'task-updated', taskId: id, status: 'completed', updatedAt: updated!.updatedAt });
-
-    let prUrl: string | null = null;
-    let publishError: string | null = null;
-    const run = task.runId ? getRun(task.runId) : undefined;
-    if (run && !run.prNumber && githubEnabled()) {
-      const artifacts = listArtifactsByRun(run.id);
-      // The newest code stage that actually changed something — an empty one
-      // would publish the folder's existing tip as a duplicate PR.
-      const code = [...artifacts]
-        .reverse()
-        .find((a) => CODE_ARTIFACT_TYPES.has(a.type) && ((a.payload as DiffPayload).filesChanged?.length ?? 0) > 0);
-      const review = [...artifacts].reverse().find((a) => a.type === 'review');
-      const commit = (code?.payload as DiffPayload | undefined)?.commitSha;
-      if (code && commit) {
-        try {
-          prUrl = await publishRun({
-            runId: run.id,
-            task: run.task,
-            workspacePath: task.workspacePath,
-            reviewText: (review?.payload as { summary?: string } | undefined)?.summary ?? '',
-            commit,
-            acceptedByOwner: true,
-          });
-        } catch (err) {
-          publishError = `받아들였지만 GitHub에 올리지는 못했어요: ${err instanceof Error ? err.message : String(err)}`;
-        }
-      }
-    }
+    const { prUrl, publishError } = await acceptAsIs(task);
     return { accepted: true, prUrl, publishError };
   });
 

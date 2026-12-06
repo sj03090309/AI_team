@@ -3,6 +3,7 @@ import { registerAssistantRoutes } from './routes/assistant.js';
 import { registerBacklogRoutes } from './routes/backlog.js';
 import { registerForecastRoutes } from './routes/forecast.js';
 import { registerPlanApprovalRoutes } from './routes/plan-approval.js';
+import { registerReviewCommentRoutes } from './routes/review-comments.js';
 import { registerRunRoutes } from './routes/runs.js';
 import { registerStageRoutes } from './routes/stages.js';
 import { registerStatusRoutes } from './routes/status.js';
@@ -26,6 +27,7 @@ import { registerWorkspaceRoutes } from './routes/workspaces.js';
 export function registerHttpRoutes(app: FastifyInstance): void {
   registerRunRoutes(app);
   registerTaskRoutes(app);
+  registerReviewCommentRoutes(app);
   registerPlanApprovalRoutes(app);
   registerStageRoutes(app);
   registerWorkspaceRoutes(app);

@@ -4,6 +4,8 @@ import type {
   ArtifactType,
   Forecast,
   QuotaState,
+  ReviewCommentsRequest,
+  ReviewCommentsResponse,
   RollbackResult,
   Run,
   StageRecord,
@@ -487,6 +489,23 @@ export async function createFollowUp(taskId: string, prompt: string): Promise<Ta
     throw new Error(await parseErrorMessage(res, `Failed to create follow-up (HTTP ${res.status})`));
   }
   return (await res.json()) as Task;
+}
+
+/**
+ * POST /api/tasks/:id/review-comments — the owner's line comments on the
+ * run's changed code, handed back as a follow-up task (M56-②). A 봐주세요
+ * parent is marked completed on the way (`acceptedParent`).
+ */
+export async function sendReviewComments(taskId: string, input: ReviewCommentsRequest): Promise<ReviewCommentsResponse> {
+  const res = await fetch(`${API_BASE}/tasks/${taskId}/review-comments`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) {
+    throw new Error(await parseErrorMessage(res, `코멘트를 보내지 못했어요 (HTTP ${res.status})`));
+  }
+  return (await res.json()) as ReviewCommentsResponse;
 }
 
 /**

@@ -4,6 +4,7 @@ import { personaFor, roleKo } from '../agents';
 import { dayLabel, headline, whenLabel } from '../format';
 import { useRunStore } from '../store/runStore';
 import { AssistantPanel } from './AssistantPanel';
+import { DIFF_TONE_STYLE, rawLineTone } from './journey/reviewModel';
 import { Markdown } from './Markdown';
 
 type ChatItem =
@@ -372,35 +373,12 @@ function DiffView({ patch }: { patch: string }) {
       className="mt-2 max-h-56 overflow-auto p-2.5 text-[12px] leading-snug"
       style={{ borderRadius: 'var(--r-sm)', border: '1px solid var(--line)', background: 'var(--bg)' }}
     >
-      {shown.map((line, i) => {
-        const added = line.startsWith('+') && !line.startsWith('+++');
-        const removed = line.startsWith('-') && !line.startsWith('---');
-        const hunk = line.startsWith('@@');
-        const meta = line.startsWith('diff ') || line.startsWith('+++') || line.startsWith('---');
-        return (
-          <div
-            key={i}
-            style={{
-              color: added
-                ? 'var(--ok)'
-                : removed
-                  ? 'var(--danger)'
-                  : hunk
-                    ? 'var(--accent-hi)'
-                    : meta
-                      ? 'var(--text-4)'
-                      : 'var(--text-3)',
-              background: added
-                ? 'var(--ok-dim)'
-                : removed
-                  ? 'var(--danger-dim)'
-                  : undefined,
-            }}
-          >
-            {line || ' '}
-          </div>
-        );
-      })}
+      {/* Same colours as the journey's "바뀐 코드" review (journey/reviewModel). */}
+      {shown.map((line, i) => (
+        <div key={i} style={DIFF_TONE_STYLE[rawLineTone(line)]}>
+          {line || ' '}
+        </div>
+      ))}
       {lines.length > shown.length && (
         <div style={{ color: 'var(--text-4)' }}>… {lines.length - shown.length}줄 더 있어요</div>
       )}
