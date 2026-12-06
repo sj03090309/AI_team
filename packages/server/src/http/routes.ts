@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { registerAssistantRoutes } from './routes/assistant.js';
 import { registerBacklogRoutes } from './routes/backlog.js';
+import { registerCountsRoutes } from './routes/counts.js';
 import { registerForecastRoutes } from './routes/forecast.js';
 import { registerLocalMergeRoutes } from './routes/local-merge.js';
 import { registerPhoneNotifyRoutes } from './routes/phone-notify.js';
@@ -39,6 +40,7 @@ export function registerHttpRoutes(app: FastifyInstance): void {
   registerStageRoutes(app);
   registerWorkspaceRoutes(app);
   registerBacklogRoutes(app);
+  registerCountsRoutes(app);
   registerAssistantRoutes(app);
   registerStatusRoutes(app);
   registerForecastRoutes(app);
