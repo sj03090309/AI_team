@@ -14,7 +14,6 @@ import type { Options, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-a
 
 const dir = mkdtempSync(join(tmpdir(), 'aiteam-attach-engine-'));
 process.env.DB_PATH = join(dir, 'db.sqlite');
-process.env.AITEAM_PHONE_NOTIFY = '0';
 process.env.AITEAM_DESKTOP_NOTIFICATIONS = '0';
 process.env.AITEAM_ASK_OWNER = '0';
 delete process.env.AITEAM_TEST_FAKE_ENGINE;

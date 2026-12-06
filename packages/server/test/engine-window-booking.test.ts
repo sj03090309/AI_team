@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 /**
- * Background work (study, scout) runs on Claude even though new tasks default
+ * Background work (study) runs on Claude even though new tasks default
  * to Codex. Its spend must land in Claude's window — the one the scheduler
  * checks before starting it — not in the default (Codex) window.
  */

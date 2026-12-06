@@ -2,10 +2,8 @@ import type { ReactNode } from 'react';
 import type { ShellPage } from '../../../store/shellStore';
 import { Achievements } from '../../Achievements';
 import { Backlog } from '../../Backlog';
-import { PhoneNotify } from '../../PhoneNotify';
 import { TeamLearning } from '../../TeamLearning';
 import { TeamStudy } from '../../TeamStudy';
-import { Schedules } from '../../schedules/Schedules';
 import { OfficeDrawer } from '../../term/OfficeDrawer';
 import { useMoreCounts } from '../../term/useMoreCounts';
 import { PageFrame } from './PageFrame';
@@ -45,8 +43,6 @@ function ListPage({ page, count, children }: { page: InfoPageKey; count: number 
 function PageBody({ page }: { page: InfoPageKey }) {
   const counts = useMoreCounts();
   switch (page) {
-    case 'schedules':
-      return <Schedules embedded />;
     case 'backlog':
       return (
         <ListPage page={page} count={counts.backlog}>
@@ -67,8 +63,6 @@ function PageBody({ page }: { page: InfoPageKey }) {
       );
     case 'achievements':
       return <Achievements embedded />;
-    case 'phone':
-      return <PhoneNotify embedded />;
     case 'office':
       return <OfficeDrawer embedded />;
   }

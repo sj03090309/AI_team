@@ -115,15 +115,14 @@ export function RunCard({
   );
 }
 
-/** 기다리는 중: one line — the title, and on the right where it will run or that it was scheduled. */
+/** 기다리는 중: one line — the title, and on the right where it will run. */
 export function WaitLine({
   row,
   selected,
   folderLabel,
-  scheduled,
   onOpen,
-}: Omit<RowProps, 'now'> & { scheduled: boolean }) {
-  const info = waitInfo(row, scheduled, folderLabel);
+}: Omit<RowProps, 'now'>) {
+  const info = waitInfo(row, folderLabel);
   const title = taskTitle(row.task);
   return (
     <button {...rowAttrs(row, selected, onOpen)} className="task-line">
@@ -132,14 +131,11 @@ export function WaitLine({
           {title}
         </span>
         <Photos task={row.task} />
-        {info.side &&
-          (scheduled ? (
-            <span className="chip">{info.side}</span>
-          ) : (
-            <span className="max-w-[45%] shrink-0 truncate text-[12px]" style={{ color: 'var(--text-3)' }} title={row.task.workspacePath}>
-              {info.side}
-            </span>
-          ))}
+        {info.side && (
+          <span className="max-w-[45%] shrink-0 truncate text-[12px]" style={{ color: 'var(--text-3)' }} title={row.task.workspacePath}>
+            {info.side}
+          </span>
+        )}
       </span>
       {info.sub && (
         <span className="break-words text-[13px] leading-snug" style={{ color: TONE_COLOR[info.sub.tone] }}>

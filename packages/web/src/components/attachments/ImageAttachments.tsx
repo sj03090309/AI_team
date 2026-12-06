@@ -30,7 +30,7 @@ export function ImageAttachments({
 }: {
   state: ImageAttachmentsState;
   disabled?: boolean;
-  /** Why the pictures can't go as the box is set now (a schedule, one task per line). */
+  /** Why the pictures can't go as the box is set now (one task per line). */
   note?: string | null;
   /** The follow-up box: smaller thumbnails, the hint only once there is room for it. */
   compact?: boolean;

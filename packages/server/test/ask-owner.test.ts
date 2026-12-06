@@ -1,4 +1,4 @@
-import { test, beforeEach } from 'node:test';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -9,24 +9,16 @@ import type { OwnerQuestion, WsEvent } from '@aiteam/shared';
 /**
  * M59 질문 카드: a Claude teammate asks the owner (ask_owner), waits a few
  * minutes, and goes on with its own default when nobody answers. Here: the
- * stored question, the events, the answer route, the cap, withdrawing, the
- * phone alert, and the stage clock that stops while it waits.
+ * stored question, the events, the answer route, the cap, withdrawing, and
+ * the stage clock that stops while it waits.
  */
 
 const dir = mkdtempSync(join(tmpdir(), 'aiteam-ask-'));
 process.env.DB_PATH = join(dir, 'db.sqlite');
 process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
 process.env.AITEAM_DESKTOP_NOTIFICATIONS = '0';
-delete process.env.AITEAM_PHONE_NOTIFY;
 delete process.env.AITEAM_ASK_WAIT_SEC;
 delete process.env.AITEAM_ASK_OWNER;
-
-/** ntfy, as the server would have reached it. No real network. */
-const sent: Array<Record<string, any>> = [];
-globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
-  sent.push(JSON.parse(String(init?.body)));
-  return new Response('{}', { status: 200 });
-}) as typeof fetch;
 
 const Fastify = (await import('fastify')).default;
 const { registerHttpRoutes } = await import('../src/http/routes.js');
@@ -36,8 +28,6 @@ const { createRun } = await import('../src/orchestrator/pipeline.js');
 const { resolvePreset } = await import('../src/presets/index.js');
 const { insertQuestion, getQuestion, listQuestionsByRun } = await import('../src/db/questions.js');
 const { getDb } = await import('../src/db/index.js');
-const { getPhoneNotifySettings, savePhoneNotifySettings } = await import('../src/db/phone-notify.js');
-const { DEFAULT_PHONE_NOTIFY_SETTINGS, PHONE_NOTIFY_EVENTS } = await import('@aiteam/shared');
 const ask = await import('../src/engine/ask-owner.js');
 const { startStageTimer } = await import('../src/engine/stage-timer.js');
 
@@ -76,10 +66,6 @@ async function until(cond: () => boolean, what: string, ms = 5_000): Promise<voi
   }
   assert.fail(`시간 안에 안 됨: ${what}`);
 }
-
-beforeEach(() => {
-  sent.length = 0;
-});
 
 // --- asking and answering --------------------------------------------------------
 
@@ -293,52 +279,6 @@ test('긴 질문·선택지는 잘라서 저장한다 (선택지는 4개까지)'
   assert.equal(clean.defaultAnswer.length, 300);
   assert.deepEqual(clean.options, ['a', 'b', 'c', 'd']);
   assert.equal(clean.why, null);
-});
-
-// --- the phone ----------------------------------------------------------------
-
-test('휴대폰 알림: 질문이 오면 ntfy로 보내고, 언제 기본값으로 가는지 말한다', async () => {
-  savePhoneNotifySettings({
-    ...DEFAULT_PHONE_NOTIFY_SETTINGS,
-    enabled: true,
-    serverUrl: 'http://127.0.0.1:9/ntfy',
-    topic: 'aiteam-test-topic-123',
-  });
-  const run = newRun();
-  const { s } = session(run.id, { waitMs: 120_000 });
-  const pending = s.ask({ question: '정렬은 어떻게 할까요?', defaultAnswer: '최신순' });
-  await until(() => sent.length === 1, 'ntfy 요청');
-  assert.match(sent[0].message, /^화면 담당의 질문: 정렬은 어떻게 할까요\?/);
-  assert.match(sent[0].message, /2분 안에 답이 없으면 「최신순」 그대로 진행해요/);
-  assert.deepEqual(sent[0].tags, ['question']);
-  assert.equal(sent[0].priority, 4);
-  s.dispose();
-  await pending;
-
-  process.env.AITEAM_PHONE_NOTIFY = '0';
-  try {
-    const { s: quiet } = session(run.id, { waitMs: 20 });
-    await quiet.ask({ question: '조용히?', defaultAnswer: '네' });
-    await sleep(30);
-    assert.equal(sent.length, 1, 'AITEAM_PHONE_NOTIFY=0이면 보내지 않는다');
-  } finally {
-    delete process.env.AITEAM_PHONE_NOTIFY;
-  }
-});
-
-test('휴대폰 알림 설정: 질문 알림이 생기기 전에 저장한 설정은 질문 알림이 켜져 있고, 끈 것은 꺼진 채로', () => {
-  const base = { ...DEFAULT_PHONE_NOTIFY_SETTINGS, enabled: true, topic: 'aiteam-test-topic-123' };
-  // A row as M56 saved it: no 'question', no knownEvents.
-  getDb()
-    .prepare('UPDATE phone_notify_settings SET json = ? WHERE id = 1')
-    .run(JSON.stringify({ ...base, events: ['done', 'failed'] }));
-  assert.deepEqual(getPhoneNotifySettings().events, ['done', 'failed', 'question']);
-
-  // Saved since: the owner saw 'question' and left it off.
-  savePhoneNotifySettings({ ...base, events: ['done'] });
-  assert.deepEqual(getPhoneNotifySettings().events, ['done']);
-  savePhoneNotifySettings({ ...base, events: [...PHONE_NOTIFY_EVENTS] });
-  assert.deepEqual(getPhoneNotifySettings().events, [...PHONE_NOTIFY_EVENTS]);
 });
 
 // --- the stage clock ------------------------------------------------------------

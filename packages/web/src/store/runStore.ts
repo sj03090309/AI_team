@@ -75,7 +75,7 @@ interface RunStoreState {
    * event only reports that something changed, same as artifact-created.
    */
   studyTick: number;
-  /** Bumped when the idea scout files suggestions (M26) — the panel refetches on it. */
+  /** Bumped when idle-time work changes the suggestions (M59 health check) — the panel refetches on it. */
   backlogTick: number;
   /**
    * Tasks the scheduler is holding back because something earlier in the same
@@ -125,8 +125,8 @@ interface RunStoreState {
   setAskDraft: (text: string | null) => void;
   /**
    * Puts an instruction in the "할 일 맡기기" form without submitting it (M26).
-   * A scouted idea has no folder yet, so it cannot be queued in one click —
-   * this carries the text to the form where the folder gets chosen.
+   * A suggestion with no folder cannot be queued in one click — this carries
+   * the text to the form where the folder gets chosen.
    */
   taskDraft: string | null;
   setTaskDraft: (text: string | null) => void;
@@ -222,14 +222,11 @@ export function selectTeamState(state: {
 /**
  * What the assistant says when the suggestions list changed on its own. The
  * health check (M59) speaks only when it found something broken — closing a
- * fixed one is not news worth a chat line; the scout's wording is unchanged.
+ * fixed one is not news worth a chat line.
  */
 export function backlogUpdateMessage(addedCount: number, source?: string): string | null {
-  if (addedCount <= 0) return null;
-  if (source === FOLDER_HEALTH_SOURCE) {
-    return `할 일이 없길래 폴더를 건강검진해 봤어요. 깨진 걸 ${addedCount}개 찾아서 할 일 제안에 올려뒀어요 — 맡기면 바로 고쳐요.`;
-  }
-  return `할 일이 없길래 요즘 뭐가 나오나 보고 왔어요. 만들어볼 만한 걸 ${addedCount}가지 제안 칸에 올려뒀습니다.`;
+  if (addedCount <= 0 || source !== FOLDER_HEALTH_SOURCE) return null;
+  return `할 일이 없길래 폴더를 건강검진해 봤어요. 깨진 걸 ${addedCount}개 찾아서 할 일 제안에 올려뒀어요 — 맡기면 바로 고쳐요.`;
 }
 
 function quotaPatch(quota: QuotaState): Pick<RunStoreState, 'quota' | 'authErrorMessage'> {
@@ -896,10 +893,9 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
         break;
       }
 
-      // M26: the scout files ideas while the queue is empty — which is exactly
-      // when nothing else nudges the suggestions panel to refetch.
-      // M59: the idle-time folder health check uses the same event — it files
-      // what is broken, and closes its suggestions again (addedCount 0) once fixed.
+      // M59: the idle-time folder health check files what is broken while the
+      // queue is empty — exactly when nothing else nudges the suggestions panel
+      // to refetch — and closes its suggestions again (addedCount 0) once fixed.
       case 'backlog-updated': {
         set({ backlogTick: get().backlogTick + 1 });
         const text = backlogUpdateMessage(event.addedCount, event.source);

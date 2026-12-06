@@ -166,8 +166,7 @@ export function TaskHeader({
         </p>
       )}
 
-      {/* What was flagged when it was handed over (M59) — for a scheduled task,
-          the only place the owner hears about it. */}
+      {/* What was flagged when it was handed over (M59), kept with the task. */}
       {task.precheck && task.precheck.length > 0 && <PrecheckNotice warnings={task.precheck} mode="record" />}
 
       {editing && (

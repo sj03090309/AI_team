@@ -22,8 +22,6 @@ const dbPath = join(dir, 'db.sqlite');
 process.env.DB_PATH = dbPath;
 process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
 process.env.AITEAM_TEST_FAKE_ENGINE = '1';
-// As if unset — and a developer's own .env can't switch it back on (dotenv never overrides).
-process.env.AITEAM_SCOUT = '';
 delete process.env.AITEAM_HEALTH_CHECK;
 
 // A database from before this feature: the backlog with one of the scout's old ideas in it.
@@ -102,18 +100,17 @@ async function check(ws: string, opts: Parameters<typeof health.checkFolderHealt
 
 // --- settings --------------------------------------------------------------------------------
 
-test('정찰은 이제 AITEAM_SCOUT=1일 때만 돈다 — 건강검진이 기본으로 켜져 그 자리를 대신한다', () => {
-  assert.equal(config.scoutEnabled, false);
+test('건강검진은 기본으로 켜져 있다', () => {
   assert.equal(config.healthCheckEnabled, true);
   assert.equal(config.healthCheckIntervalMs, 12 * 60 * 60_000, '같은 폴더는 기본 12시간에 한 번');
 });
 
-test('기존 DB에 검진 기록 표가 생기고, 정찰이 남긴 옛 아이디어는 그대로 남는다', () => {
+test('기존 DB에 검진 기록 표가 생기고, 정찰(M60에 없앰)이 남긴 열린 아이디어는 지우지 않고 "안 할래요"로 넘긴다', () => {
   const tables = (getDb().prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map(
     (r) => r.name,
   );
   assert.ok(tables.includes('folder_health'));
-  assert.equal(getBacklogItem('old-idea')?.status, 'open');
+  assert.equal(getBacklogItem('old-idea')?.status, 'dismissed');
   assert.equal(getBacklogItem('old-idea')?.source, 'scout');
 });
 

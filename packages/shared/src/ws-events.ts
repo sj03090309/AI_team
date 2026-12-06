@@ -244,20 +244,21 @@ export const studiedEventSchema = z.object({
 export type StudiedEvent = z.infer<typeof studiedEventSchema>;
 
 /**
- * Emitted when the idea scout files new suggestions during idle time (M26).
+ * Emitted when the suggestions list changes on its own during idle time — the
+ * folder health check (M59) files what is broken and closes it again once a
+ * later check passes.
  *
  * Count only, like `studied` — the suggestions themselves come from
  * /api/backlog. Without this the panel only refreshed when the task list
- * changed, and scouting happens precisely when nothing in the task list is
- * moving, so new ideas would sit unseen until the owner reloaded the page.
+ * changed, and idle-time work happens precisely when nothing in the task list
+ * is moving, so new suggestions would sit unseen until the owner reloaded.
  */
 export const backlogUpdatedEventSchema = z.object({
   type: z.literal('backlog-updated'),
   addedCount: z.number(),
   /**
-   * Who changed the list: absent (or 'scout') = the idea scout; 'health' = the
-   * idle-time folder health check (M59), which also closes suggestions again
-   * (addedCount 0) when a broken folder passes.
+   * Who changed the list: 'health' = the idle-time folder health check (M59),
+   * which also closes suggestions again (addedCount 0) when a broken folder passes.
    */
   source: z.string().optional(),
   at: z.string(),

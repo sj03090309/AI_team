@@ -28,16 +28,8 @@ import type {
 } from '../api/client';
 import type { DemoEngine } from './engine';
 import { type Ctx, cancelTask, windowOf } from './lifecycle';
-import { demoGetPhoneNotify, demoPutPhoneNotify, demoTestPhoneNotify } from './phone';
 import { demoGetUsageYield, demoPutUsageYield } from './usageYield';
 import { demoWarnings, planFor } from './plan';
-import {
-  createDemoSchedule,
-  deleteDemoSchedule,
-  listDemoSchedules,
-  patchDemoSchedule,
-  runDemoScheduleNow,
-} from './schedules';
 import {
   type DemoState,
   blockedTaskIds,
@@ -882,31 +874,9 @@ const routes: Array<[string, RegExp, Handler]> = [
   ['POST', /^\/backlog\/dismiss-all$/, dismissAllBacklog],
   ['POST', new RegExp(`^/backlog/${ID}/queue$`), queueBacklog],
   ['POST', new RegExp(`^/backlog/${ID}/dismiss$`), dismissBacklog],
-  ['GET', /^\/phone-notify$/, ({ state }) => demoGetPhoneNotify(state)],
-  ['PUT', /^\/phone-notify$/, ({ state, body }) => demoPutPhoneNotify(state, body)],
-  ['POST', /^\/phone-notify\/test$/, () => demoTestPhoneNotify()],
   // M59 내 몫 남기기 — see demo/usageYield.ts.
   ['GET', /^\/usage-yield$/, ({ state }) => demoGetUsageYield(state)],
   ['PUT', /^\/usage-yield$/, ({ state, body }) => demoPutUsageYield(state, body)],
-  // M56-⑧ 예약 — see demo/schedules.ts.
-  ['GET', /^\/schedules$/, ({ state, ctx }) => listDemoSchedules(state, ctx.now())],
-  ['POST', /^\/schedules$/, ({ state, ctx, body }) => createDemoSchedule(state, ctx.now(), body)],
-  ['PATCH', new RegExp(`^/schedules/${ID}$`), ({ state, ctx, params, body }) => patchDemoSchedule(state, ctx.now(), params[0], body)],
-  ['DELETE', new RegExp(`^/schedules/${ID}$`), ({ state, ctx, params }) => deleteDemoSchedule(state, ctx.now(), params[0])],
-  ['POST', new RegExp(`^/schedules/${ID}/run-now$`), (call) =>
-    runDemoScheduleNow(call.state, call.ctx.now(), call.params[0], (s) => {
-      const task = addTask(call, {
-        prompt: s.prompt,
-        title: s.title ?? undefined,
-        preset: s.preset,
-        workspacePath: s.workspacePath,
-        engine: s.engine,
-        planFirst: s.planFirst,
-        isolated: s.isolated,
-      });
-      call.engine.emit([queuedEvent(task)]);
-      return task;
-    })],
   ['GET', /^\/workspace-settings$/, getFolderSettings],
   ['PUT', /^\/workspace-settings$/, putFolderSettings],
   // No screenshots in the demo: an empty list keeps the journey free of broken images.

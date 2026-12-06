@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
-import { getBacklog, getLessons, getSchedules, getTrends } from '../../api/client';
-import { useScheduleTick } from '../schedules/scheduleTick';
+import { getBacklog, getLessons, getTrends } from '../../api/client';
 import { useRunStore } from '../../store/runStore';
 
 /** A count the line can print, or null — "not known" prints nothing rather than 0. */
@@ -8,8 +7,6 @@ export interface MoreCounts {
   backlog: number | null;
   lessons: number | null;
   study: number | null;
-  /** Switched-on schedules (M56-⑧). */
-  schedules: number | null;
 }
 
 /** Events arrive in bursts; one look after they settle is enough. */
@@ -24,8 +21,7 @@ export function useMoreCounts(): MoreCounts {
   const tasks = useRunStore((s) => s.tasks);
   const backlogTick = useRunStore((s) => s.backlogTick);
   const studyTick = useRunStore((s) => s.studyTick);
-  const scheduleTick = useScheduleTick((s) => s.tick);
-  const [counts, setCounts] = useState<MoreCounts>({ backlog: null, lessons: null, study: null, schedules: null });
+  const [counts, setCounts] = useState<MoreCounts>({ backlog: null, lessons: null, study: null });
 
   useEffect(() => {
     let cancelled = false;
@@ -42,15 +38,12 @@ export function useMoreCounts(): MoreCounts {
       getTrends()
         .then((roles) => set({ study: roles.reduce((n, r) => n + r.notes.length, 0) }))
         .catch(() => set({ study: null }));
-      getSchedules()
-        .then((items) => set({ schedules: items.filter((s) => s.enabled).length }))
-        .catch(() => set({ schedules: null }));
     }, SETTLE_MS);
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [tasks, backlogTick, studyTick, scheduleTick]);
+  }, [tasks, backlogTick, studyTick]);
 
   return counts;
 }

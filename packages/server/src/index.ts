@@ -13,7 +13,6 @@ import { registerHttpRoutes } from './http/routes.js';
 import { registerSecurityHeaders } from './http/security-headers.js';
 import { repairDoubleCountedLessons } from './owner/lessons.js';
 import { startScheduler } from './scheduler/index.js';
-import { startScheduleTicker } from './schedules/index.js';
 import { registerClient } from './ws/hub.js';
 
 /**
@@ -102,8 +101,6 @@ app
     // M8: quota-aware task-queue scheduler — drains the queue, sleeps through
     // Claude Pro rate-limit windows, and auto-resumes (see scheduler/index.ts).
     startScheduler();
-    // M56-⑧: 예약해 둔 일을 제 시각에 큐에 넣는다. 꺼져 있던 사이 놓친 건 지금 한 번만.
-    startScheduleTicker();
   })
   .catch((err) => {
     app.log.error(err);

@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { TIME_OF_DAY_RE } from './schedules.js';
 
 /**
  * M59 사용량 양보. The owner uses the same Claude subscription by day as the
@@ -52,6 +51,9 @@ export interface UsageGateState {
 
 /** At or above this much of a window used, an Opus implementation stage waits for the refill. */
 export const WINDOW_END_HOLD_PCT = 90;
+
+/** "HH:MM", 24시간제, 서버가 도는 컴퓨터의 현지 시각. */
+export const TIME_OF_DAY_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 /** 0 = 일요일 … 6 = 토요일. */
 export const WEEKDAY_LABELS = ['일', '월', '화', '수', '목', '금', '토'] as const;

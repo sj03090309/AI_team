@@ -19,8 +19,6 @@ process.env.DB_PATH = join(dir, 'db.sqlite');
 process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
 process.env.AITEAM_TEST_FAKE_ENGINE = '1';
 process.env.AITEAM_STUDY = '0';
-process.env.AITEAM_SCOUT = '0';
-process.env.AITEAM_PHONE_NOTIFY = '0';
 process.env.AITEAM_DESKTOP_NOTIFICATIONS = '0';
 const promptLog = join(dir, 'prompts.log');
 process.env.AITEAM_TEST_PROMPT_LOG = promptLog;
@@ -160,7 +158,7 @@ test('사진 받는 길만 본문 한도를 올린다 — 다른 길은 그대�
   assert.equal(patch.statusCode, 413, '다른 길은 예전처럼 256KB');
 });
 
-test('한 줄에 하나씩·예약에는 사진을 붙일 수 없다고 이유를 말한다', async () => {
+test('한 줄에 하나씩에는 사진을 붙일 수 없다고 이유를 말한다', async () => {
   const ws = workspace();
   const batch = await app.inject({
     method: 'POST',
@@ -169,20 +167,6 @@ test('한 줄에 하나씩·예약에는 사진을 붙일 수 없다고 이유�
   });
   assert.equal(batch.statusCode, 400);
   assert.match(batch.json().error, /한 번에 하나씩/);
-
-  const schedule = await app.inject({
-    method: 'POST',
-    url: '/api/schedules',
-    payload: {
-      prompt: '밤마다 확인',
-      workspacePath: ws,
-      repeat: 'daily',
-      timeOfDay: '03:00',
-      images: [{ data: b64(Buffer.concat([PNG, Buffer.alloc(400 * 1024)])) }],
-    },
-  });
-  assert.equal(schedule.statusCode, 400, '큰 사진이어도 "너무 크다"가 아니라 이유를 말한다');
-  assert.match(schedule.json().error, /예약 작업에는 아직 사진을 붙일 수 없어요/);
 });
 
 test('작업을 지우면 사진 기록과 파일도 함께 지워진다 — 폴더째 지울 때도', async () => {

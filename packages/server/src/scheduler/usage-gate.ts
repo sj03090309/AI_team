@@ -249,7 +249,7 @@ export function resetUsageGateForTests(): void {
 
 /**
  * Engines whose new work waits for the owner's share right now. tick() leaves
- * them out when it picks the next task (and skips idle study/scouting with
+ * them out when it picks the next task (and skips idle study with
  * them). Never throws — a broken gate must not stop the queue.
  */
 export function usageGateHeldEngines(now = new Date()): TaskEngine[] {

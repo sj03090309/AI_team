@@ -315,13 +315,13 @@ export const IDEAS = [
   {
     title: '할 일에 색깔 태그 붙이기',
     detail: '일·집·공부처럼 묶어서 볼 수 있으면 목록이 길어져도 찾기 쉬워요.',
-    source: 'scout',
+    source: 'ceo',
     workspace: '/demo/todo-app',
   },
   {
     title: '글 목록에 검색창 달기',
     detail: '글이 늘어나면 제목으로 바로 찾는 칸이 있으면 좋아요.',
-    source: 'scout',
+    source: 'ceo',
     workspace: '/demo/blog',
   },
   {

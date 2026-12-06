@@ -26,7 +26,6 @@ import { usageGateHeldEngines } from './usage-gate.js';
 import { diskState } from '../power/disk.js';
 import { setKeepAwake } from '../power/keep-awake.js';
 import { pickRoleToStudy, studyRole } from '../study/index.js';
-import { scoutForIdeas } from '../scout/index.js';
 import { checkFolderHealth, describeOutcome, nextHealthTarget } from '../health/index.js';
 import { createRun, runPipeline, type RunPipelineResult } from '../orchestrator/pipeline.js';
 import { ensureTaskWorktree } from '../orchestrator/worktree.js';
@@ -65,10 +64,6 @@ let studying = false;
  * window after a restart.
  */
 let lastStudyAt = Date.now();
-/** True while an idea-scouting round is in flight (M26). */
-let scouting = false;
-/** When the last scouting round started — seeded like lastStudyAt, and for the same reason. */
-let lastScoutAt = Date.now();
 /**
  * The folder health check in flight (M59), if any — one folder at a time. Its
  * folder sits in activeWorkspaces while it runs, so a task queued there waits
@@ -239,7 +234,7 @@ async function tick(): Promise<void> {
   // Hold the Mac awake for as long as there is real work — including a
   // rate-limit wait, which is exactly when an idle Mac falls asleep and the
   // wake-up timer stops meaning anything (see power/keep-awake.ts). Optional
-  // idle study, scouting and folder health checks never count.
+  // idle study and folder health checks never count.
   // No new task on a nearly full disk (see power/disk.ts). Work already in
   // flight carries on; the queue resumes by itself once space is freed.
   const disk = diskState();
@@ -267,12 +262,8 @@ async function tick(): Promise<void> {
     void runTaskSlot(task);
   }
 
-  // Study and scouting run on Claude: never while its window is spent or its
-  // login is broken.
-  if (!unavailable.has('claude')) {
-    maybeStudy();
-    maybeScout();
-  }
+  // Study runs on Claude: never while its window is spent or its login is broken.
+  if (!unavailable.has('claude')) maybeStudy();
   // The health check calls no model, so no engine's state matters — only
   // that the queue is empty and the disk has room for a test run.
   if (!disk.low) maybeHealthCheck();
@@ -281,11 +272,11 @@ async function tick(): Promise<void> {
 }
 
 /**
- * 놀 때 폴더 건강검진 (M59) — see health/index.ts. It took scouting's place as
- * the default idle-time job: zero tokens, and it only speaks up when a folder's
- * tests or type check are broken.
+ * 놀 때 폴더 건강검진 (M59) — see health/index.ts. The default idle-time job:
+ * zero tokens, and it only speaks up when a folder's tests or type check are
+ * broken.
  *
- * Gated like scouting — nothing queued, nothing running — plus a quiet spell
+ * Gated like study — nothing queued, nothing running — plus a quiet spell
  * after the last task moved (or the server started). One folder at a time;
  * the folder is held while it runs, and work queued there stops it (the check
  * watches for that itself).
@@ -364,44 +355,6 @@ function maybeStudy(): void {
 function ownerDormant(now = Date.now()): boolean {
   const last = lastTaskActivityAt();
   return last == null || now - new Date(last).getTime() > config.studyDormantMs;
-}
-
-/**
- * Idea scouting (M26) — see scout/index.ts for what it does and why. Off
- * unless AITEAM_SCOUT=1 since M59; the folder health check below took its place.
- *
- * Gated exactly like maybeStudy, and for exactly the same reason: this is
- * optional work that exists to fill an empty night, so it must never be able
- * to take a slot, a token, or a moment away from something the owner actually
- * asked for. Nothing queued, nothing running, not rate-limited, hours since
- * the last round.
- */
-function maybeScout(): void {
-  if (!config.scoutEnabled) return;
-  if (scouting || studying) return;
-  if (activeTasks.size > 0) return;
-  if (findNextTask()) return;
-  if (Date.now() - lastScoutAt < config.scoutIntervalMs) return;
-
-  scouting = true;
-  lastScoutAt = Date.now();
-  void runScout();
-}
-
-async function runScout(): Promise<void> {
-  try {
-    const filed = await scoutForIdeas();
-    if (filed > 0) {
-      console.log(`[scout] 만들어볼 만한 것 ${filed}가지를 제안 목록에 올려뒀어요`);
-      broadcast({ type: 'backlog-updated', addedCount: filed, at: new Date().toISOString() });
-    }
-  } catch (err) {
-    // Reading the internet is the least important thing this program does; a
-    // failure here must be invisible to the queue.
-    console.warn(`[scout] 아이디어 찾기 실패: ${err instanceof Error ? err.message : String(err)}`);
-  } finally {
-    scouting = false;
-  }
 }
 
 async function runStudy(role: string): Promise<void> {
@@ -670,7 +623,6 @@ function haltAuth(engine: TaskEngine, taskId: string | null, runId: string | nul
   // The worst overnight outcome there is: this engine's queue is stalled and
   // only a human can start it again.
   notifyOwner(
-    'auth-problem',
     engine === 'codex' ? 'Codex 로그인이 풀렸어요' : '로그인이 풀렸어요',
     engine === 'codex' ? 'codex login으로 다시 로그인해야 이어서 할 수 있어요 🔑' : '열쇠를 다시 발급해야 이어서 할 수 있어요 🔑',
     { sound: true },
@@ -791,11 +743,10 @@ async function runTask(task: Task, cwd?: string, note?: string): Promise<void> {
   // A failure gets a sound: it is the one outcome that needs a human.
   const label = taskLabel(task);
   if (finalStatus === 'completed') {
-    notifyOwner('done', label, '일을 다 끝냈어요 ✅', { taskId: task.id });
+    notifyOwner(label, '일을 다 끝냈어요 ✅', { taskId: task.id });
   } else if (finalStatus === 'needs-review') {
     // No sound: nothing is broken and nothing is blocked — it just wants eyes.
     notifyOwner(
-      'needs-review',
       label,
       result.testsFailed
         ? '다 했지만 테스트가 통과하지 않아요 — 확인해 주세요 👀'
@@ -803,7 +754,7 @@ async function runTask(task: Task, cwd?: string, note?: string): Promise<void> {
       { taskId: task.id },
     );
   } else {
-    notifyOwner('failed', label, '일이 실패했어요 — 확인해 주세요', { sound: true, taskId: task.id });
+    notifyOwner(label, '일이 실패했어요 — 확인해 주세요', { sound: true, taskId: task.id });
   }
 
   emitQuotaUpdated();
@@ -826,7 +777,7 @@ function holdForOwner(task: Task): void {
   // Overnight nobody is watching the page; this is the one task state that
   // needs a person before anything else can happen to it. No sound — it is a
   // request, not a failure.
-  notifyOwner('plan-approval', taskLabel(task), '계획이 나왔어요 — 읽어 보고 승인해 주세요 📝', { taskId: task.id });
+  notifyOwner(taskLabel(task), '계획이 나왔어요 — 읽어 보고 승인해 주세요 📝', { taskId: task.id });
 }
 
 /** Short human name for a task, for notification subtitles. */

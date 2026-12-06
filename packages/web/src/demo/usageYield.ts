@@ -3,7 +3,7 @@ import type { DemoState } from './state';
 
 /**
  * 내 몫 남기기 in the demo (M59): the defaults (off), editable and kept for
- * the session. Beside the demo state rather than in it, like the phone settings.
+ * the session. Kept beside the demo state rather than in it.
  */
 
 const saved = new WeakMap<DemoState, UsageYieldSettings>();

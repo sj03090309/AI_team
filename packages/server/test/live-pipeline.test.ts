@@ -18,7 +18,6 @@ process.env.DB_PATH = join(dir, 'db.sqlite');
 process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
 process.env.AITEAM_TEST_FAKE_ENGINE = '1';
 process.env.AITEAM_DESKTOP_NOTIFICATIONS = '0';
-process.env.AITEAM_PHONE_NOTIFY = '0';
 const promptLog = join(dir, 'prompts.log');
 process.env.AITEAM_TEST_PROMPT_LOG = promptLog;
 

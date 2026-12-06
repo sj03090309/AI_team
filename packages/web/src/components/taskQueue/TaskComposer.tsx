@@ -1,13 +1,6 @@
 import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import type { TaskPrecheck, TaskPrecheckRequest } from '@aiteam/shared';
-import { createSchedule, createTask, createTasksBatch, precheckTask } from '../../api/client';
-import {
-  DEFAULT_SCHEDULE_DRAFT,
-  draftRule,
-  scheduledNotice,
-  type ScheduleDraft,
-} from '../schedules/scheduleModel';
-import { useScheduleTick } from '../schedules/scheduleTick';
+import { createTask, createTasksBatch, precheckTask } from '../../api/client';
 import { useRunStore } from '../../store/runStore';
 import { openTask } from '../../store/shellStore';
 import { attachBlockReason } from '../attachments/attachModel';
@@ -55,9 +48,9 @@ export interface ComposerShared {
 
 /**
  * The new-task card (M58): what to make, in which folder, with which AI, and
- * the few switches that matter — plan first, own workspace, when. Everything
- * rarer sits behind 자세한 설정. ⌘/Ctrl + Enter hands it over; a task that
- * starts now opens right away, a scheduled one says so and stays.
+ * the few switches that matter — plan first, own workspace. Everything rarer
+ * sits behind 자세한 설정. ⌘/Ctrl + Enter hands it over, and the new task
+ * opens right away.
  */
 export function TaskComposer({
   autoFocus = false,
@@ -89,9 +82,8 @@ export function TaskComposer({
     if (autoFocus) promptRef.current?.focus();
   }, [autoFocus]);
 
-  // A scouted idea arrives here rather than going straight into the queue
-  // (M26): it describes a program that doesn't exist yet, so the folder is the
-  // one thing only the owner can supply. Filling the form and putting the
+  // A suggestion with no folder arrives here rather than going straight into
+  // the queue (M26): the folder is the one thing only the owner can supply. Filling the form and putting the
   // cursor in it asks that question instead of guessing at the answer.
   useEffect(() => {
     if (taskDraft == null) return;
@@ -122,14 +114,10 @@ export function TaskComposer({
   const [splitLines, setSplitLines] = useState(false);
   /** The rarely touched settings, folded away. */
   const [showAdvanced, setShowAdvanced] = useState(false);
-  /** ⑧ (M56) 지금 맡길지, 정해진 시각에 맡길지. */
-  const [schedule, setSchedule] = useState<ScheduleDraft>(DEFAULT_SCHEDULE_DRAFT);
-  const scheduling = schedule.when !== 'now';
-  /** What a request that did not open a task (a schedule, a batch) has to say. */
+  /** What a request that did not open a task (a batch) has to say. */
   const [doneNote, setDoneNote] = useState<string | null>(null);
   /** 사진 첨부 (M59): pasted, dropped or picked pictures, shrunk in the browser. */
   const attach = useImageAttachments({ disabled: submitting });
-  const bumpSchedules = useScheduleTick((s) => s.bump);
 
   // Picking a folder tab also points the new task at it: the tab is where the
   // owner is working. Only folders the picker knows can be selected.
@@ -199,7 +187,7 @@ export function TaskComposer({
       setError('사진을 줄이는 중이에요. 잠깐 뒤에 다시 눌러 주세요.');
       return;
     }
-    const attachBlock = attachBlockReason({ count: attach.images.length, scheduling, splitLines });
+    const attachBlock = attachBlockReason({ count: attach.images.length, splitLines });
     if (attachBlock) {
       setError(attachBlock);
       return;
@@ -218,43 +206,6 @@ export function TaskComposer({
         const fresh = await precheckTask(checkInput).catch(() => null);
         if (fresh) setChecked({ key, result: fresh });
         if (fresh && fresh.warnings.length > 0) return;
-      }
-
-      // 예약: 지금 큐에 넣지 않고, 정해진 시각에 서버가 넣도록 예약만 만든다 (M56-⑧).
-      if (scheduling) {
-        const rule = draftRule(schedule);
-        if (!rule) {
-          setError('예약 시각을 00:00 ~ 23:59 로 골라주세요.');
-          return;
-        }
-        if (splitLines) {
-          setError('예약은 한 번에 하나씩만 만들 수 있어요. 자세한 설정에서 “한 줄에 하나씩 따로 맡기기”를 꺼 주세요.');
-          return;
-        }
-        const created = await createSchedule({
-          title: title.trim() || undefined,
-          prompt: prompt.trim(),
-          preset: effectivePreset || undefined,
-          workspacePath: workspacePath.trim(),
-          engine,
-          planFirst: planFirst || undefined,
-          isolated,
-          solo: checkInput.solo || undefined,
-          repeat: rule.repeat,
-          timeOfDay: rule.timeOfDay,
-          weekday: rule.weekday ?? null,
-        });
-        rememberWorkspace(workspacePath.trim());
-        setDoneNote(scheduledNotice(created));
-        setTitle('');
-        setPrompt('');
-        setUrgent(false);
-        setPlanFirst(false);
-        setIsolated(ISOLATED_BY_DEFAULT);
-        setSolo(false);
-        setSchedule({ ...schedule, when: 'now' });
-        bumpSchedules();
-        return;
       }
 
       // 한 줄에 하나씩 모드: 여러 개를 한 번에 큐에 넣는다. 제목·긴급은 여러
@@ -359,7 +310,7 @@ export function TaskComposer({
         <ImageAttachments
           state={attach}
           disabled={submitting}
-          note={attachBlockReason({ count: attach.images.length, scheduling, splitLines })}
+          note={attachBlockReason({ count: attach.images.length, splitLines })}
         />
         {/* Who picks this up shouldn't be a black box — say it in a sentence,
             once there is something to say it about. 혼자 빠르게 sits right
@@ -419,8 +370,6 @@ export function TaskComposer({
         solo={checkInput.solo === true}
         isolated={isolated}
         setIsolated={setIsolated}
-        schedule={schedule}
-        setSchedule={setSchedule}
         submitting={submitting}
       />
 
@@ -483,7 +432,7 @@ export function TaskComposer({
 
       <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-2">
         <span className="text-[13px] max-sm:hidden" style={{ color: 'var(--text-3)' }}>
-          <kbd className="kbd">{SEND_KEY}</kbd> <kbd className="kbd">Enter</kbd> 로 {scheduling ? '예약해요' : '맡겨요'}
+          <kbd className="kbd">{SEND_KEY}</kbd> <kbd className="kbd">Enter</kbd> 로 맡겨요
         </span>
         <button
           type="button"
@@ -492,11 +441,7 @@ export function TaskComposer({
           disabled={submitDisabled}
           title={engines?.[engine]?.ready ? undefined : '선택한 AI의 로그인을 먼저 확인해 주세요'}
         >
-          {submitting
-            ? scheduling
-              ? '예약하는 중…'
-              : '맡기는 중…'
-            : `${hasText && warnings.length > 0 ? '그래도 ' : ''}${scheduling ? '예약하기' : '맡기기'}`}
+          {submitting ? '맡기는 중…' : `${hasText && warnings.length > 0 ? '그래도 ' : ''}맡기기`}
         </button>
       </div>
     </div>

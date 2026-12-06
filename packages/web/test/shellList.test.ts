@@ -298,15 +298,14 @@ describe('words on a card', () => {
     assert.deepEqual(stageSegments(undefined), ['current']);
   });
 
-  test('기다리는 중: the folder on the right, or 예약 when a schedule put it there', () => {
-    assert.deepEqual(waitInfo({ kind: 'queued' }, false, 'app'), { side: 'app', sub: null });
-    assert.deepEqual(waitInfo({ kind: 'behind' }, false, 'app'), { side: 'app', sub: null });
-    assert.deepEqual(waitInfo({ kind: 'queued' }, true, 'app'), { side: '예약', sub: null });
+  test('기다리는 중: the folder on the right', () => {
+    assert.deepEqual(waitInfo({ kind: 'queued' }, 'app'), { side: 'app', sub: null });
+    assert.deepEqual(waitInfo({ kind: 'behind' }, 'app'), { side: 'app', sub: null });
   });
 
   test('기다리는 중: a task held by a stopped one says why, in the owner’s colour; a rest says it will go on', () => {
-    assert.deepEqual(waitInfo({ kind: 'held' }, true, 'app'), { side: null, sub: { text: '앞 작업이 멈춰서 기다려요', tone: 'warn' } });
-    assert.deepEqual(waitInfo({ kind: 'rest' }, false, 'app'), { side: null, sub: { text: '사용량이 풀리면 이어가요', tone: 'muted' } });
+    assert.deepEqual(waitInfo({ kind: 'held' }, 'app'), { side: null, sub: { text: '앞 작업이 멈춰서 기다려요', tone: 'warn' } });
+    assert.deepEqual(waitInfo({ kind: 'rest' }, 'app'), { side: null, sub: { text: '사용량이 풀리면 이어가요', tone: 'muted' } });
   });
 
   test('기다리는 중: the held kind is what classifyAll gives a blocked task', () => {

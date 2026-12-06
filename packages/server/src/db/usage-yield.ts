@@ -1,7 +1,7 @@
 import { defaultUsageYieldSettings, usageYieldSettingsSchema, type UsageYieldSettings } from '@aiteam/shared';
 import { getDb } from './index.js';
 
-/** M59 storage: the owner's 사용량 양보 hours and threshold, one JSON row (same shape as phone_notify_settings). */
+/** M59 storage: the owner's 사용량 양보 hours and threshold, one JSON row. */
 
 export function getUsageYieldSettings(): UsageYieldSettings {
   const row = getDb().prepare('SELECT json FROM usage_yield_settings WHERE id = 1').get() as { json: string } | undefined;

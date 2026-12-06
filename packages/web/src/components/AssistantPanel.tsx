@@ -15,7 +15,7 @@ import { AskBar, AskMessage } from './AskBar';
 const PINNED_SLACK = 24;
 
 /** Put in the box, not sent — asking something costs a model call, so the owner decides. */
-const SUGGESTIONS = ['오늘 뭐가 끝났어?', '멈춘 작업 다시 시도해 줘', '내일 아침 9시에 의존성 점검 예약해 줘'];
+const SUGGESTIONS = ['오늘 뭐가 끝났어?', '멈춘 작업 다시 시도해 줘', '지금 기다리는 작업 몇 개야?'];
 
 export function AssistantPanel() {
   const askLog = useRunStore((s) => s.askLog);

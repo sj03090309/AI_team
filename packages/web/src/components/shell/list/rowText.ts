@@ -75,17 +75,17 @@ export function stageSegments(progress: StageProgress | null | undefined): Segme
 }
 
 export interface WaitInfo {
-  /** Right end of the one line: where it will run, or that it was scheduled. */
+  /** Right end of the one line: where it will run. */
   side: string | null;
   /** A second line, only for rows that wait on something other than their turn. */
   sub: { text: string; tone: 'warn' | 'muted' } | null;
 }
 
-/** What a waiting row says beyond its title. `scheduled`: a saved 예약 put it in the queue. */
-export function waitInfo(row: Pick<QueueRow, 'kind'>, scheduled: boolean, folderLabel: string): WaitInfo {
+/** What a waiting row says beyond its title. */
+export function waitInfo(row: Pick<QueueRow, 'kind'>, folderLabel: string): WaitInfo {
   if (row.kind === 'held') return { side: null, sub: { text: '앞 작업이 멈춰서 기다려요', tone: 'warn' } };
   if (row.kind === 'rest') return { side: null, sub: { text: '사용량이 풀리면 이어가요', tone: 'muted' } };
-  return { side: scheduled ? '예약' : folderLabel, sub: null };
+  return { side: folderLabel, sub: null };
 }
 
 /** After "전부 다시 시도": the ones that did not go through are still in 내 차례, so say where to look. */

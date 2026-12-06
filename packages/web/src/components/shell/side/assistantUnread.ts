@@ -23,8 +23,8 @@ export function countReplies(askLog: readonly Pick<AskEntry, 'role' | 'pending'>
  * log when the page loads (restored from this tab's session) are the baseline
  * too, so a reload never starts with a dot.
  *
- * The assistant also speaks first — a failure at night, an idea the scout
- * filed — so without this the drawer would turn those into talking to itself.
+ * The assistant also speaks first — a failure at night, a broken folder the
+ * health check found — so without this the drawer would turn those into talking to itself.
  * Only meaningful in drawer mode; on a wide screen it is always false.
  */
 export function useAssistantUnread(): boolean {

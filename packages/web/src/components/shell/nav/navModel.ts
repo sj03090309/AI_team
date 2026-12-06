@@ -65,16 +65,14 @@ export function folderNavRows(
 export interface PageLink {
   key: ShellPage;
   label: string;
-  /** Which useMoreCounts number sits beside it, for the two pages that have one. */
-  count?: 'schedules' | 'backlog';
+  /** Which useMoreCounts number sits beside it, for the page that has one. */
+  count?: 'backlog';
 }
 
 /** The 더 보기 pages. 사무실 lives in the right column and 팀 대화 inside a task, so neither is here. */
 export const PAGE_LINKS: readonly PageLink[] = [
-  { key: 'schedules', label: '예약', count: 'schedules' },
   { key: 'backlog', label: '할 일 제안', count: 'backlog' },
   { key: 'lessons', label: '팀이 배운 것' },
   { key: 'study', label: '요즘 흐름 공부' },
   { key: 'achievements', label: '성과' },
-  { key: 'phone', label: '휴대폰 알림' },
 ];

@@ -98,6 +98,7 @@ function runMigrationsWithBackup(database: Database.Database): void {
   if (needsSteerNotesLiveMigration(database)) pending.push(migrateSteerNotesAddLive);
   // After migrateTasksAddIsolation: the backfill reads isolated/worktree_path.
   if (needsTasksLandingMigration(database)) pending.push(migrateTasksAddLanding);
+  if (needsScoutLeftoverCleanup(database)) pending.push(dismissScoutLeftovers);
   if (pending.length === 0) return;
 
   // Only snapshot when a migration will actually run — not on every boot.
@@ -110,6 +111,24 @@ function runMigrationsWithBackup(database: Database.Database): void {
   }
 
   for (const migrate of pending) migrate(database);
+}
+
+/**
+ * M60: the idea scout is gone. The ideas it left unanswered would otherwise sit
+ * in the suggestions panel for good with no group of their own, so they are
+ * turned down the way "전부 안 할래요" would — dismissed, not deleted, so the
+ * rows (and the backup taken just before) still hold them.
+ */
+function needsScoutLeftoverCleanup(database: Database.Database): boolean {
+  const columns = database.prepare('PRAGMA table_info(backlog)').all() as Array<{ name: string }>;
+  if (columns.length === 0) return false;
+  return database.prepare("SELECT 1 FROM backlog WHERE source = 'scout' AND status = 'open' LIMIT 1").get() != null;
+}
+
+function dismissScoutLeftovers(database: Database.Database): void {
+  database
+    .prepare("UPDATE backlog SET status = 'dismissed', updated_at = ? WHERE source = 'scout' AND status = 'open'")
+    .run(new Date().toISOString());
 }
 
 function needsPausedMigration(database: Database.Database): boolean {
@@ -180,33 +199,28 @@ function needsTasksPlanGateMigration(database: Database.Database): boolean {
 
 /**
  * M59 작업 판정: `tasks.request` (the owner's own words of a follow-up, what
- * the size/model decision reads), `tasks.solo` (혼자 빠르게), `tasks.precheck`
- * (what the submit-time check found the team cannot do, as JSON) and
- * `schedules.solo`. Each column is checked on its own, like the plan gate.
+ * the size/model decision reads), `tasks.solo` (혼자 빠르게) and
+ * `tasks.precheck` (what the submit-time check found the team cannot do, as
+ * JSON). Each column is checked on its own, like the plan gate. (M60: the
+ * `schedules` table this also used to extend is gone with 예약.)
  */
-const TASK_JUDGING_COLUMNS: Array<[table: 'tasks' | 'schedules', name: string, ddl: string]> = [
-  ['tasks', 'request', 'request TEXT'],
-  ['tasks', 'solo', 'solo INTEGER NOT NULL DEFAULT 0'],
-  ['tasks', 'precheck', 'precheck TEXT'],
-  ['schedules', 'solo', 'solo INTEGER NOT NULL DEFAULT 0'],
+const TASK_JUDGING_COLUMNS: Array<[name: string, ddl: string]> = [
+  ['request', 'request TEXT'],
+  ['solo', 'solo INTEGER NOT NULL DEFAULT 0'],
+  ['precheck', 'precheck TEXT'],
 ];
 
-function missingTaskJudgingColumns(database: Database.Database): Array<[string, string]> {
-  const have = new Map<string, Set<string> | null>();
-  for (const table of ['tasks', 'schedules']) {
-    const columns = database.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
-    // A table that doesn't exist yet gets every column from schema.sql.
-    have.set(table, columns.length > 0 ? new Set(columns.map((c) => c.name)) : null);
-  }
-  return TASK_JUDGING_COLUMNS.filter(([table, name]) => {
-    const cols = have.get(table);
-    return cols != null && !cols.has(name);
-  }).map(([table, , ddl]) => [table, ddl]);
+function missingTaskJudgingColumns(database: Database.Database): string[] {
+  const columns = database.prepare('PRAGMA table_info(tasks)').all() as Array<{ name: string }>;
+  // A table that doesn't exist yet gets every column from schema.sql.
+  if (columns.length === 0) return [];
+  const have = new Set(columns.map((c) => c.name));
+  return TASK_JUDGING_COLUMNS.filter(([name]) => !have.has(name)).map(([, ddl]) => ddl);
 }
 
 function migrateAddTaskJudging(database: Database.Database): void {
-  for (const [table, ddl] of missingTaskJudgingColumns(database)) {
-    database.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
+  for (const ddl of missingTaskJudgingColumns(database)) {
+    database.exec(`ALTER TABLE tasks ADD COLUMN ${ddl}`);
   }
 }
 
