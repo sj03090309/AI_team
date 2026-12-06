@@ -42,8 +42,10 @@ export type ActivityEvent = z.infer<typeof activityEventSchema>;
 
 /**
  * POST /api/runs/:id/steer { text } → SteerNote. GET same path → { notes }.
- * A note is handed to the next stage that starts (it is never injected into a
- * stage already running), so `consumedStage` stays null until then.
+ * While a Claude stage is running, a note goes straight into that stage's live
+ * session (M59: `consumedLive`). Otherwise — between stages, while resting, on
+ * Codex — it is handed to the next stage that starts, so `consumedStage` stays
+ * null until then.
  */
 export interface SteerNote {
   id: number;
@@ -52,6 +54,8 @@ export interface SteerNote {
   createdAt: string;
   consumedAt: string | null;
   consumedStage: string | null;
+  /** True when the note reached a stage that was already running, not the next one. Absent before M59. */
+  consumedLive?: boolean;
 }
 
 /** WS: a steer note was handed to a stage. */
@@ -60,6 +64,8 @@ export const steerConsumedEventSchema = z.object({
   runId: z.string(),
   noteId: z.number(),
   stage: z.string(),
+  /** M59: delivered into the stage while it was running (not at the start of the next one). */
+  live: z.boolean().optional(),
 });
 export type SteerConsumedEvent = z.infer<typeof steerConsumedEventSchema>;
 

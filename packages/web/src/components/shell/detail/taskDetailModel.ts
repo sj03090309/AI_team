@@ -217,14 +217,26 @@ export interface InputView {
   hint: string | null;
 }
 
+/** Where a note goes, said under the box while the task is going. */
+function steerHint(task: Pick<Task, 'status' | 'runId'> & Partial<Pick<Task, 'engine'>>): string {
+  if (!task.runId) return '아직 시작 전이라 보낼 곳이 없어요.';
+  // M59: a Claude teammate who is working takes it in the middle of the stage.
+  if (task.engine === 'claude' && task.status === 'running') return '지금 일하는 팀원에게 바로 전달돼요.';
+  return '지금 하는 단계가 끝난 뒤, 다음 단계가 시작될 때 팀에게 전달돼요.';
+}
+
 /**
  * The bottom input merges two old ones. While the task is going it is a note to
- * the team (handed to the next stage that starts); once it is finished it is
- * the follow-up that builds on the result. A follow-up is only possible on a
- * finished task that is still the newest in its folder — so for the other
- * states the box stays, switched off, and says what to do instead.
+ * the team (straight into the working stage on Claude, otherwise handed to the
+ * next stage that starts); once it is finished it is the follow-up that builds
+ * on the result. A follow-up is only possible on a finished task that is still
+ * the newest in its folder — so for the other states the box stays, switched
+ * off, and says what to do instead.
  */
-export function inputView(task: Pick<Task, 'status' | 'runId'>, opts: { isLatest: boolean }): InputView {
+export function inputView(
+  task: Pick<Task, 'status' | 'runId'> & Partial<Pick<Task, 'engine'>>,
+  opts: { isLatest: boolean },
+): InputView {
   switch (task.status) {
     case 'pending':
     case 'running':
@@ -236,9 +248,7 @@ export function inputView(task: Pick<Task, 'status' | 'runId'>, opts: { isLatest
         submitLabel: '보내기',
         busyLabel: '보내는 중…',
         enabled: task.runId !== null,
-        hint: task.runId
-          ? '지금 하는 단계가 끝난 뒤, 다음 단계가 시작될 때 팀에게 전달돼요.'
-          : '아직 시작 전이라 보낼 곳이 없어요.',
+        hint: steerHint(task),
       };
     case 'completed':
       return {

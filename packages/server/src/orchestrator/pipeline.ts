@@ -521,6 +521,8 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
       role: agent.name,
       engine,
       tier: tier === 'opus' ? 'opus' : 'sonnet',
+      // M59: notes taken mid-stage and questions to the owner are announced here.
+      onEvent: emit,
     });
 
     recordUsage({

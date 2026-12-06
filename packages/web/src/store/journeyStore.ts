@@ -27,6 +27,8 @@ interface JourneyState {
   activityByRun: Record<string, ActivityEntry[]>;
   /** Steer notes handed to a stage while the view was open: note id → stage. Only for the watched run. */
   steerConsumed: Record<number, string>;
+  /** M59: of those, the ones that went straight into a Claude stage already working. */
+  steerLive: Record<number, true>;
   /** Bumped when stages or the task row may have changed; sections refetch on it. */
   refreshTick: number;
 
@@ -35,7 +37,7 @@ interface JourneyState {
   bump: () => void;
 }
 
-const EMPTY_FEED = { activityByRun: {}, steerConsumed: {} } as const;
+const EMPTY_FEED = { activityByRun: {}, steerConsumed: {}, steerLive: {} } as const;
 
 export const useJourneyStore = create<JourneyState>((set, get) => ({
   openTaskId: null,
@@ -49,6 +51,7 @@ export const useJourneyStore = create<JourneyState>((set, get) => ({
   },
   activityByRun: {},
   steerConsumed: {},
+  steerLive: {},
   refreshTick: 0,
 
   pushActivity: (entry) => {
@@ -62,7 +65,11 @@ export const useJourneyStore = create<JourneyState>((set, get) => ({
 
   markSteerConsumed: (event) => {
     if (event.runId !== get().watchedRunId) return;
-    set((s) => ({ steerConsumed: { ...s.steerConsumed, [event.noteId]: event.stage }, refreshTick: s.refreshTick + 1 }));
+    set((s) => ({
+      steerConsumed: { ...s.steerConsumed, [event.noteId]: event.stage },
+      ...(event.live ? { steerLive: { ...s.steerLive, [event.noteId]: true as const } } : {}),
+      refreshTick: s.refreshTick + 1,
+    }));
   },
 
   bump: () => set((s) => ({ refreshTick: s.refreshTick + 1 })),

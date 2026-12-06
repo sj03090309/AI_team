@@ -94,6 +94,7 @@ function runMigrationsWithBackup(database: Database.Database): void {
   if (needsTasksPlanGateMigration(database)) pending.push(migrateTasksAddPlanGate);
   if (needsTaskJudgingMigration(database)) pending.push(migrateAddTaskJudging);
   if (needsQuotaUsageReadingMigration(database)) pending.push(migrateQuotaAddUsageReading);
+  if (needsSteerNotesLiveMigration(database)) pending.push(migrateSteerNotesAddLive);
   if (pending.length === 0) return;
 
   // Only snapshot when a migration will actually run — not on every boot.
@@ -208,6 +209,22 @@ function migrateAddTaskJudging(database: Database.Database): void {
 
 function needsTaskJudgingMigration(database: Database.Database): boolean {
   return missingTaskJudgingColumns(database).length > 0;
+}
+
+/**
+ * M59: `steer_notes.consumed_live` — the note went straight into a Claude stage
+ * that was already running, rather than waiting for the next stage. Every
+ * older note was handed over at a stage start, so 0 is the truth for them.
+ */
+function migrateSteerNotesAddLive(database: Database.Database): void {
+  const columns = database.prepare('PRAGMA table_info(steer_notes)').all() as Array<{ name: string }>;
+  if (columns.some((c) => c.name === 'consumed_live')) return;
+  database.exec('ALTER TABLE steer_notes ADD COLUMN consumed_live INTEGER NOT NULL DEFAULT 0');
+}
+
+function needsSteerNotesLiveMigration(database: Database.Database): boolean {
+  const columns = database.prepare('PRAGMA table_info(steer_notes)').all() as Array<{ name: string }>;
+  return columns.length > 0 && !columns.some((c) => c.name === 'consumed_live');
 }
 
 /** M10: `tasks.parent_task_id` links a follow-up task to the task it continues. */

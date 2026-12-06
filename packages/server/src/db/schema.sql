@@ -193,18 +193,45 @@ CREATE TABLE IF NOT EXISTS activity (
 CREATE INDEX IF NOT EXISTS idx_activity_run ON activity(run_id);
 
 -- M55 ③: notes the owner adds to a run while it is going. A note is handed to
--- the next stage that starts (consumed_stage says which) — never into a stage
--- already running. Same reasoning as above for having no FOREIGN KEY.
+-- the next stage that starts (consumed_stage says which). M59: while a Claude
+-- stage is running, it goes straight into that stage's session instead
+-- (consumed_live = 1). Same reasoning as above for having no FOREIGN KEY.
+-- consumed_live is added to older databases by db/index.ts.
 CREATE TABLE IF NOT EXISTS steer_notes (
   id INTEGER PRIMARY KEY,
   run_id TEXT NOT NULL,
   text TEXT NOT NULL,
   created_at TEXT NOT NULL,
   consumed_at TEXT,
-  consumed_stage TEXT
+  consumed_stage TEXT,
+  consumed_live INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_steer_notes_run ON steer_notes(run_id);
+
+-- M59 질문 카드(ask_owner): Claude 팀원이 단계 도중에 사장님께 묻는 질문. 정한 시간
+-- (기본 5분) 안에 답이 없으면 default_answer로 진행하고 status = 'assumed'(가정)로
+-- 남는다. 'cancelled' = 단계가 끝나거나 멈춰서 물음을 거둔 것. options는 JSON 배열.
+-- run_id에 FK를 걸지 않은 이유는 위 steer_notes와 같다.
+CREATE TABLE IF NOT EXISTS owner_questions (
+  id TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL,
+  task_id TEXT,
+  stage TEXT NOT NULL,
+  role TEXT NOT NULL,
+  question TEXT NOT NULL,
+  options TEXT NOT NULL DEFAULT '[]',
+  default_answer TEXT NOT NULL,
+  why TEXT,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'answered', 'assumed', 'cancelled')),
+  answer TEXT,
+  created_at TEXT NOT NULL,
+  deadline_at TEXT NOT NULL,
+  resolved_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_owner_questions_run ON owner_questions(run_id);
+CREATE INDEX IF NOT EXISTS idx_owner_questions_status ON owner_questions(status);
 
 -- M55-⑦ 단계 기록: 단계별 시작/끝 시각과, 단계가 작업 폴더에 남긴 git 커밋.
 -- 되돌리기(롤백)가 어떤 커밋을 되돌려야 하는지 추측하지 않도록 파이프라인이

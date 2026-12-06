@@ -6,7 +6,8 @@ import { listActivityByRun, ACTIVITY_MAX_PER_RUN } from '../../db/activity.js';
 import { listArtifactsByRun } from '../../db/artifacts.js';
 import { listLedgerByRun } from '../../db/ledger.js';
 import { findActiveRun, getRun, markRunPrMerged, updateRunStatus } from '../../db/runs.js';
-import { insertSteerNote, listSteerNotes } from '../../db/steer.js';
+import { getSteerNote, insertSteerNote, listSteerNotes } from '../../db/steer.js';
+import { deliverSteerNow } from '../../engine/stage-input.js';
 import { getTaskByRunId } from '../../db/tasks.js';
 import { createRun, runPipeline } from '../../orchestrator/pipeline.js';
 import { cleanupTaskWorktree } from '../../orchestrator/worktree.js';
@@ -145,10 +146,12 @@ export function registerRunRoutes(app: FastifyInstance): void {
   });
 
   /**
-   * M55 ③: "끼어들기" — add an instruction while the run is going. It reaches
-   * the next stage that starts, never one already running (see
-   * engine/steer-prompt.ts). Passes the same loopback/origin guards as every
-   * other route: they are global hooks (index.ts), nothing to repeat here.
+   * M55 ③: "끼어들기" — add an instruction while the run is going. M59: when a
+   * Claude stage is running it goes straight into that stage's session (the
+   * note comes back already consumed, `consumedLive`); otherwise it reaches the
+   * next stage that starts (see engine/steer-prompt.ts). Passes the same
+   * loopback/origin guards as every other route: they are global hooks
+   * (index.ts), nothing to repeat here.
    */
   app.post('/api/runs/:id/steer', async (request, reply) => {
     const { id } = request.params as { id: string };
@@ -161,7 +164,9 @@ export function registerRunRoutes(app: FastifyInstance): void {
     if (!parsed.success) {
       return reply.code(400).send({ error: `지시는 1자 이상 ${STEER_TEXT_MAX_CHARS}자 이하로 적어주세요` });
     }
-    return reply.code(201).send(insertSteerNote(id, parsed.data.text));
+    const note = insertSteerNote(id, parsed.data.text);
+    if (deliverSteerNow(id) > 0) return reply.code(201).send(getSteerNote(note.id) ?? note);
+    return reply.code(201).send(note);
   });
 
   app.get('/api/runs/:id/ledger', async (request) => {

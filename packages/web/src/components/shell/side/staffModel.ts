@@ -1,4 +1,4 @@
-import type { ActivityEntry, QuotaState, Task } from '@aiteam/shared';
+import type { ActivityEntry, OwnerQuestion, QuotaState, Task } from '@aiteam/shared';
 import type { RunBrief } from '../../../api/client';
 import { jobKo, ROSTER, roleKo } from '../../../agents';
 import { clock } from '../../../quotaWindow';
@@ -26,7 +26,7 @@ export interface StaffCard {
   /** The avatar letter: the first syllable of the name. */
   initial: string;
   state: StaffState;
-  /** "일하는 중 · 12분째" / "내 확인을 기다림" / "방금 끝냄" — the words carry the state, colour only backs them. */
+  /** "일하는 중 · 12분째" / "내 확인을 기다림" / "질문에 답을 기다려요" / "방금 끝냄" — the words carry the state, colour only backs them. */
   status: string;
   taskId: string;
   /** The task as the owner knows it: its title, or the start of its request. */
@@ -58,6 +58,8 @@ export interface StaffInput {
   latestByRun: Readonly<Record<string, ActivityEntry>>;
   quota: Pick<QuotaState, 'sleeping' | 'sleepUntil' | 'codex'> | null;
   now: number;
+  /** M59: questions a teammate is waiting on the owner for (store `questions`). */
+  questions?: readonly Pick<OwnerQuestion, 'runId' | 'role' | 'question'>[];
 }
 
 /** How long a finished task's last teammate stays on the board as "방금 끝냄". */
@@ -145,7 +147,7 @@ export function sleepNote(quota: StaffInput['quota'], now: number): string | nul
 }
 
 export function buildStaffView(input: StaffInput, cap = CARD_CAP): StaffView {
-  const { tasks, runBriefs, latestByRun, quota, now } = input;
+  const { tasks, runBriefs, latestByRun, quota, now, questions = [] } = input;
   const working: StaffCard[] = [];
   const waiting: { task: Task; card: StaffCard }[] = [];
   const done: { task: Task; card: StaffCard }[] = [];
@@ -154,7 +156,12 @@ export function buildStaffView(input: StaffInput, cap = CARD_CAP): StaffView {
     const run = task.runId ? runBriefs[task.runId] : undefined;
     const latest = task.runId ? latestByRun[task.runId] : undefined;
 
-    if (task.status === 'running') {
+    const asked = task.status === 'running' && task.runId ? questions.find((q) => q.runId === task.runId) : undefined;
+    if (asked) {
+      // M59: the teammate asked the owner something and is holding still for the answer.
+      const card = makeCard(asked.role, 'waiting', '질문에 답을 기다려요', task, asked.question.replace(/\s+/g, ' ').trim());
+      waiting.push({ task, card });
+    } else if (task.status === 'running') {
       // Without a stage yet the newest activity still says who is acting; with
       // neither there is nobody to put on a card, and the list says "시작하는 중".
       const role = run?.currentStage ?? latest?.role;

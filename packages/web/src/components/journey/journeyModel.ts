@@ -231,16 +231,18 @@ export function mergeActivity(
 
 export interface SteerView {
   delivered: boolean;
-  /** "다음 단계에 전달됨 · 서버 담당" or the wait line. */
+  /** "일하던 서버 담당에게 바로 전달됨" (M59), "다음 단계에 전달됨 · 서버 담당", or the wait line. */
   text: string;
 }
 
 /**
  * Where a note stands. `liveStage` is the stage the socket reported when it was
- * handed over — it can be ahead of the last fetch.
+ * handed over — it can be ahead of the last fetch. `consumedLive`: it went
+ * straight into a Claude stage that was already working (M59).
  */
 export function steerView(note: SteerNote, stages?: readonly StageRecord[], liveStage?: string): SteerView {
   const stage = note.consumedStage ?? liveStage ?? null;
+  if (stage && note.consumedLive) return { delivered: true, text: `일하던 ${stageLabel(stage, stages)}에게 바로 전달됨` };
   if (stage) return { delivered: true, text: `다음 단계에 전달됨 · ${stageLabel(stage, stages)}` };
   return { delivered: false, text: '아직 전달 전 · 다음 단계가 시작될 때 전달돼요' };
 }

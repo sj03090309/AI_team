@@ -1,7 +1,9 @@
 import { createHash, randomBytes } from 'node:crypto';
 import {
   DEFAULT_PHONE_NOTIFY_SETTINGS,
+  PHONE_NOTIFY_EVENTS,
   phoneNotifySettingsSchema,
+  type PhoneNotifyEvent,
   type PhoneNotifySettings,
 } from '@aiteam/shared';
 import { getDb } from './index.js';
@@ -17,11 +19,28 @@ export type PhoneAction = 'approve-plan' | 'retry';
 /** How long a phone button keeps working. */
 export const PHONE_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 
+/** The moments the panel offered before M59. Settings saved back then never saw the newer ones. */
+const FIRST_EVENTS: readonly PhoneNotifyEvent[] = ['done', 'needs-review', 'failed', 'plan-approval', 'auth-problem'];
+
+/**
+ * A moment added after the owner last saved (M59: a teammate's question) is
+ * on for them — they turned alerts on for everything that existed, and never
+ * had the chance to tick this one. What they did see and untick stays off.
+ * `knownEvents` is stored with every save for exactly this.
+ */
+function withNewerEvents(stored: Record<string, unknown>): Record<string, unknown> {
+  if (!Array.isArray(stored.events)) return stored;
+  const known = Array.isArray(stored.knownEvents) ? (stored.knownEvents as unknown[]) : FIRST_EVENTS;
+  const added = PHONE_NOTIFY_EVENTS.filter((e) => !known.includes(e));
+  return added.length === 0 ? stored : { ...stored, events: [...(stored.events as unknown[]), ...added] };
+}
+
 export function getPhoneNotifySettings(): PhoneNotifySettings {
   const row = getDb().prepare('SELECT json FROM phone_notify_settings WHERE id = 1').get() as { json: string } | undefined;
   if (!row) return { ...DEFAULT_PHONE_NOTIFY_SETTINGS, events: [...DEFAULT_PHONE_NOTIFY_SETTINGS.events] };
   try {
-    const parsed = phoneNotifySettingsSchema.safeParse({ ...DEFAULT_PHONE_NOTIFY_SETTINGS, ...JSON.parse(row.json) });
+    const stored = withNewerEvents(JSON.parse(row.json) as Record<string, unknown>);
+    const parsed = phoneNotifySettingsSchema.safeParse({ ...DEFAULT_PHONE_NOTIFY_SETTINGS, ...stored });
     if (parsed.success) return parsed.data;
   } catch {
     // fall through — a broken row reads as "not set up", never as an error page
@@ -29,14 +48,14 @@ export function getPhoneNotifySettings(): PhoneNotifySettings {
   return { ...DEFAULT_PHONE_NOTIFY_SETTINGS, events: [...DEFAULT_PHONE_NOTIFY_SETTINGS.events] };
 }
 
-/** Stores already-validated settings. */
+/** Stores already-validated settings, with the moments the owner could choose from at the time. */
 export function savePhoneNotifySettings(settings: PhoneNotifySettings): void {
   getDb()
     .prepare(
       `INSERT INTO phone_notify_settings (id, json, updated_at) VALUES (1, ?, ?)
        ON CONFLICT(id) DO UPDATE SET json = excluded.json, updated_at = excluded.updated_at`,
     )
-    .run(JSON.stringify(settings), new Date().toISOString());
+    .run(JSON.stringify({ ...settings, knownEvents: [...PHONE_NOTIFY_EVENTS] }), new Date().toISOString());
 }
 
 const hashToken = (token: string): string => createHash('sha256').update(token).digest('hex');
