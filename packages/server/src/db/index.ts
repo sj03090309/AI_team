@@ -8,6 +8,8 @@ import { branchNameFor } from '../git/github.js';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
 let db: Database.Database | undefined;
+/** Statements prepared once per connection (M60) — see prepareCached. */
+const cachedStatements = new Map<string, Database.Statement>();
 
 /**
  * Opens (or returns the already-open) singleton better-sqlite3 connection and
@@ -684,9 +686,26 @@ function migrateQuotaAddUsageReading(database: Database.Database): void {
   }
 }
 
+/**
+ * A prepared statement kept for the life of the connection (M60). For the
+ * queries the scheduler runs on every tick: preparing compiles the SQL each
+ * time, and a tick used to do that for every one of them. Cleared with the
+ * connection, so a reopened database never gets a statement from the old one.
+ */
+export function prepareCached(sql: string): Database.Statement {
+  const database = getDb();
+  let statement = cachedStatements.get(sql);
+  if (!statement) {
+    statement = database.prepare(sql);
+    cachedStatements.set(sql, statement);
+  }
+  return statement;
+}
+
 export function closeDb(): void {
   if (db) {
     db.close();
     db = undefined;
   }
+  cachedStatements.clear();
 }

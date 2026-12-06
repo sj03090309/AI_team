@@ -2,6 +2,7 @@ import { FOLDER_HEALTH_SOURCE, TASK_ENGINES, type Task, type TaskEngine, type Ta
 import { stageImagesOf } from '../attachments/index.js';
 import { config } from '../config.js';
 import { getQuotaState, rolloverWindowIfElapsed, updateQuotaState } from '../db/quota.js';
+import { onQueueStateChange } from '../db/queue-signal.js';
 import { getRun, listRuns, updateRunLastPauseReason, updateRunStatus } from '../db/runs.js';
 import {
   findNextTask,
@@ -22,7 +23,7 @@ import { ownerFolderChanges } from '../orchestrator/land-local.js';
 import { gitBranchTip, gitHeadSha, gitIsAncestorOfHead } from '../orchestrator/workspace-git.js';
 import { branchNameFor } from '../git/github.js';
 import { notifyOwner } from '../notify/owner.js';
-import { usageGateHeldEngines } from './usage-gate.js';
+import { usageGateHeldEngines, usageGateHoldEndsAt } from './usage-gate.js';
 import { diskState } from '../power/disk.js';
 import { setKeepAwake } from '../power/keep-awake.js';
 import { pickRoleToStudy, studyRole } from '../study/index.js';
@@ -32,13 +33,28 @@ import { ensureTaskWorktree } from '../orchestrator/worktree.js';
 import { presetForTask } from '../presets/compose.js';
 import { broadcast } from '../ws/hub.js';
 
-const POLL_INTERVAL_MS = 5_000;
+/**
+ * How long an idle scheduler waits before looking again on its own (M60).
+ *
+ * It used to look every five seconds — two quota reads, the usage gate, a disk
+ * check and the next-task queries, around the clock, with nothing queued. Now
+ * every change it decides on wakes it at once (db/queue-signal.ts: a task
+ * queued, resumed, released, cancelled or finished, an engine put to sleep, a
+ * new usage reading or 내 몫 남기기 setting), a rate-limit sleep or yield
+ * wakes it exactly when it ends, and this slow look is only for what nothing
+ * signals: the disk freeing up, the health check's quiet spell, the study gap.
+ */
+const IDLE_POLL_MS = 60_000;
 /** Never sleep longer than this in one go, guarding against a bogus `resetsAt` from the rate-limit signal. */
 const SLEEP_CAP_MS = 24 * 60 * 60_000;
 /** Exponential-backoff fallback when a rate limit gives us no usable resetsAt (see handlePause). */
 const BACKOFF_STEPS_MS = [60_000, 300_000, 900_000, 1_800_000, 3_600_000];
 
 let timer: ReturnType<typeof setTimeout> | undefined;
+/** When the pending tick is due (epoch ms) — a wake never pushes a sooner one back. */
+let timerDueAt = 0;
+/** True while tick() runs: what it changes itself it has already seen. */
+let ticking = false;
 let started = false;
 /**
  * Workspaces with a task currently in flight (M12). Replaces the old
@@ -129,13 +145,26 @@ export function resumeAfterAuthFix(reloadToken: () => boolean): { resumed: boole
  *
  * Started once at server boot. First runs boot recovery (re-arming any sleep
  * that was in progress, and requeuing work orphaned by a previous crash),
- * then polls: every 5s when idle, immediately after finishing a task, and —
- * while rate-limited — exactly until the reset time.
+ * then ticks: at once whenever the queue or an engine's state changes (M60,
+ * see wakeScheduler), immediately after finishing a task, exactly when a
+ * rate-limit sleep or the owner's hours end, and otherwise once a minute.
  */
 export function startScheduler(): void {
   if (started) return;
   started = true;
+  onQueueStateChange(wakeScheduler);
   recoverOnBoot();
+  scheduleNextTick(0);
+}
+
+/**
+ * Something the scheduler decides on changed — look now (M60). Coalesced: a
+ * burst of changes is one tick, and a change tick() makes itself is skipped,
+ * since it re-reads the queue as it goes.
+ */
+export function wakeScheduler(): void {
+  if (!started || ticking) return;
+  if (timer && timerDueAt <= Date.now()) return;
   scheduleNextTick(0);
 }
 
@@ -149,6 +178,7 @@ export function stopSchedulerForTests(): void {
   if (timer) clearTimeout(timer);
   timer = undefined;
   started = false;
+  onQueueStateChange(null);
   haltedEngines.clear();
   healthCheck?.abort.abort();
   healthCheck = null;
@@ -187,8 +217,10 @@ function recoverOnBoot(): void {
 
 function scheduleNextTick(delayMs: number): void {
   if (timer) clearTimeout(timer);
+  timerDueAt = Date.now() + delayMs;
   timer = setTimeout(() => {
-    void tick();
+    timer = undefined;
+    tick();
   }, delayMs);
 }
 
@@ -202,7 +234,25 @@ function scheduleNextTick(delayMs: number): void {
  * DISTINCT workspaces are now the whole point, and same-workspace exclusion
  * is enforced separately via `activeWorkspaces`.
  */
-async function tick(): Promise<void> {
+function tick(): void {
+  if (!started) return;
+  let nextMs = IDLE_POLL_MS;
+  ticking = true;
+  try {
+    nextMs = Math.min(nextMs, tickOnce());
+  } catch (err) {
+    // Never let one bad tick stop the queue for good: look again at the slow pace.
+    console.error('[scheduler] tick failed:', err);
+  } finally {
+    ticking = false;
+  }
+  scheduleNextTick(nextMs);
+}
+
+/** One look at everything; returns how soon the clock alone changes something (ms). */
+function tickOnce(): number {
+  let nextMs = IDLE_POLL_MS;
+  const now = Date.now();
   // Engines that can't take new work right now: rate-limited (until their
   // window resets) or stopped on a login failure (until a person fixes it).
   // Each engine is its own account — one waiting never holds up the other.
@@ -214,9 +264,11 @@ async function tick(): Promise<void> {
     const q = rolloverWindowIfElapsed(engine);
     if (!q.sleeping) continue;
     const untilMs = q.sleepUntil ? new Date(q.sleepUntil).getTime() : 0;
-    if (untilMs > Date.now()) {
+    if (untilMs > now) {
       unavailable.add(engine);
       sleepingAny = true;
+      // Wake exactly when the window reopens, not up to a poll later.
+      nextMs = Math.min(nextMs, untilMs - now);
       continue;
     }
     // Wake up.
@@ -229,6 +281,8 @@ async function tick(): Promise<void> {
   const yielding = usageGateHeldEngines();
   for (const engine of yielding) unavailable.add(engine);
   if (yielding.length > 0 && findNextTask() != null) sleepingAny = true;
+  const yieldEndsAt = yielding.length > 0 ? usageGateHoldEndsAt() : null;
+  if (yieldEndsAt != null) nextMs = Math.min(nextMs, Math.max(0, yieldEndsAt - now));
   const blockedEngines = [...unavailable];
 
   // Hold the Mac awake for as long as there is real work — including a
@@ -268,7 +322,7 @@ async function tick(): Promise<void> {
   // that the queue is empty and the disk has room for a test run.
   if (!disk.low) maybeHealthCheck();
 
-  scheduleNextTick(POLL_INTERVAL_MS);
+  return nextMs;
 }
 
 /**
@@ -318,6 +372,8 @@ async function runHealthCheck(path: string, abort: AbortController): Promise<voi
     if (healthCheck?.abort === abort) {
       healthCheck = null;
       activeWorkspaces.delete(path);
+      // Work queued in this folder while it was held can start now.
+      wakeScheduler();
     }
   }
 }

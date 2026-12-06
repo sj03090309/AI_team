@@ -216,7 +216,7 @@ export function preflightFolder(path: string): Preflight {
 /**
  * The next folder to check, or null. Folders that are due but not ready are
  * remembered as tried, so they are looked at again in an hour rather than
- * every five seconds.
+ * on every scheduler tick.
  */
 export function nextHealthTarget(opts: DueOptions = {}): string | null {
   const now = opts.now ?? Date.now();

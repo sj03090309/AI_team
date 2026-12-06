@@ -11,7 +11,8 @@ import {
   type TaskStatus,
 } from '@aiteam/shared';
 import { removeTaskAttachments } from '../attachments/index.js';
-import { getDb } from './index.js';
+import { getDb, prepareCached } from './index.js';
+import { queueStateChanged } from './queue-signal.js';
 
 interface TaskRow {
   id: string;
@@ -149,6 +150,7 @@ export function insertTask(input: CreateTaskInput): Task {
       createdAt: now,
       updatedAt: now,
     });
+  queueStateChanged();
   return getTask(input.id)!;
 }
 
@@ -230,6 +232,7 @@ export function updateTask(id: string, input: UpdateTaskInput): Task | undefined
       `UPDATE tasks SET title = @title, prompt = @prompt, priority = @priority, position = @position, status = @status, run_id = @runId, isolated = @isolated, plan_first = @planFirst, solo = @solo, request = @request, precheck = @precheck, hold_reason = @holdReason, updated_at = @updatedAt WHERE id = @id`,
     )
     .run({ id, ...next, updatedAt: new Date().toISOString() });
+  queueStateChanged();
 
   return getTask(id);
 }
@@ -252,7 +255,7 @@ export function getTaskByRunId(runId: string): Task | undefined {
  */
 /** When the queue last changed at all — newest task updatedAt, or null when there are no tasks. */
 export function lastTaskActivityAt(): string | null {
-  const row = getDb().prepare('SELECT MAX(updated_at) AS at FROM tasks').get() as { at: string | null };
+  const row = prepareCached('SELECT MAX(updated_at) AS at FROM tasks').get() as { at: string | null };
   return row.at;
 }
 
@@ -268,13 +271,18 @@ export function deleteTasksByWorkspace(workspacePath: string): number {
   const ids = getDb().prepare('SELECT id FROM tasks WHERE workspace_path = ?').all(workspacePath) as Array<{ id: string }>;
   const changes = getDb().prepare('DELETE FROM tasks WHERE workspace_path = ?').run(workspacePath).changes;
   for (const { id } of ids) removeTaskAttachments(id);
+  if (changes > 0) queueStateChanged();
   return changes;
 }
 
 /** Removes one task row; its attached pictures go with it (M59). */
 export function deleteTask(id: string): boolean {
   const result = getDb().prepare('DELETE FROM tasks WHERE id = ?').run(id);
-  if (result.changes > 0) removeTaskAttachments(id);
+  if (result.changes > 0) {
+    removeTaskAttachments(id);
+    // A deleted failure or plan hold no longer blocks the work queued behind it.
+    queueStateChanged();
+  }
   return result.changes > 0;
 }
 
@@ -356,17 +364,16 @@ export function findNextTask(
       : '') +
     (excludeEngines.length > 0 ? ` AND t.engine NOT IN (${excludeEngines.map(() => '?').join(', ')})` : '');
 
-  const row = getDb()
-    .prepare(
-      `SELECT t.* FROM tasks t
-        WHERE t.status IN ('pending', 'paused')
-          AND t.hold_reason IS NULL
-          ${exclusion}
-          ${BLOCKED_BY_EARLIER_FAILURE}
-        ORDER BY t.priority DESC, t.position ASC
-        LIMIT 1`,
-    )
-    .get(...excludeWorkspaces, ...excludeEngines) as TaskRow | undefined;
+  // Cached per shape (M60): the scheduler asks this several times a tick.
+  const row = prepareCached(
+    `SELECT t.* FROM tasks t
+      WHERE t.status IN ('pending', 'paused')
+        AND t.hold_reason IS NULL
+        ${exclusion}
+        ${BLOCKED_BY_EARLIER_FAILURE}
+      ORDER BY t.priority DESC, t.position ASC
+      LIMIT 1`,
+  ).get(...excludeWorkspaces, ...excludeEngines) as TaskRow | undefined;
   return row ? rowToTask(row) : undefined;
 }
 
@@ -446,7 +453,9 @@ export function holdTaskForPlan(id: string): Task | undefined {
       `UPDATE tasks SET status = 'paused', hold_reason = 'plan-approval', updated_at = ? WHERE id = ?`,
     )
     .run(new Date().toISOString(), id);
-  return result.changes > 0 ? getTask(id) : undefined;
+  if (result.changes === 0) return undefined;
+  queueStateChanged();
+  return getTask(id);
 }
 
 /**
@@ -463,6 +472,7 @@ export function releasePlanHold(id: string, note: string | null): boolean {
         WHERE id = ? AND status = 'paused' AND hold_reason = 'plan-approval'`,
     )
     .run(note, new Date().toISOString(), id);
+  if (result.changes > 0) queueStateChanged();
   return result.changes > 0;
 }
 

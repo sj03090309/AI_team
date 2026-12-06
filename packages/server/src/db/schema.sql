@@ -122,7 +122,7 @@ CREATE TABLE IF NOT EXISTS tasks (
 );
 
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
--- findNextTask() runs on every scheduler tick (every 5s, forever) and is
+-- findNextTask() runs on every scheduler tick (several times a tick) and is
 -- "WHERE status IN (...) ORDER BY priority DESC, position ASC". Matching the
 -- ORDER BY in the index lets SQLite return the first row without sorting.
 CREATE INDEX IF NOT EXISTS idx_tasks_queue ON tasks(status, priority DESC, position ASC);
