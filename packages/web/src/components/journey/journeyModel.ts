@@ -278,6 +278,7 @@ export const ARTIFACT_VERB: Record<string, string> = {
   direction: '원하던 방향이 맞는지 봤어요',
   rework: '지적받은 곳을 고쳤어요',
   'test-result': '잘 되는지 하나씩 확인했어요',
+  'test-fix': '깨진 테스트가 통과하도록 고쳤어요',
 };
 
 /** The run's hand-offs, oldest first. */

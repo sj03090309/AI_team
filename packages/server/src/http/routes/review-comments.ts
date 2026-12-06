@@ -13,7 +13,7 @@ import { precheckRequest } from '../../presets/precheck.js';
 import { validateWorkspacePath } from './shared.js';
 import { acceptAsIs, followUpTitleBase, hasNewerTaskInFolder, queueFollowUpTask } from './tasks.js';
 
-const CODE_ARTIFACT_TYPES: ReadonlySet<ArtifactType> = new Set<ArtifactType>(['diff', 'ui-diff', 'rework']);
+const CODE_ARTIFACT_TYPES: ReadonlySet<ArtifactType> = new Set<ArtifactType>(['diff', 'ui-diff', 'rework', 'test-fix']);
 
 /**
  * 'completed' is the ordinary 이어서 작업 door. 'needs-review' is allowed too:

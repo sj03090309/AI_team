@@ -744,7 +744,11 @@ function demoSettingsFor(path: string): WorkspaceSettings {
 const getFolderSettings: Handler = ({ query }) => {
   const path = text(query.get('path'));
   if (!path) return fail(400, '어느 폴더인지 알려 주세요 (path)');
-  const view: WorkspaceSettingsView = { settings: demoSettingsFor(path), guides: { claudeMd: true, agentsMd: false } };
+  const view: WorkspaceSettingsView = {
+    settings: demoSettingsFor(path),
+    guides: { claudeMd: true, agentsMd: false },
+    testCommandAgentBlocked: false,
+  };
   return ok(view);
 };
 
@@ -765,7 +769,12 @@ const putFolderSettings: Handler = ({ body, ctx }) => {
   if (first) return { status: 400, body: { error: first, fields: errors } };
   const saved: WorkspaceSettings = { workspacePath: path, ...next, updatedAt: iso(ctx.now()) };
   demoFolderSettings.set(path, saved);
-  return ok({ settings: saved, guides: { claudeMd: true, agentsMd: false } } satisfies WorkspaceSettingsView);
+  return ok({
+    settings: saved,
+    guides: { claudeMd: true, agentsMd: false },
+    // The demo has no Bash guard to ask; a chained command is the common case it would refuse.
+    testCommandAgentBlocked: /[;&|<>`$\\]/.test(saved.testCommand),
+  } satisfies WorkspaceSettingsView);
 };
 
 // --- the route table -----------------------------------------------------------------
@@ -847,6 +856,7 @@ const routes: Array<[string, RegExp, Handler]> = [
   ['PUT', /^\/workspace-settings$/, putFolderSettings],
   // No screenshots in the demo: an empty list keeps the journey free of broken images.
   ['GET', new RegExp(`^/runs/${ID}/captures$`), () => ok({ captures: [] })],
+  ['GET', new RegExp(`^/runs/${ID}/test-gate$`), () => ok({ records: [] })],
 ];
 
 function parseBody(body: unknown): Record<string, unknown> {

@@ -566,7 +566,14 @@ async function runTask(task: Task, cwd?: string, note?: string): Promise<void> {
     notifyOwner('done', label, '일을 다 끝냈어요 ✅', { taskId: task.id });
   } else if (finalStatus === 'needs-review') {
     // No sound: nothing is broken and nothing is blocked — it just wants eyes.
-    notifyOwner('needs-review', label, '다 했지만 팀장이 수정을 요구했어요 — 확인해 주세요 👀', { taskId: task.id });
+    notifyOwner(
+      'needs-review',
+      label,
+      result.testsFailed
+        ? '다 했지만 테스트가 통과하지 않아요 — 확인해 주세요 👀'
+        : '다 했지만 팀장이 수정을 요구했어요 — 확인해 주세요 👀',
+      { taskId: task.id },
+    );
   } else {
     notifyOwner('failed', label, '일이 실패했어요 — 확인해 주세요', { sound: true, taskId: task.id });
   }

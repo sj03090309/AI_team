@@ -1,8 +1,10 @@
 import type { StageRecord, Task } from '@aiteam/shared';
+import { getTestGate } from '../../../api/client';
 import { clockMinutes, steerView } from '../../journey/journeyModel';
 import { ActivityLog } from '../../journey/ActivityLog';
 import { StageTimeline } from '../../journey/StageTimeline';
-import type { Load } from '../../journey/useLoad';
+import { useLoad, type Load } from '../../journey/useLoad';
+import { testGateView, toneColor } from './testGateModel';
 import type { useSteer } from './useSteer';
 
 /**
@@ -28,9 +30,87 @@ export function ProgressTab({
   return (
     <div className="flex flex-col gap-6">
       <StageTimeline task={task} runId={runId} load={stages} reload={reloadStages} />
+      <TestGate runId={runId} tick={tick} />
       <SentNotes steer={steer} stages={stages} />
       <ActivityLog runId={runId} task={task} tick={tick} />
     </div>
+  );
+}
+
+/**
+ * M59: the tests the server ran itself — before the team started and after
+ * the code was written. Small on purpose: one line per run, the output folded
+ * away. Nothing is drawn for a task without any (older, or no code written).
+ */
+function TestGate({ runId, tick }: { runId: string | null; tick: number }) {
+  const [load] = useLoad(runId ? () => getTestGate(runId) : null, runId ?? '', tick);
+  const view = load.status === 'ready' ? testGateView(load.data) : null;
+  if (!view) return null;
+
+  return (
+    <section className="panel" aria-labelledby="detail-tests-title">
+      <div className="panel-head">
+        <h3 id="detail-tests-title" className="h-title">
+          테스트 확인
+        </h3>
+        <span className="text-[13px]" style={{ color: toneColor(view.tone) }}>
+          {view.headline}
+        </span>
+      </div>
+
+      <div className="flex flex-col gap-3 px-4 py-3">
+        <p className="text-[12.5px] leading-relaxed" style={{ color: 'var(--text-3)' }}>
+          팀원의 말만 믿지 않고 서버가 이 폴더에서 테스트를 직접 돌렸어요.
+        </p>
+        {view.emptyNote && (
+          <p className="text-[13px] leading-relaxed" style={{ color: 'var(--text-2)' }}>
+            {view.emptyNote}
+          </p>
+        )}
+        {view.rows.length > 0 && (
+          <ul className="flex flex-col gap-3">
+            {view.rows.map((row) => (
+              <li key={row.id} className="pl-3" style={{ borderLeft: `2px solid ${toneColor(row.tone)}` }}>
+                <p className="flex flex-wrap items-baseline gap-x-2 text-[13px]">
+                  <span style={{ color: 'var(--text-2)' }}>{row.label}</span>
+                  <span className="font-bold" style={{ color: toneColor(row.tone) }}>
+                    {row.statusText}
+                  </span>
+                  {row.duration && (
+                    <span className="nums" style={{ color: 'var(--text-3)' }}>
+                      · {row.duration}
+                    </span>
+                  )}
+                  {row.command && (
+                    <code className="min-w-0 break-all font-mono text-[12px]" style={{ color: 'var(--text-3)' }}>
+                      {row.command}
+                    </code>
+                  )}
+                </p>
+                {row.note && (
+                  <p className="mt-0.5 text-[12.5px] leading-relaxed" style={{ color: 'var(--text-2)' }}>
+                    {row.note}
+                  </p>
+                )}
+                {row.output && (
+                  <details className="mt-1">
+                    <summary className="cursor-pointer text-[12.5px]" style={{ color: 'var(--text-3)' }}>
+                      출력 끝부분 보기
+                    </summary>
+                    <pre
+                      className="mt-1 max-h-[240px] overflow-auto whitespace-pre-wrap break-words px-3 py-2 font-mono text-[12px] leading-relaxed"
+                      style={{ background: 'var(--surface-2)', borderRadius: 'var(--r-sm)', color: 'var(--text-2)' }}
+                    >
+                      {row.output}
+                    </pre>
+                  </details>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </section>
   );
 }
 

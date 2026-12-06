@@ -299,7 +299,7 @@ function dossierLines(task: Task, run: { lastPauseReason: string | null } | null
   // The code stages get a file list rather than a patch — enough to say what
   // was touched, which is what "뭐 건드렸어?" actually means.
   const changed = artifacts
-    .filter((a) => a.type === 'diff' || a.type === 'ui-diff' || a.type === 'rework')
+    .filter((a) => a.type === 'diff' || a.type === 'ui-diff' || a.type === 'rework' || a.type === 'test-fix')
     .flatMap((a) => (a.payload as { filesChanged?: string[] } | null)?.filesChanged ?? []);
   if (changed.length > 0) {
     lines.push(`- 건드린 파일: ${[...new Set(changed)].slice(0, 12).join(', ')}`);

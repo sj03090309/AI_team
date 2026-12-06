@@ -317,7 +317,9 @@ test('처음 시작한 실행: 준비 명령이 작업 폴더에서 돌고, 규�
   const ws = initWorkspace();
   saveWorkspaceSettings(ws, fields({
     setupCommand: 'echo ready >> setup.txt',
-    testCommand: 'pnpm test',
+    // Not `pnpm test`: the server now runs this itself (M59 test gate), and in a
+    // folder without package.json pnpm walks up to the nearest one.
+    testCommand: 'echo tests-ok',
     rules: '절대 README를 지우지 마세요',
   }));
   writeFileSync(promptLog, '');
@@ -342,8 +344,8 @@ test('처음 시작한 실행: 준비 명령이 작업 폴더에서 돌고, 규�
   const pm = sections.find((s) => s.startsWith('pm\n'))!;
   const devops = sections.filter((s) => s.startsWith('devops\n')).at(-1)!;
   assert.ok(pm.includes(RULES_HEADING) && pm.includes('절대 README를 지우지 마세요'));
-  assert.ok(!pm.includes('`pnpm test`'));
-  assert.ok(devops.includes(RULES_HEADING) && devops.includes('이 폴더의 테스트 명령: `pnpm test`'));
+  assert.ok(!pm.includes('`echo tests-ok`'));
+  assert.ok(devops.includes(RULES_HEADING) && devops.includes('이 폴더의 테스트 명령: `echo tests-ok`'));
 });
 
 test('준비 명령이 실패하면 실행이 실패하고, 이유에 명령과 마지막 출력이 남는다', async () => {

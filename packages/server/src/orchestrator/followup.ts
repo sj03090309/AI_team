@@ -3,7 +3,7 @@ import { listArtifactsByRun } from '../db/artifacts.js';
 import type { Task } from '@aiteam/shared';
 
 /** Artifact types whose payload carries a git diff. */
-const CODE_TYPES = new Set(['diff', 'ui-diff', 'rework']);
+const CODE_TYPES = new Set(['diff', 'ui-diff', 'rework', 'test-fix']);
 const MAX_FILES_LISTED = 20;
 const MAX_SUMMARY_CHARS = 900;
 

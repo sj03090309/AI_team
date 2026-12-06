@@ -247,7 +247,7 @@ describe('applyEvent', () => {
     const said = store().askLog.map((e) => [e.role, e.text]);
     assert.deepEqual(said, [
       ['assistant', '「가계부」가 멈췄어요. 왜 그런지 물어보시면 기록을 보고 알려드릴게요.'],
-      ['assistant', '「로그인 화면 만들기」는 다 만들었는데 팀장이 수정을 요구했어요. 뭐라고 했는지 물어보세요.'],
+      ['assistant', '「로그인 화면 만들기」는 다 만들었는데 확인할 게 남았어요 (팀장 수정 요구나 테스트 실패). 무엇이 걸렸는지 물어보세요.'],
     ]);
     await flush();
   });

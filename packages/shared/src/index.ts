@@ -13,3 +13,4 @@ export * from './review.js';
 export * from './precheck.js';
 export * from './usage-yield.js';
 export * from './questions.js';
+export * from './test-gate.js';
