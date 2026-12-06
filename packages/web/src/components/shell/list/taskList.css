@@ -1,0 +1,71 @@
+/* ============================================================================
+   Task list (M58, D 시안): cards for what needs the owner or is moving, quiet
+   one-line rows for what waits or is done. Tokens only — nothing new.
+   ========================================================================= */
+.task-card,
+.task-line {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  text-align: left;
+  color: var(--text-1);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface-2);
+  transition:
+    background-color var(--dur) var(--ease),
+    border-color var(--dur) var(--ease),
+    box-shadow var(--dur) var(--ease);
+}
+.task-card {
+  gap: 8px;
+  padding: 12px 16px;
+}
+.task-card:hover {
+  background: var(--surface-3);
+}
+
+/* Waiting and finished rows carry no box until they are pointed at. */
+.task-line {
+  gap: 4px;
+  justify-content: center;
+  min-height: 40px;
+  padding: 8px 16px;
+  border-color: transparent;
+  background: transparent;
+}
+.task-line:hover {
+  background: var(--surface-2);
+}
+
+/* The task open in the detail: a 2px accent ring (1px border + 1px inside it). */
+.task-card[aria-current='true'],
+.task-line[aria-current='true'] {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.task-line[aria-current='true'] {
+  background: var(--surface-2);
+}
+
+/* Stage bar of a running task: one cell per stage. */
+.stage-bar {
+  display: flex;
+  gap: 4px;
+  height: 4px;
+}
+.stage-seg {
+  flex: 1;
+  border-radius: 2px;
+  background: var(--surface-3);
+}
+.task-card:hover .stage-seg[data-state='todo'] {
+  background: var(--line-strong);
+}
+.stage-seg[data-state='done'] {
+  background: var(--accent);
+}
+.stage-seg[data-state='current'] {
+  background: var(--accent-ring);
+}

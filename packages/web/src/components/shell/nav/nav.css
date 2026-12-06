@@ -1,0 +1,43 @@
+/* ============================================================================
+   Left column (M58, D 시안): the folder rows, whose ⚙ appears only where it
+   can be used — on the row you point at, tab into, or have selected.
+   ========================================================================= */
+.nav-folder {
+  display: flex;
+  align-items: center;
+  /* In the stacked layout the rows sit side by side; a long name must give way, not widen the page. */
+  max-width: 100%;
+  border-radius: var(--r-md);
+  transition: background-color var(--dur) var(--ease);
+}
+.nav-folder:hover {
+  background: var(--surface-2);
+}
+.nav-folder[data-active='true'] {
+  background: var(--surface-3);
+}
+
+.nav-gear {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--r-md);
+  color: var(--text-3);
+  font-size: 18px;
+  opacity: 0;
+  transition:
+    opacity var(--dur) var(--ease),
+    color var(--dur) var(--ease),
+    background-color var(--dur) var(--ease);
+}
+.nav-folder:hover .nav-gear,
+.nav-folder:focus-within .nav-gear,
+.nav-folder[data-active='true'] .nav-gear {
+  opacity: 1;
+}
+.nav-gear:hover {
+  color: var(--text-1);
+  background: var(--line-strong);
+}
