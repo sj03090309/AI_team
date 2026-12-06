@@ -26,6 +26,7 @@ import type {
 import type { DemoEngine } from './engine';
 import { type Ctx, cancelTask, windowOf } from './lifecycle';
 import { demoGetPhoneNotify, demoPutPhoneNotify, demoTestPhoneNotify } from './phone';
+import { demoGetUsageYield, demoPutUsageYield } from './usageYield';
 import { demoWarnings, planFor } from './plan';
 import {
   createDemoSchedule,
@@ -214,6 +215,9 @@ const quota: Handler = ({ state, ctx }) => {
     authHalt: null,
     disk: { freeMb: 182_400, low: false },
     codex: { sleeping: false, sleepUntil: null, windowTokensUsed: state.quota.codexTokens },
+    // M59: what Claude would say about the window — shown as "이번 5시간 창 N% 사용".
+    usageReading: { utilizationPct: 38, windowType: 'five_hour', resetsAt: win.resetAt, seenAt: iso(now - 4 * 60_000) },
+    usageGate: null,
   };
   return ok(body);
 };
@@ -808,6 +812,9 @@ const routes: Array<[string, RegExp, Handler]> = [
   ['GET', /^\/phone-notify$/, ({ state }) => demoGetPhoneNotify(state)],
   ['PUT', /^\/phone-notify$/, ({ state, body }) => demoPutPhoneNotify(state, body)],
   ['POST', /^\/phone-notify\/test$/, () => demoTestPhoneNotify()],
+  // M59 내 몫 남기기 — see demo/usageYield.ts.
+  ['GET', /^\/usage-yield$/, ({ state }) => demoGetUsageYield(state)],
+  ['PUT', /^\/usage-yield$/, ({ state, body }) => demoPutUsageYield(state, body)],
   // M56-⑧ 예약 — see demo/schedules.ts.
   ['GET', /^\/schedules$/, ({ state, ctx }) => listDemoSchedules(state, ctx.now())],
   ['POST', /^\/schedules$/, ({ state, ctx, body }) => createDemoSchedule(state, ctx.now(), body)],

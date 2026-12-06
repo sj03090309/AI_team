@@ -7,6 +7,7 @@ import { DEFAULT_TASK_ENGINE, type TaskEngine } from '@aiteam/shared';
 import { looksLikeSecretPath } from '../security/secret-paths.js';
 import { recordActivity, recordToolUse, type ActivityContext } from './activity.js';
 import { claudeCodeStatus } from './login-status.js';
+import { noteRateLimitInfo } from '../scheduler/usage-gate.js';
 
 export type PermissionMode = Options['permissionMode'];
 
@@ -854,6 +855,8 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
       }
 
       if (message.type === 'rate_limit_event') {
+        // M59: how much of the plan window is used, for the usage gate and the dashboard.
+        noteRateLimitInfo(message.rate_limit_info);
         const info = message.rate_limit_info as {
           status: 'allowed' | 'allowed_warning' | 'rejected';
           resetsAt?: number | null;

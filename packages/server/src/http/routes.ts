@@ -12,6 +12,7 @@ import { registerStatusRoutes } from './routes/status.js';
 import { registerTaskRoutes } from './routes/tasks.js';
 import { registerWorkspaceRoutes } from './routes/workspaces.js';
 import { registerWorkspaceSettingsRoutes } from './routes/workspace-settings.js';
+import { registerUsageYieldRoutes } from './routes/usage-yield.js';
 
 /**
  * Registers all HTTP routes on the given fastify instance.
@@ -41,4 +42,5 @@ export function registerHttpRoutes(app: FastifyInstance): void {
   registerPhoneNotifyRoutes(app);
   registerScheduleRoutes(app);
   registerWorkspaceSettingsRoutes(app);
+  registerUsageYieldRoutes(app);
 }

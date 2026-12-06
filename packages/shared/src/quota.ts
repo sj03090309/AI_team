@@ -1,3 +1,5 @@
+import type { UsageGateState, UsageReading } from './usage-yield.js';
+
 /**
  * Single-row snapshot of the Claude Pro/Max rate-limit window and the
  * scheduler's sleep state (see server/src/db/quota.ts and
@@ -33,4 +35,12 @@ export interface QuotaState {
    * running out never pauses the other's tasks. Only on GET /api/quota.
    */
   codex?: { sleeping: boolean; sleepUntil: string | null; windowTokensUsed: number };
+  /**
+   * How much of the plan window Claude last said is used (M59) — null when it
+   * has not said, or the window it spoke of has since refilled. Only on
+   * GET /api/quota.
+   */
+  usageReading?: UsageReading | null;
+  /** Why new stages are being held back right now, if they are (M59). Only on GET /api/quota. */
+  usageGate?: UsageGateState | null;
 }

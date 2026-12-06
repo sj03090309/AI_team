@@ -3,6 +3,7 @@ import { artifactTypeSchema } from './artifacts.js';
 import { runStatusSchema, stageStatusSchema } from './run.js';
 import { taskStatusSchema } from './task.js';
 import { activityEventSchema, steerConsumedEventSchema } from './features.js';
+import { USAGE_WINDOW_TYPES } from './usage-yield.js';
 
 /** Emitted once when a run begins. */
 export const runStartedEventSchema = z.object({
@@ -137,6 +138,21 @@ export const quotaUpdatedEventSchema = z.object({
   windowTokensUsed: z.number(),
   windowResetAt: z.string().nullable(),
   sleeping: z.boolean(),
+  /** M59: how much of the plan window Claude last said is used — see UsageReading. Absent from older senders. */
+  usage: z
+    .object({
+      utilizationPct: z.number(),
+      windowType: z.enum(USAGE_WINDOW_TYPES).nullable(),
+      resetsAt: z.string(),
+      seenAt: z.string(),
+    })
+    .nullable()
+    .optional(),
+  /** M59: why new stages are held back right now, if they are — see UsageGateState. */
+  usageGate: z
+    .object({ kind: z.enum(['yield', 'window-end']), until: z.string() })
+    .nullable()
+    .optional(),
 });
 export type QuotaUpdatedEvent = z.infer<typeof quotaUpdatedEventSchema>;
 

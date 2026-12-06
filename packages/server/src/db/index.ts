@@ -93,6 +93,7 @@ function runMigrationsWithBackup(database: Database.Database): void {
   // Same reason (and same position): plain ADD COLUMNs go after every rebuild.
   if (needsTasksPlanGateMigration(database)) pending.push(migrateTasksAddPlanGate);
   if (needsTaskJudgingMigration(database)) pending.push(migrateAddTaskJudging);
+  if (needsQuotaUsageReadingMigration(database)) pending.push(migrateQuotaAddUsageReading);
   if (pending.length === 0) return;
 
   // Only snapshot when a migration will actually run — not on every boot.
@@ -585,6 +586,30 @@ function migrateTasksStatusAddNeedsReview(database: Database.Database): void {
   `);
   database.pragma('legacy_alter_table = OFF');
   database.pragma('foreign_keys = ON');
+}
+
+/** M59: the plan-usage reading and window-end hold columns on `quota_state`. */
+const QUOTA_USAGE_COLUMNS: ReadonlyArray<[string, string]> = [
+  ['usage_pct', 'REAL'],
+  ['usage_window', 'TEXT'],
+  ['usage_resets_at', 'TEXT'],
+  ['usage_seen_at', 'TEXT'],
+  ['window_end_hold_until', 'TEXT'],
+];
+
+function needsQuotaUsageReadingMigration(database: Database.Database): boolean {
+  const columns = database.prepare('PRAGMA table_info(quota_state)').all() as Array<{ name: string }>;
+  const have = new Set(columns.map((c) => c.name));
+  return columns.length > 0 && QUOTA_USAGE_COLUMNS.some(([name]) => !have.has(name));
+}
+
+/** M59: plain nullable ADD COLUMNs — idempotent, each added only when missing. */
+function migrateQuotaAddUsageReading(database: Database.Database): void {
+  const columns = database.prepare('PRAGMA table_info(quota_state)').all() as Array<{ name: string }>;
+  const have = new Set(columns.map((c) => c.name));
+  for (const [name, type] of QUOTA_USAGE_COLUMNS) {
+    if (!have.has(name)) database.exec(`ALTER TABLE quota_state ADD COLUMN ${name} ${type}`);
+  }
 }
 
 export function closeDb(): void {
