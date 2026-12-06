@@ -802,80 +802,7 @@
 }
 
 /* ============================================================================
-   브리핑 한 줄 (M32)
-   One row per thing that needs the owner. The whole row is the button — the
-   old design put a "비서에게 물어보기" button on every item, which at sixteen
-   rows is sixteen buttons all saying the same thing.
-   ========================================================================= */
-.brief-row {
-  padding: 8px 10px;
-  border-radius: var(--r-sm);
-  border: 1px solid transparent;
-  transition:
-    background var(--dur) var(--ease),
-    border-color var(--dur) var(--ease);
-}
-.brief-row:hover {
-  background: var(--surface-1);
-  border-color: var(--line);
-}
-
-/* Fixed width so the titles beside them line up into a single column the eye
-   can run down. Without it every row starts at a different x. */
-.brief-tag {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 3.4rem;
-  padding: 1px 0;
-  border-radius: 999px;
-  border: 1px solid;
-  font-size: 10.5px;
-  font-weight: 600;
-  opacity: 0.9;
-}
-
-/* The row's own repair button (M45). Quiet until you approach it: on a bad
-   morning there are three of these stacked, and three filled buttons shouting
-   at once is how a briefing turns into a control panel. */
-.brief-fix {
-  padding: 3px 10px;
-  border-radius: 999px;
-  border: 1px solid var(--line-strong);
-  color: var(--text-2);
-  font-size: 12px;
-  font-weight: 500;
-  white-space: nowrap;
-  transition:
-    border-color var(--dur) var(--ease),
-    color var(--dur) var(--ease),
-    background var(--dur) var(--ease);
-}
-.brief-fix:hover:not(:disabled) {
-  border-color: var(--jarvis);
-  color: var(--jarvis);
-  background: var(--jarvis-dim);
-}
-.brief-fix:disabled { opacity: 0.5; }
-
-/* The affordance appears on approach rather than sitting there on every row —
-   present when you are pointing at something, invisible while you scan. */
-.brief-arrow {
-  color: var(--jarvis);
-  opacity: 0;
-  transition: opacity var(--dur) var(--ease);
-}
-.brief-row:hover .brief-arrow,
-.brief-row:focus-visible .brief-arrow {
-  opacity: 1;
-}
-/* Touch and keyboard never hover, so the hint has to be permanent there. */
-@media (hover: none) {
-  .brief-arrow { opacity: 0.75; }
-}
-
-/* ============================================================================
-   Terminal shell (M54): the status line, key legend, folder tree and the
+   Terminal shell (M54): the status line, key legend, folder tabs and the
    keyboard cursor on the queue. Text-first, box-drawn, no glow.
    ========================================================================= */
 .term-bar {
@@ -937,27 +864,6 @@
 .term-btn-quiet:hover {
   color: var(--text-1);
   border-color: var(--line-strong);
-}
-.tree-row {
-  display: flex;
-  width: 100%;
-  align-items: center;
-  gap: 8px;
-  min-height: 32px;
-  padding: 0 14px;
-  text-align: left;
-  font-size: 13px;
-  color: var(--text-2);
-  border-left: 2px solid transparent;
-}
-.tree-row:hover {
-  background: var(--surface-2);
-  color: var(--text-1);
-}
-.tree-row[aria-pressed='true'] {
-  background: var(--accent-dim);
-  border-left-color: var(--accent);
-  color: var(--text-1);
 }
 /* The queue row under the j/k cursor. */
 .row-selected {
