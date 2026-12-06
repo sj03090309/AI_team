@@ -11,6 +11,7 @@ export function WorkspacePicker({
   manualPath,
   setManualPath,
   submitting,
+  compact = false,
 }: {
   workspacePath: string;
   setWorkspacePath: (path: string) => void;
@@ -19,18 +20,21 @@ export function WorkspacePicker({
   manualPath: boolean;
   setManualPath: (manual: boolean) => void;
   submitting: boolean;
+  /** One-line composer (M55): the label is read aloud but not drawn, and the field is small. */
+  compact?: boolean;
 }) {
+  const fieldClass = compact ? 'field field-sm w-auto min-w-0 max-w-[240px] flex-1' : 'field min-w-[180px] flex-1';
   return (
     <>
-      <div className="flex flex-wrap items-center gap-2.5">
-        <label className="w-full h-label sm:w-auto" htmlFor="workspace-select">
-          어느 폴더에 만들까요?
+      <div className={compact ? 'flex min-w-0 items-center gap-2' : 'flex flex-wrap items-center gap-2.5'}>
+        <label className={compact ? 'sr-only' : 'w-full h-label sm:w-auto'} htmlFor="workspace-select">
+          {compact ? '어느 폴더에 맡길까요?' : '어느 폴더에 만들까요?'}
         </label>
 
         {manualPath ? (
           <input
             id="workspace-select"
-            className="field min-w-[180px] flex-1 font-mono text-xs"
+            className={`${fieldClass} font-mono text-xs`}
             placeholder="폴더 주소를 붙여넣어 주세요 (예: /Users/이름/projects/myapp)"
             value={workspacePath}
             onChange={(e) => setWorkspacePath(e.target.value)}
@@ -40,7 +44,7 @@ export function WorkspacePicker({
         ) : (
           <select
             id="workspace-select"
-            className="field min-w-[180px] flex-1"
+            className={fieldClass}
             value={workspacePath}
             onChange={(e) => {
               if (e.target.value === MANUAL) {
@@ -80,7 +84,7 @@ export function WorkspacePicker({
         {manualPath && (
           <button
             type="button"
-            className="btn-ghost shrink-0"
+            className={compact ? 'term-btn shrink-0' : 'btn-ghost shrink-0'}
             onClick={() => {
               setManualPath(false);
               setWorkspacePath(workspaces.recent[0]?.path ?? workspaces.discovered[0]?.path ?? '');
@@ -93,12 +97,12 @@ export function WorkspacePicker({
       </div>
 
       {workspaceLoadState === 'error' && (
-        <p className="text-[12px] leading-relaxed" style={{ color: 'var(--warn)' }} role="status">
+        <p className={`text-[12px] leading-relaxed${compact ? ' w-full' : ''}`} style={{ color: 'var(--warn)' }} role="status">
           프로젝트 목록을 불러오지 못했어요. 폴더 주소를 직접 입력해 주세요.
         </p>
       )}
       {workspaceLoadState === 'loaded' && workspaces.recent.length === 0 && workspaces.discovered.length === 0 && (
-        <p className="text-[12px] leading-relaxed" style={{ color: 'var(--text-3)' }} role="status">
+        <p className={`text-[12px] leading-relaxed${compact ? ' w-full' : ''}`} style={{ color: 'var(--text-3)' }} role="status">
           프로젝트가 없어요. 만들 폴더 주소를 직접 입력해 주세요.
         </p>
       )}

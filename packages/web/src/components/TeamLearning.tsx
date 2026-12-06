@@ -15,7 +15,7 @@ import { useRunStore } from '../store/runStore';
 
 const PREVIEW_COUNT = 4;
 
-export function TeamLearning() {
+export function TeamLearning({ defaultOpen = false }: { defaultOpen?: boolean }) {
   const tasks = useRunStore((s) => s.tasks);
   const [lessons, setLessons] = useState<TeamLesson[]>([]);
   const [showAll, setShowAll] = useState(false);
@@ -25,7 +25,7 @@ export function TeamLearning() {
    * open it was the tallest thing on the page, pushing everything actionable
    * off screen to show a list nobody reads top-to-bottom.
    */
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
 
   const refresh = useCallback(() => {
     getLessons()

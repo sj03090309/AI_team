@@ -230,11 +230,19 @@ export interface FolderSummary {
 }
 
 /**
- * Per-folder counts for the folder tree, busiest-for-the-owner first: folders
+ * Per-folder counts for the folder tabs, busiest-for-the-owner first: folders
  * with something to act on, then ones with work moving, then by last change.
  * Cancelled tasks count toward nothing — the owner stopped them on purpose.
+ *
+ * With `runs` (M55) the counts follow the list's own 내 차례 group: a plan
+ * waiting for approval and finished work with a PR still to land count as
+ * `review` (what needs the owner) instead of waiting / done.
  */
-export function folderSummaries(tasks: Task[], blockedTaskIds: ReadonlySet<string>): FolderSummary[] {
+export function folderSummaries(
+  tasks: Task[],
+  blockedTaskIds: ReadonlySet<string>,
+  runs?: Record<string, { prNumber: number | null; prMergedAt: string | null }>,
+): FolderSummary[] {
   const byPath = new Map<string, FolderSummary>();
   for (const t of tasks) {
     let f = byPath.get(t.workspacePath);
@@ -248,7 +256,10 @@ export function folderSummaries(tasks: Task[], blockedTaskIds: ReadonlySet<strin
       byPath.set(t.workspacePath, f);
     }
     if (t.updatedAt > f.lastAt) f.lastAt = t.updatedAt;
+    const run = runs && t.runId ? runs[t.runId] : undefined;
     if (t.status === 'running') f.running++;
+    else if (t.status === 'paused' && t.holdReason === 'plan-approval' && runs) f.review++;
+    else if (t.status === 'completed' && run?.prNumber != null && run.prMergedAt == null) f.review++;
     else if (t.status === 'pending' || t.status === 'paused') {
       f.waiting++;
       if (blockedTaskIds.has(t.id)) f.held++;

@@ -1,16 +1,12 @@
 import { useEffect } from 'react';
 import { connectWs } from './api/ws';
 import { AuthBanner, DiskBanner } from './components/AuthBanner';
-import { Backlog } from './components/Backlog';
-import { Briefing } from './components/Briefing';
-import { StatusBar } from './components/StatusBar';
+import { JourneyView } from './components/journey/JourneyView';
 import { TaskQueue } from './components/TaskQueue';
-import { TeamChat } from './components/TeamChat';
-import { TeamLearning } from './components/TeamLearning';
-import { TeamStudy } from './components/TeamStudy';
-import { FolderTree } from './components/term/FolderTree';
+import { CommandPalette } from './components/term/CommandPalette';
+import { FolderTabs } from './components/term/FolderTabs';
 import { KeyHints } from './components/term/KeyHints';
-import { OfficeDrawer } from './components/term/OfficeDrawer';
+import { MoreFooter } from './components/term/MoreFooter';
 import { StatusLine } from './components/term/StatusLine';
 import { ensureNotificationPermission } from './notifications';
 import { useRunStore } from './store/runStore';
@@ -35,46 +31,25 @@ export function App() {
     ensureNotificationPermission();
   }, []);
 
-  // Terminal layout (M54): status line on top, key legend at the bottom, and
-  // three panes between — folders | what needs me + the queue | the selected
-  // run's record. Below xl the record pane drops under the queue; below lg
-  // everything stacks.
+  // One-line list layout (M55): a single centred column — status line, folder
+  // tabs, the list with its add-task line, then the 더 보기 line whose panels
+  // open below it. The journey of one task opens over all of it.
   return (
-    <div className="min-h-screen pb-4 md:pb-12">
+    <div className="min-h-screen pb-4 md:pb-16">
       <StatusLine />
 
-      <main className="mx-auto grid max-w-[1680px] grid-cols-1 gap-3 px-3 py-3 lg:grid-cols-[220px_minmax(0,1fr)] xl:grid-cols-[220px_minmax(0,1fr)_400px]">
-        <aside className="min-w-0 lg:sticky lg:top-[52px] lg:self-start">
-          <FolderTree />
-        </aside>
-
-        <div className="flex min-w-0 flex-col gap-3">
-          {/* The one stop that never clears itself — above everything. */}
-          <AuthBanner />
-          <DiskBanner />
-          {/* What needs the owner. Renders nothing on a quiet visit. */}
-          <Briefing />
-          <TaskQueue />
-          {/* Suggestions sit right under the queue: "이거 맡기기" is the same
-              decision as typing a task. */}
-          <Backlog />
-          <OfficeDrawer />
-          {/* Reference material, collapsed by default — last on purpose. */}
-          <TeamLearning />
-          <TeamStudy />
-        </div>
-
-        {/* The selected run: its stages, then its record. Sticky at full
-            width so it stays beside the queue while scrolling. */}
-        <div className="flex min-w-0 flex-col gap-3 lg:col-span-2 xl:sticky xl:top-[52px] xl:col-span-1 xl:h-[calc(100vh-52px-44px)] xl:self-start">
-          <StatusBar />
-          <div className="flex min-h-[420px] flex-1 flex-col xl:min-h-0">
-            <TeamChat />
-          </div>
-        </div>
+      <main className="mx-auto flex max-w-[1080px] flex-col gap-4 px-5 py-4">
+        {/* The one stop that never clears itself — above everything. */}
+        <AuthBanner />
+        <DiskBanner />
+        <FolderTabs />
+        <TaskQueue />
+        <MoreFooter />
       </main>
 
       <KeyHints />
+      <CommandPalette />
+      <JourneyView />
     </div>
   );
 }

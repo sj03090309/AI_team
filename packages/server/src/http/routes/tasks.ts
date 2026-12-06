@@ -264,10 +264,10 @@ export function registerTaskRoutes(app: FastifyInstance): void {
    * automatic shouldn't mean opaque.
    */
   app.post('/api/plan-preview', async (request, reply) => {
-    const body = request.body as { prompt?: unknown };
+    const body = request.body as { prompt?: unknown; planFirst?: unknown };
     const prompt = typeof body?.prompt === 'string' ? body.prompt.trim() : '';
     if (!prompt) return reply.code(400).send({ error: 'prompt is required' });
-    const plan = planTask(prompt);
+    const plan = planTask(prompt, { planFirst: body?.planFirst === true });
     return {
       kind: plan.kind,
       size: plan.size,

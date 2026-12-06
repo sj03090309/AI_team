@@ -16,6 +16,7 @@ import {
 } from '../api/client';
 import { roleKo, withParticle } from '../agents';
 import { notify } from '../notifications';
+import { useJourneyStore } from './journeyStore';
 
 export type StageUiStatus = 'pending' | 'running' | 'done' | 'failed';
 
@@ -780,6 +781,7 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
       // by this) remains the accurate source for what every workspace is
       // actually doing.
       case 'stage-started': {
+        useJourneyStore.getState().bump();
         // The queue shows who is on every running task, not only the one the
         // office is following — keep that line current without a refetch.
         const brief = get().runBriefs[event.runId];
@@ -790,6 +792,7 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
       }
 
       case 'stage-completed': {
+        useJourneyStore.getState().bump();
         if (get().currentRun?.id !== event.runId) break;
         const status: StageUiStatus = event.status === 'completed' ? 'done' : 'failed';
         set({ stages: upsertStage(get().stages, event.stage, event.agent, status) });
@@ -852,6 +855,7 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
       case 'task-updated':
       case 'task-started':
       case 'task-completed': {
+        useJourneyStore.getState().bump();
         // Any real status change resolves the "취소하는 중" state, whatever
         // it resolved to (cancelled, or the pipeline finished the stage it
         // was mid-flight on before the interrupt landed and the task carries
@@ -891,6 +895,18 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
 
       case 'task-cancel-requested': {
         set({ cancelRequested: new Set(get().cancelRequested).add(event.taskId) });
+        break;
+      }
+
+      // M55: what an agent is touching right now, and a steer note reaching a
+      // stage. Both belong to the journey view; nothing here is run state.
+      case 'activity': {
+        useJourneyStore.getState().pushActivity(event.entry);
+        break;
+      }
+
+      case 'steer-consumed': {
+        useJourneyStore.getState().markSteerConsumed(event);
         break;
       }
 

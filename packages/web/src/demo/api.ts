@@ -1,0 +1,780 @@
+import {
+  TASK_ENGINES,
+  reasonForDisplay,
+  taskStatusSchema,
+  type Forecast,
+  type QuotaState,
+  type RollbackResult,
+  type SteerNote,
+  type Task,
+  type TaskEngine,
+  type WsEvent,
+} from '@aiteam/shared';
+import type {
+  AssistantAction,
+  AssistantReply,
+  Briefing,
+  BriefingItem,
+  DeleteInfo,
+  PresetSummary,
+  TaskListResult,
+} from '../api/client';
+import type { DemoEngine } from './engine';
+import { type Ctx, cancelTask, windowOf } from './lifecycle';
+import { planFor } from './plan';
+import {
+  type DemoState,
+  blockedTaskIds,
+  runBriefOf,
+  sortedTasks,
+  taskById,
+  taskForRun,
+} from './state';
+import { HOUR, MIN, fakeSha, folderName, iso, titleFromPrompt } from './util';
+
+/**
+ * The demo's stand-in for the server's HTTP API. It answers every endpoint
+ * the dashboard calls from the in-memory state. A button press changes that
+ * state and sends the events the real server would have sent. Nothing here
+ * touches the network.
+ */
+export interface ApiRequest {
+  method: string;
+  /** Path after "/api", e.g. "/tasks/t-1/accept". */
+  path: string;
+  query: URLSearchParams;
+  body: unknown;
+}
+
+export interface ApiReply {
+  status: number;
+  body: unknown;
+}
+
+interface Call {
+  engine: DemoEngine;
+  state: DemoState;
+  ctx: Ctx;
+  params: string[];
+  query: URLSearchParams;
+  body: Record<string, unknown>;
+}
+
+type Handler = (call: Call) => ApiReply;
+
+const ok = (body: unknown, status = 200): ApiReply => ({ status, body });
+const fail = (status: number, error: string): ApiReply => ({ status, body: { error } });
+const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
+
+const PRESETS: PresetSummary[] = [
+  {
+    name: 'feature-dev',
+    stages: [
+      { stage: 'pm', consumes: [], produces: 'plan' },
+      { stage: 'backend', consumes: ['plan'], produces: 'diff' },
+      { stage: 'qa', consumes: ['plan', 'diff'], produces: 'test-result' },
+      { stage: 'techlead', consumes: ['diff', 'test-result'], produces: 'review' },
+    ],
+  },
+  {
+    name: 'frontend-dev',
+    stages: [
+      { stage: 'pm', consumes: [], produces: 'plan' },
+      { stage: 'designer', consumes: ['plan'], produces: 'design' },
+      { stage: 'frontend', consumes: ['plan', 'design'], produces: 'diff' },
+      { stage: 'techlead', consumes: ['diff'], produces: 'review' },
+    ],
+  },
+  {
+    name: 'build-fix',
+    stages: [
+      { stage: 'pm', consumes: [], produces: 'plan' },
+      { stage: 'devops', consumes: ['plan'], produces: 'diff' },
+      { stage: 'techlead', consumes: ['diff'], produces: 'review' },
+    ],
+  },
+];
+
+// --- helpers -----------------------------------------------------------------
+
+interface NewTaskInput {
+  prompt: string;
+  title?: string;
+  preset?: string;
+  workspacePath: string;
+  priority?: number;
+  engine?: unknown;
+  planFirst?: boolean;
+  isolated?: boolean;
+  parentTaskId?: string;
+}
+
+function addTask(call: Call, input: NewTaskInput): Task {
+  const { state, ctx } = call;
+  const at = iso(ctx.now());
+  state.counters.task += 1;
+  const engine: TaskEngine = TASK_ENGINES.includes(input.engine as TaskEngine) ? (input.engine as TaskEngine) : 'codex';
+  const task: Task = {
+    id: `t-demo-${state.counters.task}`,
+    title: input.title?.trim() || titleFromPrompt(input.prompt),
+    prompt: input.prompt,
+    preset: input.preset?.trim() || 'auto',
+    workspacePath: input.workspacePath,
+    priority: input.priority ?? 0,
+    position: Math.max(0, ...state.tasks.map((t) => t.position)) + 1,
+    status: 'pending',
+    runId: null,
+    parentTaskId: input.parentTaskId ?? null,
+    engine,
+    planFirst: input.planFirst ?? false,
+    isolated: input.isolated ?? false,
+    holdReason: null,
+    createdAt: at,
+    updatedAt: at,
+  };
+  state.tasks.push(task);
+  if (!state.recentWorkspaces.includes(task.workspacePath)) state.recentWorkspaces.unshift(task.workspacePath);
+  return task;
+}
+
+const queuedEvent = (task: Task): WsEvent => ({
+  type: 'task-queued',
+  taskId: task.id,
+  title: task.title,
+  status: task.status,
+  createdAt: task.createdAt,
+});
+
+const updatedEvent = (task: Task): WsEvent => ({
+  type: 'task-updated',
+  taskId: task.id,
+  status: task.status,
+  updatedAt: task.updatedAt,
+});
+
+const notFoundTask = (id: string): ApiReply => fail(404, `「${id}」라는 일을 찾지 못했어요. 목록을 새로고침해 보세요.`);
+
+function dropTask(state: DemoState, task: Task): void {
+  state.tasks = state.tasks.filter((t) => t.id !== task.id);
+  if (task.runId && !state.tasks.some((t) => t.runId === task.runId)) {
+    delete state.runs[task.runId];
+    delete state.stages[task.runId];
+    delete state.artifacts[task.runId];
+    delete state.activity[task.runId];
+    delete state.steer[task.runId];
+  }
+}
+
+function titleOf(task: Task): string {
+  const raw = task.title?.trim() || task.prompt.split('\n')[0];
+  return raw.length > 60 ? `${raw.slice(0, 59)}…` : raw;
+}
+
+// --- reading -----------------------------------------------------------------
+
+const listTasks: Handler = ({ state }) => {
+  const runs: TaskListResult['runs'] = {};
+  for (const t of state.tasks) {
+    const run = t.runId ? state.runs[t.runId] : undefined;
+    if (t.runId && run) runs[t.runId] = runBriefOf(run);
+  }
+  const body: TaskListResult = { tasks: sortedTasks(state), blockedTaskIds: blockedTaskIds(state), runs };
+  return ok(body);
+};
+
+const quota: Handler = ({ state, ctx }) => {
+  const now = ctx.now();
+  const win = windowOf(state, now);
+  const running = state.tasks.find((t) => t.status === 'running');
+  const body: QuotaState = {
+    windowTokensUsed: state.quota.claudeTokens,
+    windowStartedAt: win.startedAt,
+    windowResetAt: win.resetAt,
+    sleeping: false,
+    sleepUntil: null,
+    lastRateLimitAt: iso(now - 26 * HOUR),
+    activeTaskId: running?.id ?? null,
+    activeRunId: running?.runId ?? null,
+    consecutiveFailures: 0,
+    updatedAt: iso(now),
+    authHalt: null,
+    disk: { freeMb: 182_400, low: false },
+    codex: { sleeping: false, sleepUntil: null, windowTokensUsed: state.quota.codexTokens },
+  };
+  return ok(body);
+};
+
+const forecast: Handler = ({ state, ctx }) => {
+  const now = ctx.now();
+  const remaining = state.tasks.filter((t) => t.status === 'pending' || t.status === 'paused' || t.status === 'running');
+  const finished = state.tasks.filter((t) => t.status === 'completed').length;
+  const typical = finished > 0 ? state.typicalRunMinutes : null;
+  if (remaining.length === 0 || typical === null) {
+    const body: Forecast = {
+      remainingTasks: remaining.length,
+      typicalRunMinutes: typical,
+      sampleSize: finished,
+      etaAt: null,
+      basis: remaining.length === 0 ? '남은 일이 없어요.' : '아직 끝낸 일이 없어서 시간을 짐작할 수 없어요.',
+    };
+    return ok(body);
+  }
+  let minutes = 0;
+  for (const t of remaining) {
+    const run = t.runId ? state.runs[t.runId] : undefined;
+    if (t.status === 'running' && run) {
+      const spent = (now - Date.parse(run.createdAt)) / MIN;
+      minutes += Math.max(2, typical - spent);
+    } else {
+      minutes += typical;
+    }
+  }
+  const body: Forecast = {
+    remainingTasks: remaining.length,
+    typicalRunMinutes: typical,
+    sampleSize: finished,
+    etaAt: iso(now + minutes * MIN),
+    basis: `최근에 끝낸 ${finished}건은 보통 ${typical}분씩 걸렸어요. 남은 ${remaining.length}건을 차례로 하면 이 시각쯤 끝나요.`,
+  };
+  return ok(body);
+};
+
+const briefing: Handler = ({ state, query, ctx }) => {
+  const since = query.get('since');
+  const blocked = new Set(blockedTaskIds(state));
+  const toItem = (t: Task, withReason: boolean): BriefingItem => ({
+    taskId: t.id,
+    title: titleOf(t),
+    workspace: folderName(t.workspacePath),
+    reason: withReason && t.runId ? (state.runs[t.runId]?.lastPauseReason ?? null) : null,
+    runId: t.runId,
+  });
+  const isNew = (iso8601: string) => since == null || iso8601 > since;
+  const body: Briefing = {
+    since,
+    generatedAt: iso(ctx.now()),
+    needsYou: {
+      needsReview: state.tasks.filter((t) => t.status === 'needs-review').map((t) => toItem(t, true)),
+      failed: state.tasks.filter((t) => t.status === 'failed').map((t) => toItem(t, true)),
+      blocked: state.tasks.filter((t) => blocked.has(t.id)).map((t) => toItem(t, false)),
+      readyToMerge: state.tasks
+        .filter((t) => {
+          const run = t.runId ? state.runs[t.runId] : undefined;
+          return t.status === 'completed' && run?.prNumber != null && run.prMergedAt == null;
+        })
+        .map((t) => toItem(t, false)),
+    },
+    done: state.tasks.filter((t) => t.status === 'completed' && isNew(t.updatedAt)).map((t) => toItem(t, false)),
+    now: {
+      running: state.tasks.filter((t) => t.status === 'running').map((t) => toItem(t, false)),
+      waiting: state.tasks.filter((t) => t.status === 'pending' && !blocked.has(t.id)).length,
+      sleeping: false,
+      sleepUntil: null,
+      windowTokensUsed: state.quota.claudeTokens,
+    },
+    grew: {
+      newLessons: state.lessons.filter((l) => isNew(l.at)).length,
+      repeatedLessons: state.lessons.filter((l) => l.hits > 1 && isNew(l.at)).length,
+      studiedRoles: state.trends.filter((t) => isNew(t.studiedAt)).map((t) => t.role),
+    },
+    suggestions: state.backlog.filter((b) => b.status === 'open').length,
+  };
+  return ok(body);
+};
+
+const workspaces: Handler = ({ state }) => {
+  const option = (path: string) => ({ path, name: folderName(path), display: path });
+  return ok({
+    recent: state.recentWorkspaces.map(option),
+    discovered: state.discoveredWorkspaces.filter((p) => !state.recentWorkspaces.includes(p)).map(option),
+  });
+};
+
+const deleteInfo: Handler = ({ state, params }) => {
+  const task = taskById(state, params[0]);
+  if (!task) return notFoundTask(params[0]);
+  const sharing = state.tasks.filter((t) => t.workspacePath === task.workspacePath);
+  const body: DeleteInfo = {
+    workspacePath: task.workspacePath,
+    folderName: folderName(task.workspacePath),
+    blockedReason: sharing.some((t) => t.status === 'running') ? '지금 일하는 중이라 지울 수 없어요. 끝난 뒤에 다시 해 주세요.' : null,
+    affectedTasks: sharing.map((t) => ({ id: t.id, title: t.title, status: t.status })),
+    githubUrl: null,
+  };
+  return ok(body);
+};
+
+// --- one run -----------------------------------------------------------------
+
+const getRun: Handler = ({ state, params }) => {
+  const run = state.runs[params[0]];
+  return run ? ok(run) : fail(404, `기록「${params[0]}」을 찾지 못했어요.`);
+};
+
+const getArtifacts: Handler = ({ state, params }) => {
+  if (!state.runs[params[0]]) return fail(404, `기록「${params[0]}」을 찾지 못했어요.`);
+  return ok({ artifacts: state.artifacts[params[0]] ?? [] });
+};
+
+const getActivity: Handler = ({ state, params, query }) => {
+  if (!state.runs[params[0]]) return fail(404, `기록「${params[0]}」을 찾지 못했어요.`);
+  const limit = Math.max(1, Math.min(1000, Number(query.get('limit')) || 200));
+  return ok({ entries: (state.activity[params[0]] ?? []).slice(-limit) });
+};
+
+const getStages: Handler = ({ state, params }) => {
+  if (!state.runs[params[0]]) return fail(404, `기록「${params[0]}」을 찾지 못했어요.`);
+  return ok({ stages: state.stages[params[0]] ?? [] });
+};
+
+const getSteer: Handler = ({ state, params }) => {
+  if (!state.runs[params[0]]) return fail(404, `기록「${params[0]}」을 찾지 못했어요.`);
+  return ok({ notes: state.steer[params[0]] ?? [] });
+};
+
+const postSteer: Handler = ({ state, params, body, ctx }) => {
+  const run = state.runs[params[0]];
+  if (!run) return fail(404, `기록「${params[0]}」을 찾지 못했어요.`);
+  const note = text(body.text);
+  if (!note) return fail(400, '남길 말을 적어주세요.');
+  if (run.status !== 'running') return fail(409, '지금 일하는 중인 일에만 말을 남길 수 있어요.');
+  state.counters.steer += 1;
+  const created: SteerNote = {
+    id: state.counters.steer,
+    runId: run.id,
+    text: note,
+    createdAt: iso(ctx.now()),
+    consumedAt: null,
+    consumedStage: null,
+  };
+  (state.steer[run.id] ??= []).push(created);
+  return ok(created, 201);
+};
+
+const rollback: Handler = ({ state, params, body, ctx }) => {
+  const runId = params[0];
+  const run = state.runs[runId];
+  if (!run) return fail(404, `기록「${runId}」을 찾지 못했어요.`);
+  const records = state.stages[runId] ?? [];
+  const index = records.findIndex((r) => r.stage === text(body.toStage));
+  if (index === -1) return fail(400, '어느 단계로 돌아갈지 골라주세요.');
+  if (run.status === 'running') return fail(409, '일하는 중에는 되돌릴 수 없어요. 먼저 멈춰주세요.');
+  if (!records[index].canRollbackTo) return fail(409, '이 단계로는 되돌릴 수 없어요. 그 뒤에 바뀐 파일이 없어요.');
+
+  const reverted = records
+    .slice(index + 1)
+    .filter((r) => r.commitSha)
+    .map((r) => r.commitSha as string)
+    .reverse();
+  const head = fakeSha(`${runId}:revert:${records[index].stage}:${ctx.now()}`);
+  records.forEach((r, i) => {
+    r.canRollbackTo = i < index && records.slice(i + 1, index + 1).some((x) => x.commitSha);
+  });
+  run.updatedAt = iso(ctx.now());
+  const result: RollbackResult = { reverted, head };
+  return ok(result);
+};
+
+const mergePr: Handler = ({ engine, state, params, ctx }) => {
+  const run = state.runs[params[0]];
+  if (!run) return fail(404, `기록「${params[0]}」을 찾지 못했어요.`);
+  if (run.prNumber == null) return fail(409, '올릴 PR이 없어요.');
+  if (run.prMergedAt) return fail(409, '이미 반영했어요.');
+  run.prMergedAt = iso(ctx.now());
+  run.updatedAt = run.prMergedAt;
+  const task = taskForRun(state, run.id);
+  if (task) {
+    task.updatedAt = run.prMergedAt;
+    engine.emit([updatedEvent(task)]);
+  }
+  return ok({ merged: true });
+};
+
+// --- tasks -------------------------------------------------------------------
+
+const createTask: Handler = (call) => {
+  const prompt = text(call.body.prompt);
+  const workspacePath = text(call.body.workspacePath);
+  if (!prompt) return fail(400, '맡길 일을 적어주세요.');
+  if (!workspacePath) return fail(400, '어느 폴더에서 일할지 골라주세요.');
+  const task = addTask(call, {
+    prompt,
+    title: text(call.body.title),
+    preset: text(call.body.preset),
+    workspacePath,
+    priority: typeof call.body.priority === 'number' ? call.body.priority : 0,
+    engine: call.body.engine,
+    planFirst: call.body.planFirst === true,
+    isolated: call.body.isolated === true,
+  });
+  call.engine.emit([queuedEvent(task)]);
+  return ok(task, 201);
+};
+
+const createBatch: Handler = (call) => {
+  const workspacePath = text(call.body.workspacePath);
+  const prompts = Array.isArray(call.body.prompts) ? call.body.prompts.map(text).filter(Boolean) : [];
+  if (prompts.length === 0) return fail(400, '맡길 일을 한 줄에 하나씩 적어주세요.');
+  if (!workspacePath) return fail(400, '어느 폴더에서 일할지 골라주세요.');
+  const tasks = prompts.map((prompt) =>
+    addTask(call, { prompt, workspacePath, preset: text(call.body.preset), engine: call.body.engine }),
+  );
+  call.engine.emit(tasks.map(queuedEvent));
+  return ok({ tasks }, 201);
+};
+
+const planPreview: Handler = ({ state, body }) => {
+  const prompt = text(body.prompt);
+  if (!prompt) return fail(400, '무엇을 할지 먼저 적어주세요.');
+  // A request the demo already knows keeps the team it really has.
+  const known = Object.values(state.runs).find((r) => r.task === prompt);
+  const plan = planFor(prompt);
+  if (known && state.stages[known.id]) {
+    return ok({ ...plan, stages: state.stages[known.id].map((s) => s.stage) });
+  }
+  return ok({ kind: plan.kind, size: plan.size, reason: plan.reason, stages: plan.stages });
+};
+
+const patchTask: Handler = ({ engine, state, params, body, ctx }) => {
+  const task = taskById(state, params[0]);
+  if (!task) return notFoundTask(params[0]);
+  const onlyPending = ['prompt', 'planFirst', 'isolated'].some((k) => k in body);
+  if (onlyPending && task.status !== 'pending') {
+    return fail(409, '아직 시작하기 전인 일만 내용을 바꿀 수 있어요.');
+  }
+  if ('status' in body) {
+    const parsed = taskStatusSchema.safeParse(body.status);
+    if (!parsed.success) return fail(400, '바꿀 수 없는 상태예요.');
+    if (task.status === 'running') return fail(409, '일하는 중인 일은 "취소"로 멈춰주세요.');
+    task.status = parsed.data;
+  }
+  if (typeof body.title === 'string') task.title = body.title.trim() || task.title;
+  if (typeof body.prompt === 'string' && text(body.prompt)) task.prompt = text(body.prompt);
+  if (typeof body.priority === 'number') task.priority = body.priority;
+  if (typeof body.position === 'number') task.position = body.position;
+  if (typeof body.planFirst === 'boolean') task.planFirst = body.planFirst;
+  if (typeof body.isolated === 'boolean') task.isolated = body.isolated;
+  task.updatedAt = iso(ctx.now());
+  engine.emit([updatedEvent(task)]);
+  return ok(task);
+};
+
+const removeTask: Handler = ({ engine, state, params, ctx }) => {
+  const task = taskById(state, params[0]);
+  if (!task) return notFoundTask(params[0]);
+  if (task.status === 'running') return fail(409, '일하는 중이라 지울 수 없어요. 먼저 취소해 주세요.');
+  dropTask(state, task);
+  engine.emit([{ type: 'task-updated', taskId: task.id, status: 'cancelled', updatedAt: iso(ctx.now()) }]);
+  return ok({ removed: true });
+};
+
+const followUp: Handler = (call) => {
+  const parent = taskById(call.state, call.params[0]);
+  if (!parent) return notFoundTask(call.params[0]);
+  const prompt = text(call.body.prompt);
+  if (!prompt) return fail(400, '이어서 하고 싶은 일을 적어주세요.');
+  const task = addTask(call, {
+    prompt,
+    workspacePath: parent.workspacePath,
+    engine: parent.engine,
+    parentTaskId: parent.id,
+  });
+  call.engine.emit([queuedEvent(task)]);
+  return ok(task, 201);
+};
+
+const cancel: Handler = ({ engine, state, params, ctx }) => {
+  const task = taskById(state, params[0]);
+  if (!task) return notFoundTask(params[0]);
+  if (!['pending', 'paused', 'running'].includes(task.status)) {
+    return fail(409, '이미 끝났거나 멈춘 일이에요.');
+  }
+  const wasRunning = task.status === 'running';
+  engine.emit(cancelTask(ctx, task));
+  return ok(wasRunning ? { cancelled: true, requested: true } : { cancelled: true });
+};
+
+const retry: Handler = ({ engine, state, params, ctx }) => {
+  const task = taskById(state, params[0]);
+  if (!task) return notFoundTask(params[0]);
+  if (task.status !== 'failed' && task.status !== 'cancelled') return fail(409, '멈추거나 실패한 일만 다시 할 수 있어요.');
+  task.status = 'pending';
+  task.updatedAt = iso(ctx.now());
+  engine.emit([updatedEvent(task)]);
+  return ok({ retrying: true, resumedRunId: task.runId });
+};
+
+const accept: Handler = ({ engine, state, params, ctx }) => {
+  const task = taskById(state, params[0]);
+  if (!task) return notFoundTask(params[0]);
+  if (task.status !== 'needs-review') return fail(409, '봐달라고 한 일이 아니에요.');
+  const run = task.runId ? state.runs[task.runId] : undefined;
+  const at = iso(ctx.now());
+  let prUrl: string | null = null;
+  if (run) {
+    const folder = folderName(task.workspacePath);
+    const used = Object.values(state.runs)
+      .filter((r) => r.prUrl?.includes(`/demo/${folder}/pull/`))
+      .map((r) => r.prNumber ?? 0);
+    const number = Math.max(0, ...used) + 1;
+    run.prNumber = number;
+    run.prUrl = prUrl = `https://example.com/demo/${folder}/pull/${number}`;
+    run.prBranch = `aiteam/${task.id.replace(/^t-/, '')}`;
+    run.prMergedAt = null;
+    run.lastPauseReason = null;
+    run.updatedAt = at;
+  }
+  task.status = 'completed';
+  task.updatedAt = at;
+  engine.emit([updatedEvent(task)]);
+  return ok({ accepted: true, prUrl, publishError: null });
+};
+
+const approvePlan: Handler = ({ engine, state, params, body, ctx }) => {
+  const task = taskById(state, params[0]);
+  if (!task) return notFoundTask(params[0]);
+  if (task.status !== 'paused' || !task.holdReason) return fail(409, '승인을 기다리는 일이 아니에요.');
+  const at = iso(ctx.now());
+  const note = text(body.note);
+  if (note && task.runId) {
+    state.counters.steer += 1;
+    (state.steer[task.runId] ??= []).push({
+      id: state.counters.steer,
+      runId: task.runId,
+      text: note,
+      createdAt: at,
+      consumedAt: null,
+      consumedStage: null,
+    });
+  }
+  const run = task.runId ? state.runs[task.runId] : undefined;
+  if (run) {
+    run.status = 'queued';
+    run.lastPauseReason = null;
+    run.updatedAt = at;
+  }
+  task.status = 'pending';
+  task.holdReason = null;
+  task.updatedAt = at;
+  engine.emit([updatedEvent(task)]);
+  return ok({ approved: true });
+};
+
+const revisePlan: Handler = ({ engine, state, params, body, ctx }) => {
+  const task = taskById(state, params[0]);
+  if (!task) return notFoundTask(params[0]);
+  if (task.status !== 'paused' || !task.holdReason || !task.runId) return fail(409, '계획을 기다리는 일이 아니에요.');
+  const feedback = text(body.feedback);
+  if (!feedback) return fail(400, '어떻게 고치면 좋을지 적어주세요.');
+
+  const at = iso(ctx.now());
+  const list = (state.artifacts[task.runId] ??= []);
+  const previous = [...list].reverse().find((a) => a.type === 'plan');
+  const previousText = (previous?.payload as { summary?: string } | undefined)?.summary ?? '';
+  state.counters.artifact += 1;
+  const revised = {
+    id: `a-${task.runId}-plan-${state.counters.artifact}`,
+    runId: task.runId,
+    type: 'plan' as const,
+    producedBy: 'pm',
+    parentIds: previous ? [previous.id] : [],
+    createdAt: at,
+    payload: { summary: `${previousText}\n\n## 고친 점\n- 말씀하신 내용을 계획에 넣었어요: ${feedback}` },
+  };
+  list.push(revised);
+  task.updatedAt = at;
+  engine.emit(
+    [
+      {
+        type: 'artifact-created',
+        runId: task.runId,
+        artifactId: revised.id,
+        artifactType: 'plan',
+        producedBy: 'pm',
+        createdAt: at,
+      },
+      updatedEvent(task),
+    ],
+    // A rewritten plan takes a moment, so it arrives well after the button press.
+    30,
+  );
+  return ok({ revising: true });
+};
+
+const deleteWorkspace: Handler = ({ engine, state, params, body, ctx }) => {
+  const task = taskById(state, params[0]);
+  if (!task) return notFoundTask(params[0]);
+  const name = folderName(task.workspacePath);
+  if (text(body.confirm) !== name) return fail(400, `폴더 이름 "${name}"을 똑같이 적어야 지울 수 있어요.`);
+  const sharing = state.tasks.filter((t) => t.workspacePath === task.workspacePath);
+  if (sharing.some((t) => t.status === 'running')) return fail(409, '지금 일하는 중이라 지울 수 없어요.');
+  const at = iso(ctx.now());
+  for (const t of sharing) dropTask(state, t);
+  state.recentWorkspaces = state.recentWorkspaces.filter((p) => p !== task.workspacePath);
+  engine.emit(sharing.map((t) => ({ type: 'task-updated' as const, taskId: t.id, status: 'cancelled' as const, updatedAt: at })));
+  return ok({ deleted: true });
+};
+
+// --- backlog, assistant, learning ------------------------------------------------
+
+const listBacklog: Handler = ({ state }) => ok({ backlog: state.backlog });
+
+const queueBacklog: Handler = (call) => {
+  const item = call.state.backlog.find((b) => b.id === call.params[0]);
+  if (!item) return fail(404, '그 제안을 찾지 못했어요.');
+  if (item.status !== 'open') return fail(409, '이미 처리한 제안이에요.');
+  const task = addTask(call, { prompt: `${item.title}\n${item.detail}`, title: item.title, workspacePath: item.workspacePath });
+  item.status = 'queued';
+  item.taskId = task.id;
+  item.updatedAt = task.createdAt;
+  call.engine.emit([queuedEvent(task)]);
+  return ok({ queued: true, task }, 201);
+};
+
+const dismissBacklog: Handler = ({ state, params, ctx }) => {
+  const item = state.backlog.find((b) => b.id === params[0]);
+  if (!item) return fail(404, '그 제안을 찾지 못했어요.');
+  item.status = 'dismissed';
+  item.updatedAt = iso(ctx.now());
+  return ok({ dismissed: true });
+};
+
+const dismissAllBacklog: Handler = ({ state, body, ctx }) => {
+  const source = text(body.source);
+  let count = 0;
+  for (const item of state.backlog) {
+    if (item.status !== 'open' || (source && item.source !== source)) continue;
+    item.status = 'dismissed';
+    item.updatedAt = iso(ctx.now());
+    count += 1;
+  }
+  return ok({ dismissed: count });
+};
+
+function answer(state: DemoState, message: string): AssistantReply {
+  const failed = state.tasks.find((t) => t.status === 'failed');
+  const review = state.tasks.filter((t) => t.status === 'needs-review');
+  const running = state.tasks.filter((t) => t.status === 'running');
+  const toMerge = state.tasks.filter((t) => {
+    const run = t.runId ? state.runs[t.runId] : undefined;
+    return t.status === 'completed' && run?.prNumber != null && run.prMergedAt == null;
+  });
+
+  if (/실패|멈춘|왜|안 ?돼/.test(message) && failed) {
+    const reason = reasonForDisplay(failed.runId ? state.runs[failed.runId]?.lastPauseReason : null);
+    const action: AssistantAction = {
+      kind: 'retry',
+      taskId: failed.id,
+      label: '다시 해보기',
+      detail: `멈춘 「${titleOf(failed)}」을 끝난 단계는 건너뛰고 이어서 다시 해요`,
+    };
+    return { text: `「${titleOf(failed)}」가 멈췄어요. ${reason || '기록을 보면 이유가 적혀 있어요.'}`, actions: [action], offline: true };
+  }
+  if (/반영|합치|머지|올려/.test(message) && toMerge.length > 0) {
+    const first = toMerge[0];
+    const run = state.runs[first.runId ?? ''];
+    return {
+      text: `「${titleOf(first)}」는 다 만들어서 올릴 준비가 끝났어요. 합치면 실제 프로젝트에 들어가요.`,
+      actions: run
+        ? [{ kind: 'merge', runId: run.id, taskId: first.id, label: '반영하기', detail: `PR #${run.prNumber}을 프로젝트에 합쳐요` }]
+        : [],
+      offline: true,
+    };
+  }
+  if (/검토|리뷰|봐줘|확인/.test(message) && review.length > 0) {
+    return {
+      text: `${review.length}건이 팀장의 확인을 기다리고 있어요. 「${titleOf(review[0])}」는 입력 검사가 더 필요하다고 해서 멈춰 있어요.`,
+      actions: [],
+      offline: true,
+    };
+  }
+  if (/지금|상황|진행|뭐 ?해|뭐하/.test(message)) {
+    const now = running.length > 0 ? `지금은 「${titleOf(running[0])}」를 하고 있어요.` : '지금은 쉬고 있어요.';
+    const waiting = state.tasks.filter((t) => t.status === 'pending').length;
+    return { text: `${now} 기다리는 일이 ${waiting}건 있어요.`, actions: [], offline: true };
+  }
+  return {
+    text: '여기는 데모라서 미리 준비한 답만 해요. "지금 상황", "실패한 일", "검토할 일", "반영할 일"을 물어보세요.',
+    actions: [],
+    offline: true,
+  };
+}
+
+const ask: Handler = ({ state, body }) => {
+  const message = text(body.message);
+  if (!message) return fail(400, '물어볼 말을 적어주세요.');
+  return ok(answer(state, message));
+};
+
+// --- the route table -----------------------------------------------------------------
+
+const ID = '([^/]+)';
+const routes: Array<[string, RegExp, Handler]> = [
+  ['GET', /^\/presets$/, () => ok({ presets: PRESETS })],
+  ['POST', /^\/runs$/, (call) => {
+    const task = text(call.body.task);
+    if (!task) return fail(400, '무엇을 할지 적어주세요.');
+    const created = addTask(call, { prompt: task, workspacePath: call.state.recentWorkspaces[0] ?? '/demo/todo-app' });
+    call.engine.emit([queuedEvent(created)]);
+    return ok({ runId: `run-${created.id.replace(/^t-/, '')}` }, 201);
+  }],
+  ['GET', new RegExp(`^/runs/${ID}$`), getRun],
+  ['GET', new RegExp(`^/runs/${ID}/artifacts$`), getArtifacts],
+  ['GET', new RegExp(`^/runs/${ID}/activity$`), getActivity],
+  ['GET', new RegExp(`^/runs/${ID}/stages$`), getStages],
+  ['GET', new RegExp(`^/runs/${ID}/steer$`), getSteer],
+  ['POST', new RegExp(`^/runs/${ID}/steer$`), postSteer],
+  ['POST', new RegExp(`^/runs/${ID}/rollback$`), rollback],
+  ['POST', new RegExp(`^/runs/${ID}/merge$`), mergePr],
+  ['GET', /^\/tasks$/, listTasks],
+  ['POST', /^\/tasks$/, createTask],
+  ['POST', /^\/tasks\/batch$/, createBatch],
+  ['PATCH', new RegExp(`^/tasks/${ID}$`), patchTask],
+  ['DELETE', new RegExp(`^/tasks/${ID}$`), removeTask],
+  ['POST', new RegExp(`^/tasks/${ID}/follow-up$`), followUp],
+  ['POST', new RegExp(`^/tasks/${ID}/cancel$`), cancel],
+  ['POST', new RegExp(`^/tasks/${ID}/retry$`), retry],
+  ['POST', new RegExp(`^/tasks/${ID}/accept$`), accept],
+  ['POST', new RegExp(`^/tasks/${ID}/approve-plan$`), approvePlan],
+  ['POST', new RegExp(`^/tasks/${ID}/revise-plan$`), revisePlan],
+  ['GET', new RegExp(`^/tasks/${ID}/delete-info$`), deleteInfo],
+  ['POST', new RegExp(`^/tasks/${ID}/delete-workspace$`), deleteWorkspace],
+  ['POST', /^\/plan-preview$/, planPreview],
+  ['GET', /^\/workspaces$/, workspaces],
+  ['GET', /^\/quota$/, quota],
+  ['GET', /^\/forecast$/, forecast],
+  ['GET', /^\/engines$/, () => ok({ claude: { ready: true, reason: null }, codex: { ready: true, reason: null } })],
+  ['POST', /^\/scheduler\/resume$/, () => ok({ resumed: true, tokenReloaded: false })],
+  ['GET', /^\/briefing$/, briefing],
+  ['POST', /^\/ask$/, ask],
+  ['GET', /^\/trends$/, ({ state }) => ok({ trends: state.trends })],
+  ['GET', /^\/lessons$/, ({ state }) => ok({ lessons: state.lessons })],
+  ['GET', /^\/backlog$/, listBacklog],
+  ['POST', /^\/backlog\/dismiss-all$/, dismissAllBacklog],
+  ['POST', new RegExp(`^/backlog/${ID}/queue$`), queueBacklog],
+  ['POST', new RegExp(`^/backlog/${ID}/dismiss$`), dismissBacklog],
+];
+
+function parseBody(body: unknown): Record<string, unknown> {
+  return body !== null && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+}
+
+export function handleApi(engine: DemoEngine, req: ApiRequest): ApiReply {
+  const method = req.method.toUpperCase();
+  const path = req.path.length > 1 ? req.path.replace(/\/+$/, '') : req.path;
+  for (const [routeMethod, pattern, handler] of routes) {
+    if (routeMethod !== method) continue;
+    const match = pattern.exec(path);
+    if (!match) continue;
+    const state = engine.state;
+    return handler({
+      engine,
+      state,
+      ctx: { state, now: engine.now },
+      params: match.slice(1).map(decodeURIComponent),
+      query: req.query,
+      body: parseBody(req.body),
+    });
+  }
+  return fail(404, `데모에는 없는 기능이에요 (${method} /api${path})`);
+}

@@ -14,13 +14,37 @@ import {
 import { useEngineChoice } from './useEngineChoice';
 import { useWorkspaceChoice } from './useWorkspaceChoice';
 
+/** Narrow enough that the long placeholder would wrap out of sight inside the one-line input. */
+const NARROW = '(max-width: 640px)';
+
+/** Whether the screen is narrow, following a resize or a turn of the phone. */
+function useNarrow(): boolean {
+  const [narrow, setNarrow] = useState(() => window.matchMedia(NARROW).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(NARROW);
+    const onChange = () => setNarrow(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+  return narrow;
+}
+
+/** The input grows with what is typed, up to this tall, then scrolls. */
+const MAX_INPUT_HEIGHT = 160;
+
 /**
- * The add-task form. Ordered the way a person thinks about it: what do I want,
- * where does it go, hand it over. Title/team/urgency are real options but
- * nobody needs them on the first try, so they live behind 더보기.
+ * "한 줄에 하나씩" takes planFirst / isolated too, but the batch call's declared
+ * input predates them — this is the same call with the two extra fields.
+ */
+type BatchInput = Parameters<typeof createTasksBatch>[0];
+
+/**
+ * The add-task line under the list: `> 새 작업`, the text, the folder, 옵션,
+ * 맡기기. Everything rarely touched — which AI, the task's name, which team,
+ * plan first, own workspace, one task per line — sits behind 옵션.
  *
  * `submitting`/`error` are owned by the queue because the rows' follow-up box
- * shares them — one submission in flight at a time, one message line.
+ * and buttons share them — one submission in flight at a time, one message line.
  */
 export function TaskComposer({
   submitting,
@@ -41,6 +65,7 @@ export function TaskComposer({
   const loadTasks = useRunStore((s) => s.loadTasks);
   const taskDraft = useRunStore((s) => s.taskDraft);
   const setTaskDraft = useRunStore((s) => s.setTaskDraft);
+  const folderFilter = useRunStore((s) => s.folderFilter);
 
   const [title, setTitle] = useState('');
   const [prompt, setPrompt] = useState('');
@@ -64,14 +89,34 @@ export function TaskComposer({
   /** Which coding agent does this task (M51). */
   const { engine, pickEngine, engines, checkingEngine, engineError, recheck } = useEngineChoice();
   const [urgent, setUrgent] = useState(false);
-  /** "한 줄에 하나씩" — split the textarea into one task per line (M15). */
+  /** ④ Stop after the plan and wait for the owner's OK (M55). */
+  const [planFirst, setPlanFirst] = useState(false);
+  /** ① Run in its own workspace beside other work in the same repository (M55). */
+  const [isolated, setIsolated] = useState(false);
+  /** "한 줄에 하나씩" — split the text into one task per line (M15). */
   const [splitLines, setSplitLines] = useState(false);
-  /** Title/team/urgency are rarely touched — keep them out of the way. */
+  /** Everything but the text and the folder lives behind 옵션. */
   const [showOptions, setShowOptions] = useState(false);
+
+  // Picking a folder tab above also points the new task at it: the tab is
+  // where the owner is working. Only folders the picker knows can be selected.
+  useEffect(() => {
+    if (!folderFilter || manualPath) return;
+    const known = [...workspaces.recent, ...workspaces.discovered].some((w) => w.path === folderFilter);
+    if (known) setWorkspacePath(folderFilter);
+  }, [folderFilter, manualPath, workspaces, setWorkspacePath]);
 
   const lineCount = splitPromptLines(prompt).length;
 
   const effectivePreset = preset || 'auto';
+
+  // The input grows to fit what was typed or pasted, then scrolls.
+  useEffect(() => {
+    const el = promptRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, MAX_INPUT_HEIGHT)}px`;
+  }, [prompt]);
 
   // Live "who will work on this" preview. Automatic assignment shouldn't be a
   // black box — the operator sees the team before queueing. Debounced because
@@ -84,7 +129,7 @@ export function TaskComposer({
     }
     let cancelled = false;
     const timer = setTimeout(() => {
-      previewPlan(prompt.trim())
+      previewPlan(prompt.trim(), planFirst)
         .then((p) => !cancelled && setPlan(p))
         .catch(() => !cancelled && setPlan(null));
     }, 350);
@@ -92,7 +137,9 @@ export function TaskComposer({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [prompt, effectivePreset]);
+  }, [prompt, effectivePreset, planFirst]);
+
+  const engineBlock = engineSubmitBlock(checkingEngine, engines?.[engine], engineError);
 
   async function handleAdd() {
     if (submitInFlight.current) return;
@@ -104,7 +151,6 @@ export function TaskComposer({
       setError('어느 폴더에서 작업할지 골라주세요.');
       return;
     }
-    const engineBlock = engineSubmitBlock(checkingEngine, engines?.[engine], engineError);
     if (engineBlock !== null) {
       setError(engineBlock);
       return;
@@ -121,16 +167,21 @@ export function TaskComposer({
           setError('내용이 있는 줄이 하나도 없어요.');
           return;
         }
-        await createTasksBatch({
+        const batch: BatchInput = {
           prompts,
           workspacePath: workspacePath.trim(),
           preset: effectivePreset || undefined,
           engine,
-        });
+          planFirst: planFirst || undefined,
+          isolated: isolated || undefined,
+        };
+        await createTasksBatch(batch);
         rememberWorkspace(workspacePath.trim());
         setTitle('');
         setPrompt('');
         setUrgent(false);
+        setPlanFirst(false);
+        setIsolated(false);
         await loadTasks();
         return;
       }
@@ -142,6 +193,8 @@ export function TaskComposer({
         workspacePath: workspacePath.trim(),
         priority: urgent ? URGENT_PRIORITY : undefined,
         engine,
+        planFirst: planFirst || undefined,
+        isolated: isolated || undefined,
       });
       // Keep the folder selected — queueing several tasks against one project
       // is the normal case, and re-picking it every time is the annoyance
@@ -150,6 +203,8 @@ export function TaskComposer({
       setTitle('');
       setPrompt('');
       setUrgent(false);
+      setPlanFirst(false);
+      setIsolated(false);
       await loadTasks();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -159,115 +214,130 @@ export function TaskComposer({
     }
   }
 
+  const narrow = useNarrow();
+  const hasText = prompt.trim().length > 0;
+  const submitDisabled = submitting || checkingEngine || !engines?.[engine]?.ready;
+
   return (
-    <div className="flex flex-col gap-4 p-4" style={{ borderBottom: '1px solid var(--line)' }}>
-      <div>
-        <label className="mb-2 block h-label" htmlFor="task-composer-input">
-          무엇을 만들어 드릴까요?
+    <div
+      className="flex flex-col gap-3 p-3"
+      style={{ border: '1px solid var(--line)', borderRadius: 'var(--r-md)', background: 'var(--surface-1)' }}
+    >
+      <div className="flex flex-wrap items-start gap-2">
+        <label
+          className="flex w-full shrink-0 items-center font-bold sm:w-auto"
+          style={{ color: 'var(--accent)', minHeight: 36 }}
+          htmlFor="task-composer-input"
+        >
+          &gt; 새 작업
         </label>
         <textarea
           id="task-composer-input"
           ref={promptRef}
-          className="field min-h-[92px] resize-y leading-relaxed"
-          placeholder="예) 가계부 앱을 만들어줘. 날짜별로 쓴 돈을 적고, 이번 달 합계를 보여주면 좋겠어."
+          rows={1}
+          className="field field-sm min-w-0 flex-[1_1_320px] resize-none"
+          placeholder={narrow ? '만들고 싶은 걸 한 줄로 적어주세요' : '만들고 싶은 걸 한 줄로 — 예: 로그인 세션 만료 처리'}
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
           onKeyDown={(e) => {
-            // ⌘/Ctrl+Enter hands it over without reaching for the mouse.
-            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              void handleAdd();
-            }
+            // Enter hands it over; Shift+Enter adds a line. Not while a Korean
+            // word is still being composed — that Enter belongs to the IME.
+            if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || e.keyCode === 229) return;
+            e.preventDefault();
+            void handleAdd();
           }}
           disabled={submitting}
         />
-        {/* Who picks this up shouldn't be a black box — say it in a sentence.
-            Once a plan exists it becomes the useful, concrete line, so give
-            it a little more presence than the placeholder hint. */}
-        <div className="mt-2 flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-          <p
-            className="flex min-w-0 flex-1 items-start gap-1.5 text-[12.5px] leading-relaxed"
-            style={{ color: plan || effectivePreset !== 'auto' ? 'var(--text-2)' : 'var(--text-3)' }}
-          >
-            <span aria-hidden="true" style={{ opacity: 0.65 }}>
-              {splitLines ? '≡' : '›'}
-            </span>
-            <span>{planHint({ splitLines, lineCount, preset: effectivePreset, plan, engine })}</span>
-          </p>
-
-          {/* 밤에 할 일을 여러 개 몰아 넣는 게 이 도구의 실제 사용 패턴이라,
-              한 건씩 제출을 반복하지 않도록 줄 단위로 쪼개는 스위치를 둔다. */}
-          <label
-            className="flex shrink-0 cursor-pointer select-none items-center gap-1.5 text-[12.5px]"
-            style={{ color: splitLines ? 'var(--accent-hi)' : 'var(--text-3)' }}
-          >
-            <input
-              type="checkbox"
-              className="accent-[var(--accent)]"
-              checked={splitLines}
-              onChange={(e) => setSplitLines(e.target.checked)}
-              disabled={submitting}
-            />
-            한 줄에 하나씩
-          </label>
-        </div>
-      </div>
-
-      <WorkspacePicker
-        workspacePath={workspacePath}
-        setWorkspacePath={setWorkspacePath}
-        workspaces={workspaces}
-        workspaceLoadState={workspaceLoadState}
-        manualPath={manualPath}
-        setManualPath={setManualPath}
-        submitting={submitting}
-      />
-
-      <EnginePicker
-        engine={engine}
-        pickEngine={pickEngine}
-        engines={engines}
-        checkingEngine={checkingEngine}
-        engineError={engineError}
-        recheck={recheck}
-        submitting={submitting}
-      />
-
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <button
-          type="button"
-          className="btn-quiet"
-          onClick={() => setShowOptions((v) => !v)}
-          aria-expanded={showOptions}
-        >
-          이름·순서·팀 정하기
-          <span aria-hidden="true" style={{ opacity: 0.7 }}>
-            {showOptions ? '▴' : '▾'}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          className="btn-primary shrink-0"
-          onClick={handleAdd}
-          disabled={submitting || checkingEngine || !engines?.[engine]?.ready}
-          title={engines?.[engine]?.ready ? '⌘/Ctrl + Enter 로도 맡길 수 있어요' : '선택한 AI의 로그인을 먼저 확인해 주세요'}
-        >
-          {submitting ? '맡기는 중…' : '일 맡기기'}
-        </button>
-      </div>
-
-      {showOptions && (
-        <TaskOptions
-          title={title}
-          setTitle={setTitle}
-          preset={effectivePreset}
-          setPreset={setPreset}
-          presets={presets}
-          urgent={urgent}
-          setUrgent={setUrgent}
+        <WorkspacePicker
+          compact
+          workspacePath={workspacePath}
+          setWorkspacePath={setWorkspacePath}
+          workspaces={workspaces}
+          workspaceLoadState={workspaceLoadState}
+          manualPath={manualPath}
+          setManualPath={setManualPath}
           submitting={submitting}
         />
+        <button
+          type="button"
+          className="term-btn"
+          onClick={() => setShowOptions((v) => !v)}
+          aria-expanded={showOptions}
+          aria-controls="task-composer-options"
+        >
+          옵션
+          <span aria-hidden="true">{showOptions ? '▴' : '▾'}</span>
+        </button>
+        <button
+          type="button"
+          className="term-btn term-btn-primary ml-auto"
+          onClick={() => void handleAdd()}
+          disabled={submitDisabled}
+          title={
+            engines?.[engine]?.ready ? 'Enter 로 맡겨요 (줄바꿈은 Shift + Enter)' : '선택한 AI의 로그인을 먼저 확인해 주세요'
+          }
+        >
+          <span aria-hidden="true">⏎</span>
+          {submitting ? '맡기는 중…' : '맡기기'}
+        </button>
+      </div>
+
+      {/* Who picks this up shouldn't be a black box — say it in a sentence, but
+          only once there is something to say it about. */}
+      {hasText && (
+        <p
+          className="flex min-w-0 items-start gap-2 text-[13px] leading-relaxed"
+          style={{ color: plan || effectivePreset !== 'auto' ? 'var(--text-2)' : 'var(--text-3)' }}
+        >
+          <span aria-hidden="true" style={{ opacity: 0.65 }}>
+            {splitLines ? '≡' : '›'}
+          </span>
+          <span className="min-w-0 break-words">
+            {planHint({ splitLines, lineCount, preset: effectivePreset, plan, engine })}
+            {!splitLines && lineCount > 1 && ' 줄이 여러 개예요 — 옵션에서 “한 줄에 하나씩”을 켜면 줄마다 따로 맡겨요.'}
+          </span>
+        </p>
+      )}
+
+      {/* The AI can't take work (not installed / not signed in): say so here,
+          because the picker that explains it is folded away. */}
+      {!checkingEngine && engineBlock !== null && (
+        <p className="flex min-w-0 items-start gap-2 text-[13px] leading-relaxed" style={{ color: 'var(--warn)' }} role="status">
+          <span aria-hidden="true" className="font-bold">
+            !
+          </span>
+          <span className="min-w-0 break-words">{engineBlock} 옵션에서 로그인 상태를 다시 확인할 수 있어요.</span>
+        </p>
+      )}
+
+      {showOptions && (
+        <div id="task-composer-options" className="anim-rise flex flex-col gap-3">
+          <EnginePicker
+            engine={engine}
+            pickEngine={pickEngine}
+            engines={engines}
+            checkingEngine={checkingEngine}
+            engineError={engineError}
+            recheck={recheck}
+            submitting={submitting}
+          />
+          <TaskOptions
+            title={title}
+            setTitle={setTitle}
+            preset={effectivePreset}
+            setPreset={setPreset}
+            presets={presets}
+            urgent={urgent}
+            setUrgent={setUrgent}
+            planFirst={planFirst}
+            setPlanFirst={setPlanFirst}
+            isolated={isolated}
+            setIsolated={setIsolated}
+            splitLines={splitLines}
+            setSplitLines={setSplitLines}
+            submitting={submitting}
+          />
+        </div>
       )}
 
       {notice && !error && (
@@ -277,7 +347,7 @@ export function TaskComposer({
           role="status"
         >
           <span aria-hidden="true">✓</span>
-          {notice}
+          <span className="min-w-0 break-words">{notice}</span>
         </p>
       )}
 
@@ -295,7 +365,7 @@ export function TaskComposer({
           <span aria-hidden="true" className="font-bold" style={{ color: 'var(--danger)' }}>
             !
           </span>
-          {error}
+          <span className="min-w-0 break-words">{error}</span>
         </p>
       )}
     </div>

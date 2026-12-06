@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b tsconfig.json && vite build",
+    "build:demo": "tsc -b tsconfig.json && VITE_DEMO=1 vite build --outDir dist-demo --base ./",
     "typecheck": "tsc -b tsconfig.json",
     "test": "tsx --test test/*.test.ts"
   },

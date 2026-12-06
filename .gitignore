@@ -1,5 +1,6 @@
 node_modules/
 dist/
+dist-demo/
 *.tsbuildinfo
 data/*.db
 data/*.db-journal
@@ -20,3 +21,5 @@ scratchpad/
 *.heic
 .test-tmp/
 .claude/settings.local.json
+# Claude Code 보조 에이전트 작업 폴더
+.claude/worktrees/

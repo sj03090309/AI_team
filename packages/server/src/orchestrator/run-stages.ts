@@ -58,7 +58,7 @@ export interface RunStageInspection {
 function plannedStages(run: Run, task: Task | undefined, artifacts: Artifact[]): PlannedStage[] {
   const preset = task
     ? task.preset === 'auto'
-      ? planTask(task.prompt).preset
+      ? planTask(task.prompt, { planFirst: task.planFirst === true }).preset
       : resolvePreset(task.preset)
     : resolvePreset(run.preset);
   if (preset) return preset.stages.map((s) => ({ stage: s.stage, produces: s.produces }));

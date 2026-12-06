@@ -26,11 +26,11 @@ function dayLabel(iso: string): string {
   return `${d.getMonth() + 1}/${d.getDate()}`;
 }
 
-export function TeamStudy() {
+export function TeamStudy({ defaultOpen = false }: { defaultOpen?: boolean }) {
   const tasks = useRunStore((s) => s.tasks);
   const studyTick = useRunStore((s) => s.studyTick);
   const [trends, setTrends] = useState<RoleTrends[]>([]);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
 
   const refresh = useCallback(() => {
     getTrends()

@@ -140,3 +140,15 @@ test('큰 작업은 문구와 무관하게 보안 담당이 붙는다 (표면이
   );
   assert.ok(stages.includes('security'), `큰 작업인데 보안 담당 없음: ${stages}`);
 });
+
+test('planFirst: a small job gets a planner so the plan gate has something to stop after (M55-④)', () => {
+  const prompt = '연습: 예상 확인용';
+  assert.equal(planTask(prompt).size, 'small');
+  assert.ok(!planTask(prompt).preset.stages.some((s) => s.produces === 'plan'));
+  const withPlan = planTask(prompt, { planFirst: true });
+  assert.equal(withPlan.size, 'medium');
+  assert.equal(withPlan.preset.stages[0].produces, 'plan');
+  // Bigger jobs already have a planner — the option leaves them alone.
+  const big = '캘린더 웹사이트를 만들어줘. 일정 추가/삭제하고 월별로 볼 수 있게.';
+  assert.deepEqual(planTask(big, { planFirst: true }).preset, planTask(big).preset);
+});

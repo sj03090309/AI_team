@@ -1,7 +1,11 @@
 import type { PresetSummary } from '../../api/client';
 import { PRESET_KO } from './taskQueueModel';
 
-/** The 더보기 panel: task name, which team takes it, and "do this first". */
+/**
+ * The 옵션 panel under the composer line: task name, which team takes it, and
+ * the switches — do this first, plan first (M55), own workspace (M55), one task
+ * per line.
+ */
 export function TaskOptions({
   title,
   setTitle,
@@ -10,6 +14,12 @@ export function TaskOptions({
   presets,
   urgent,
   setUrgent,
+  planFirst,
+  setPlanFirst,
+  isolated,
+  setIsolated,
+  splitLines,
+  setSplitLines,
   submitting,
 }: {
   title: string;
@@ -20,6 +30,12 @@ export function TaskOptions({
   presets: PresetSummary[];
   urgent: boolean;
   setUrgent: (urgent: boolean) => void;
+  planFirst: boolean;
+  setPlanFirst: (planFirst: boolean) => void;
+  isolated: boolean;
+  setIsolated: (isolated: boolean) => void;
+  splitLines: boolean;
+  setSplitLines: (splitLines: boolean) => void;
   submitting: boolean;
 }) {
   return (
@@ -73,20 +89,69 @@ export function TaskOptions({
         </select>
       </div>
 
-      <label
-        className="flex cursor-pointer items-center gap-2.5 text-[12.5px]"
-        style={{ color: 'var(--text-2)' }}
-      >
-        <input
-          type="checkbox"
-          className="h-4 w-4 shrink-0 rounded"
-          style={{ accentColor: 'var(--accent)' }}
-          checked={urgent}
-          onChange={(e) => setUrgent(e.target.checked)}
-          disabled={submitting}
-        />
-        기다리는 일보다 이걸 먼저 해주세요
-      </label>
+      <Switch
+        checked={urgent}
+        onChange={setUrgent}
+        disabled={submitting}
+        label="기다리는 일보다 이걸 먼저 해주세요"
+      />
+      <Switch
+        checked={planFirst}
+        onChange={setPlanFirst}
+        disabled={submitting}
+        label="계획 먼저 보고 시작"
+        hint="팀이 계획부터 세워서 보여드려요. 괜찮다고 하시면 그때 만들기 시작해요."
+      />
+      <Switch
+        checked={isolated}
+        onChange={setIsolated}
+        disabled={submitting}
+        label="따로 작업 공간에서 (같은 저장소 동시 진행)"
+        hint="작업 공간을 따로 만들어서, 같은 저장소의 다른 일과 동시에 진행해요."
+      />
+      <Switch
+        checked={splitLines}
+        onChange={setSplitLines}
+        disabled={submitting}
+        label="한 줄에 하나씩 따로 맡기기"
+        hint="여러 줄을 적으면 줄마다 하나의 일로 나눠요. 줄바꿈은 Shift + Enter."
+      />
     </div>
+  );
+}
+
+/** A checkbox with its sentence, and an optional second line saying what it does. */
+function Switch({
+  checked,
+  onChange,
+  disabled,
+  label,
+  hint,
+}: {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  disabled: boolean;
+  label: string;
+  hint?: string;
+}) {
+  return (
+    <label className="flex cursor-pointer items-start gap-2.5 text-[13px]" style={{ color: 'var(--text-2)' }}>
+      <input
+        type="checkbox"
+        className="mt-0.5 h-4 w-4 shrink-0 rounded"
+        style={{ accentColor: 'var(--accent)' }}
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+        disabled={disabled}
+      />
+      <span className="min-w-0">
+        {label}
+        {hint && (
+          <span className="mt-0.5 block text-[12px] leading-relaxed" style={{ color: 'var(--text-3)' }}>
+            {hint}
+          </span>
+        )}
+      </span>
+    </label>
   );
 }

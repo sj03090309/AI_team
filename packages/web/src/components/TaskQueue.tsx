@@ -10,20 +10,16 @@ import {
   removeTask,
 } from '../api/client';
 import { useNow } from '../useNow';
+import { useJourneyStore } from '../store/journeyStore';
 import { useRunStore } from '../store/runStore';
+import { useTermUi } from './term/termUiStore';
+import { groupRows, retryableIds, visibleRows, type GroupView } from './taskQueue/queueGroups';
 import { TaskComposer } from './taskQueue/TaskComposer';
-import { TaskFilterBar } from './taskQueue/TaskFilterBar';
 import { TaskRow } from './taskQueue/TaskRow';
 import type { TaskRowHandlers } from './taskQueue/TaskRowActions';
-import {
-  canFollowUp,
-  filterTasks,
-  latestTaskPerWorkspace,
-  moveSelection,
-  RETRYABLE,
-  URGENT_PRIORITY,
-  type TaskFilter,
-} from './taskQueue/taskQueueModel';
+import { canFollowUp, latestTaskPerWorkspace, moveSelection, RETRYABLE, URGENT_PRIORITY } from './taskQueue/taskQueueModel';
+import { useQueueRows } from './taskQueue/useQueueRows';
+import { useStageProgress } from './taskQueue/useStageProgress';
 
 /** On-screen names for the two coding agents. */
 export { ENGINE_LABEL } from './taskQueue/taskQueueModel';
@@ -39,40 +35,50 @@ const DeleteWorkspaceDialog = lazy(() =>
   import('./DeleteWorkspaceDialog').then((m) => ({ default: m.DeleteWorkspaceDialog })),
 );
 
+const GROUP_COLOR: Record<'mine' | 'run' | 'wait' | 'done', string> = {
+  mine: 'var(--warn)',
+  run: 'var(--accent)',
+  wait: 'var(--text-3)',
+  done: 'var(--text-3)',
+};
+
+/** Elements Enter already means something on — the page-wide Enter must leave them alone. */
+const OWN_ENTER = 'button, a, summary, select, [role="button"], [role="option"], [role="dialog"]';
+
 /**
- * Minimal work-queue UI: an add-task form + a list of queued/running/done
- * tasks. The scheduler (server/src/scheduler/index.ts) drains this queue on
- * its own — this component only does CRUD, same as the underlying routes.
- * Reacts to: task-queued/task-updated/task-started/task-completed (all
- * trigger a GET /api/tasks refetch via the store, see store/runStore.ts).
+ * The work list (M55): four groups — 내 차례, 진행 중, 대기, 끝남 — one line
+ * per task, and the add-task line under them. The scheduler (server/src/
+ * scheduler/index.ts) drains the queue on its own; this component only does
+ * CRUD, same as the underlying routes. It reacts to the task events through
+ * the store (every one triggers a GET /api/tasks refetch, see runStore.ts).
  *
- * The form lives in taskQueue/TaskComposer, each row in taskQueue/TaskRow;
+ * The line itself is taskQueue/TaskRow and the form taskQueue/TaskComposer;
  * this component owns what they share — the one-at-a-time submission flag,
- * the error/notice line, and which row has an inline box open.
+ * the error/notice line, which row has an inline box open — and the keyboard.
  */
 export function TaskQueue() {
   const tasks = useRunStore((s) => s.tasks);
   const loadTasks = useRunStore((s) => s.loadTasks);
+  const hydrate = useRunStore((s) => s.hydrate);
+  const hydrated = useRunStore((s) => s.hydrated);
+  const quota = useRunStore((s) => s.quota);
   const cancelRequested = useRunStore((s) => s.cancelRequested);
-  const blockedTaskIds = useRunStore((s) => s.blockedTaskIds);
+  const runBriefs = useRunStore((s) => s.runBriefs);
 
-  const viewRun = useRunStore((s) => s.viewRun);
-  const shownRunId = useRunStore((s) => s.currentRun?.id ?? null);
   const folderFilter = useRunStore((s) => s.folderFilter);
-  const setFolderFilter = useRunStore((s) => s.setFolderFilter);
   const selectedTaskId = useRunStore((s) => s.selectedTaskId);
   const setSelectedTaskId = useRunStore((s) => s.setSelectedTaskId);
   const armedKey = useRunStore((s) => s.armedKey);
   const setArmedKey = useRunStore((s) => s.setArmedKey);
+  const doneOpen = useTermUi((s) => s.doneOpen);
+  const setDoneOpen = useTermUi((s) => s.setDoneOpen);
+  const setPaletteOpen = useTermUi((s) => s.setPaletteOpen);
 
   const [submitting, setSubmitting] = useState(false);
   const submitInFlight = useRef(false);
   /** Task id whose prompt is being edited inline (pending tasks only). */
   const [editFor, setEditFor] = useState<string | null>(null);
   const [editText, setEditText] = useState('');
-  /** Queue filter: status bucket + free-text search. */
-  const [filter, setFilter] = useState<TaskFilter>('all');
-  const [search, setSearch] = useState('');
   const [error, setError] = useState<string | null>(null);
 
   // "기능 추가": which finished task the inline follow-up box is open for.
@@ -83,7 +89,9 @@ export function TaskQueue() {
   const [deleteFor, setDeleteFor] = useState<string | null>(null);
   /** Task id whose retry request is still in flight (M13). */
   const [retrying, setRetrying] = useState<string | null>(null);
-  /** Task id whose "이대로 괜찮아요" is in flight (M46). */
+  /** True while "전부 다시 시도" is walking its list. */
+  const [retryingAll, setRetryingAll] = useState(false);
+  /** Task id whose "받아들이기" is in flight (M46). */
   const [accepting, setAccepting] = useState<string | null>(null);
   /** A one-off note after an action that succeeded with something to say (e.g. the PR it opened). */
   const [notice, setNotice] = useState<string | null>(null);
@@ -94,14 +102,21 @@ export function TaskQueue() {
     return () => clearTimeout(t);
   }, [notice]);
 
-  // PR and stop reason for every task's run arrive with the task list itself
-  // (M47) — this used to be one GET /api/runs/:id per finished task, plus one
-  // per stopped task, re-asked whenever a stopped task changed.
-  const runBriefs = useRunStore((s) => s.runBriefs);
   // Minute resolution is all "N분째" needs.
   const now = useNow(60_000);
   /** runId whose "이대로 반영하기" is in flight. */
   const [merging, setMerging] = useState<string | null>(null);
+
+  const progress = useStageProgress(tasks, runBriefs);
+  const rows = useQueueRows(progress);
+
+  /** The newest task in each workspace folder — see latestTaskPerWorkspace. */
+  const latestPerWorkspace = useMemo(() => latestTaskPerWorkspace(tasks), [tasks]);
+
+  // A folder picked in the tabs that no longer has tasks would hide everything.
+  const folder = folderFilter && tasks.some((t) => t.workspacePath === folderFilter) ? folderFilter : null;
+
+  const groups = useMemo(() => groupRows(rows, folder, doneOpen), [rows, folder, doneOpen]);
 
   async function handleCancel(taskId: string) {
     setError(null);
@@ -112,18 +127,6 @@ export function TaskQueue() {
       setError(err instanceof Error ? err.message : String(err));
     }
   }
-
-  /** The newest task in each workspace folder — see latestTaskPerWorkspace. */
-  const latestPerWorkspace = useMemo(() => latestTaskPerWorkspace(tasks), [tasks]);
-
-  // A folder picked in the tree that no longer has tasks would hide everything.
-  const folder = folderFilter && tasks.some((t) => t.workspacePath === folderFilter) ? folderFilter : null;
-
-  /** Status buckets the filter chips map onto, narrowed to the folder picked in the tree. */
-  const visibleTasks = useMemo(
-    () => filterTasks(tasks, filter, search, folder),
-    [tasks, filter, search, folder],
-  );
 
   async function handleSaveEdit(taskId: string) {
     if (!editText.trim()) return;
@@ -150,6 +153,31 @@ export function TaskQueue() {
     }
   }
 
+  /**
+   * One press for everything in 내 차례 that can be retried (moved here from
+   * the briefing). Deliberately leaves out 올리면 끝: retrying is local and
+   * reversible — the worst case is tokens spent on this machine — while landing
+   * a change goes onto a branch shared with others, and "all of them" is not
+   * the frame in which to land changes nobody has looked at.
+   */
+  async function handleRetryAll(ids: string[]) {
+    setError(null);
+    setRetryingAll(true);
+    let failed = 0;
+    let lastReason = '';
+    for (const id of ids) {
+      try {
+        await retryTask(id);
+      } catch (err) {
+        failed += 1;
+        lastReason = err instanceof Error ? err.message : String(err);
+      }
+    }
+    setRetryingAll(false);
+    await loadTasks();
+    if (failed > 0) setError(`${ids.length}개 중 ${failed}개는 다시 시도하지 못했어요. ${lastReason}`);
+  }
+
   async function handleAccept(taskId: string) {
     setError(null);
     setNotice(null);
@@ -163,21 +191,6 @@ export function TaskQueue() {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setAccepting(null);
-    }
-  }
-
-  /** Opens this task's team record in the chat column — and brings it into view on a narrow screen. */
-  async function handleView(runId: string) {
-    setError(null);
-    try {
-      await viewRun(runId);
-      const chat = document.getElementById('team-chat');
-      if (chat) {
-        const r = chat.getBoundingClientRect();
-        if (r.top > window.innerHeight || r.bottom < 0) chat.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
     }
   }
 
@@ -239,18 +252,27 @@ export function TaskQueue() {
     }
   }
 
-  // The keyboard (M54). j/k move a cursor over the visible rows, enter opens
-  // that task's record, n and / jump to the form and search box. "a" and "r"
-  // need a second press: accepting can open a PR and retrying spends the
-  // usage window, so one stray keystroke must never do either.
+  function toggleDone() {
+    if (doneOpen && selectedTaskId && rows.some((r) => r.group === 'done' && r.task.id === selectedTaskId)) {
+      setSelectedTaskId(null);
+    }
+    setDoneOpen(!doneOpen);
+  }
+
+  // The keyboard (M54, M55). j/k move a cursor over the drawn rows — the open
+  // row is the cursor row — enter opens its journey, n jumps to the form and /
+  // to the palette. "a" and "r" need a second press: accepting can open a PR
+  // and retrying spends the usage window, so one stray keystroke must never do
+  // either.
+  const visibleTasks = useMemo(() => visibleRows(groups).map((r) => r.task), [groups]);
   const keyState = useRef({ visibleTasks, selectedTaskId, armedKey, deleteFor });
   keyState.current = { visibleTasks, selectedTaskId, armedKey, deleteFor };
-  const keyActions = useRef({ handleView, handleAccept, handleRetry });
-  keyActions.current = { handleView, handleAccept, handleRetry };
+  const keyActions = useRef({ handleAccept, handleRetry });
+  keyActions.current = { handleAccept, handleRetry };
 
   useEffect(() => {
-    function focusById(id: string): boolean {
-      const el = document.getElementById(id);
+    function focusComposer(): boolean {
+      const el = document.getElementById('task-composer-input');
       if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) return false;
       el.focus();
       el.scrollIntoView({ block: 'nearest' });
@@ -264,7 +286,8 @@ export function TaskQueue() {
         return;
       }
       const st = keyState.current;
-      if (st.deleteFor) return; // a dialog is open — it owns the keyboard
+      // A dialog (delete, palette, journey) owns the keyboard while it is open.
+      if (st.deleteFor || useTermUi.getState().paletteOpen || useJourneyStore.getState().openTaskId) return;
       const ids = st.visibleTasks.map((t) => t.id);
       const selected = st.visibleTasks.find((t) => t.id === st.selectedTaskId) ?? null;
       const armed = st.armedKey;
@@ -290,8 +313,9 @@ export function TaskQueue() {
           select(moveSelection(ids, st.selectedTaskId, -1));
           break;
         case 'Enter':
-          if (!selected?.runId) return;
-          void keyActions.current.handleView(selected.runId);
+          // On a button or link Enter already does that control's own thing.
+          if (!selected || target?.closest(OWN_ENTER)) return;
+          useJourneyStore.getState().open(selected.id);
           break;
         case 'a':
           if (selected?.status !== 'needs-review') return;
@@ -302,10 +326,10 @@ export function TaskQueue() {
           twoPress('r', '멈춘 곳부터 다시 시도해요', (id) => void keyActions.current.handleRetry(id));
           break;
         case 'n':
-          if (!focusById('task-composer-input')) return;
+          if (!focusComposer()) return;
           break;
         case '/':
-          if (!focusById('task-search-input') && !focusById('task-composer-input')) return;
+          useTermUi.getState().setPaletteOpen(true);
           break;
         case 'Escape':
           select(null);
@@ -333,14 +357,11 @@ export function TaskQueue() {
     document.getElementById(`task-row-${selectedTaskId}`)?.scrollIntoView({ block: 'nearest' });
   }, [selectedTaskId]);
 
-  const folderName = folder ? folder.split('/').filter(Boolean).pop() : null;
-
   const rowHandlers: TaskRowHandlers = {
     onCancel: (taskId) => void handleCancel(taskId),
     onRetry: (taskId) => void handleRetry(taskId),
     onAccept: (taskId) => void handleAccept(taskId),
     onBump: (taskId) => void handleBump(taskId),
-    onView: (runId) => void handleView(runId),
     onMerge: (runId) => void handleMerge(runId),
     onToggleFollowUp: (taskId) => {
       setFollowUpFor(followUpFor === taskId ? null : taskId);
@@ -357,89 +378,145 @@ export function TaskQueue() {
     onCloseEdit: () => setEditFor(null),
   };
 
-  return (
-    <section className="panel flex flex-col" aria-label="작업">
-      <div className="panel-head">
-        <h2 className="h-title">
-          작업{' '}
-          <span className="nums" style={{ color: 'var(--text-3)', fontWeight: 400 }}>
-            {folder ? `${visibleTasks.length}/${tasks.length}` : tasks.length}
-          </span>
-        </h2>
-        {folderName && (
+  /** Nothing came back at all: the first fetch failed, not "you have no tasks". */
+  const loadFailed = hydrated && tasks.length === 0 && quota === null;
+
+  function renderGroup(g: GroupView) {
+    const color = GROUP_COLOR[g.key];
+    const retryable = g.key === 'mine' ? retryableIds(g) : [];
+    const head = (
+      <>
+        <span className="font-bold" style={{ color }}>
+          {g.label} <span className="nums">{g.rows.length}</span>
+        </span>
+        <span className="text-[12px]" style={{ color: 'var(--text-3)' }}>
+          {g.key === 'done' ? (doneOpen ? '접기 ▴' : '펼치기 ▾') : g.hint}
+        </span>
+      </>
+    );
+    return (
+      <section key={g.key} aria-labelledby={`group-${g.key}`}>
+        <div
+          className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-1"
+          style={{ borderBottom: '1px solid var(--line)' }}
+        >
+          <h2 id={`group-${g.key}`} className="min-w-0 text-[13px] font-normal">
+            {g.key === 'done' ? (
+              <button
+                type="button"
+                className="flex min-h-[36px] items-baseline gap-3 text-left"
+                aria-expanded={doneOpen}
+                onClick={toggleDone}
+              >
+                {head}
+              </button>
+            ) : (
+              <span className="flex min-h-[36px] items-baseline gap-3 py-2">{head}</span>
+            )}
+          </h2>
+          {retryable.length > 1 && (
+            <button
+              type="button"
+              className="term-btn"
+              onClick={() => void handleRetryAll(retryable)}
+              disabled={retryingAll}
+              title="멈춘 곳부터 이어서 다시 해요. 사용량을 써요."
+            >
+              {retryingAll ? '맡기는 중…' : `${retryable.length}개 전부 다시 시도`}
+            </button>
+          )}
+        </div>
+        {g.shown.length > 0 && (
+          <ul role="list" className="flex flex-col">
+            {g.shown.map((row) => {
+              const task = row.task;
+              return (
+                <TaskRow
+                  key={task.id}
+                  row={row}
+                  selected={selectedTaskId === task.id}
+                  onSelect={() => setSelectedTaskId(selectedTaskId === task.id ? null : task.id)}
+                  onOpen={(id) => useJourneyStore.getState().open(id)}
+                  runBriefs={runBriefs}
+                  now={now}
+                  isLatest={latestPerWorkspace.has(task.id)}
+                  cancelPending={cancelRequested.has(task.id)}
+                  retrying={retrying === task.id}
+                  accepting={accepting === task.id}
+                  merging={merging}
+                  submitting={submitting}
+                  followUpOpen={followUpFor === task.id}
+                  followUpText={followUpText}
+                  setFollowUpText={setFollowUpText}
+                  editOpen={editFor === task.id}
+                  editText={editText}
+                  setEditText={setEditText}
+                  handlers={rowHandlers}
+                />
+              );
+            })}
+          </ul>
+        )}
+        {g.hiddenCount > 0 && (
           <button
             type="button"
-            className="term-btn"
-            onClick={() => setFolderFilter(null)}
-            title="폴더 거르기 풀기"
+            className="block w-full px-3 py-2 text-left text-[13px] max-md:min-h-[40px]"
+            style={{ color: 'var(--text-3)', paddingLeft: 44 }}
+            onClick={() => setPaletteOpen(true)}
           >
-            폴더: <b style={{ color: 'var(--text-1)' }}>{folderName}</b> ✕
+            외 {g.hiddenCount}개 — <kbd className="kbd">/</kbd> 로 찾기
           </button>
         )}
-      </div>
+      </section>
+    );
+  }
 
-      {/* Filter bar. Only worth its space once the list is long enough to
-          scroll past — below that, chips would be more chrome than help. */}
-      {tasks.length > 4 && (
-        <TaskFilterBar filter={filter} setFilter={setFilter} search={search} setSearch={setSearch} />
+  return (
+    <section className="flex flex-col gap-4" aria-label="작업">
+      {loadFailed ? (
+        <div className="flex flex-col items-start gap-3 px-3 py-8" role="alert">
+          <p className="text-[14px] font-medium" style={{ color: 'var(--text-1)' }}>
+            <span aria-hidden="true" style={{ color: 'var(--danger)' }}>
+              ✕{' '}
+            </span>
+            서버에 연결하지 못했어요
+          </p>
+          <p className="text-[13px] leading-relaxed" style={{ color: 'var(--text-3)' }}>
+            aiteam이 켜져 있는지 확인한 뒤 다시 불러와 주세요.
+          </p>
+          <button type="button" className="term-btn" onClick={() => void hydrate().catch(() => {})}>
+            다시 불러오기
+          </button>
+        </div>
+      ) : !hydrated ? (
+        <div className="flex flex-col gap-2 px-3 py-2" aria-hidden="true">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="skeleton h-[28px]" />
+          ))}
+        </div>
+      ) : tasks.length === 0 ? (
+        <div className="px-3 py-10 text-center">
+          <p className="text-[14px] font-medium" style={{ color: 'var(--text-2)' }}>
+            아직 맡긴 일이 없어요
+          </p>
+          <p className="mt-1 text-[13px]" style={{ color: 'var(--text-3)' }}>
+            아래 입력줄에 만들고 싶은 걸 적고 Enter를 눌러보세요.
+          </p>
+        </div>
+      ) : (
+        <div className="flex flex-col gap-4">{groups.map(renderGroup)}</div>
       )}
 
-      <div className="flex flex-col">
-        {tasks.length === 0 && (
-          <div className="px-5 py-10 text-center">
-            <p className="text-[14px] font-medium" style={{ color: 'var(--text-2)' }}>
-              아직 맡긴 일이 없어요
-            </p>
-            <p className="mt-1 text-[12.5px]" style={{ color: 'var(--text-3)' }}>
-              아래에 만들고 싶은 걸 적고 “일 맡기기”를 눌러보세요.
-            </p>
-          </div>
-        )}
-        {tasks.length > 0 && visibleTasks.length === 0 && (
-          <p className="px-5 py-8 text-center text-[13px]" style={{ color: 'var(--text-3)' }}>
-            {folderName ? `${folderName} 폴더에는 조건에 맞는 일이 없어요.` : '조건에 맞는 일이 없어요.'}
-          </p>
-        )}
-        {visibleTasks.map((task, i) => (
-          <TaskRow
-            key={task.id}
-            task={task}
-            index={i}
-            selected={selectedTaskId === task.id}
-            onSelect={() => setSelectedTaskId(task.id)}
-            runBriefs={runBriefs}
-            now={now}
-            shownRunId={shownRunId}
-            blocked={blockedTaskIds.has(task.id)}
-            isLatest={latestPerWorkspace.has(task.id)}
-            cancelPending={cancelRequested.has(task.id)}
-            retrying={retrying === task.id}
-            accepting={accepting === task.id}
-            merging={merging}
-            submitting={submitting}
-            followUpOpen={followUpFor === task.id}
-            followUpText={followUpText}
-            setFollowUpText={setFollowUpText}
-            editOpen={editFor === task.id}
-            editText={editText}
-            setEditText={setEditText}
-            handlers={rowHandlers}
-          />
-        ))}
-      </div>
-
-      {/* The input line sits under the list, as in a terminal (M54): the list
-          is what the page is opened to read, and "n" jumps straight here. */}
-      <div style={{ borderTop: '1px solid var(--line)' }}>
-        <TaskComposer
-          submitting={submitting}
-          setSubmitting={setSubmitting}
-          submitInFlight={submitInFlight}
-          error={error}
-          setError={setError}
-          notice={notice}
-        />
-      </div>
+      {/* The input line sits under the list, as in a terminal: the list is what
+          the page is opened to read, and "n" jumps straight here. */}
+      <TaskComposer
+        submitting={submitting}
+        setSubmitting={setSubmitting}
+        submitInFlight={submitInFlight}
+        error={error}
+        setError={setError}
+        notice={notice}
+      />
 
       {deleteFor && (
         <Suspense fallback={null}>

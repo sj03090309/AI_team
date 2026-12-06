@@ -314,10 +314,18 @@ const SIZE_KO: Record<TaskSize, string> = {
   large: '큰 작업',
 };
 
-/** Classifies a task and builds its pipeline in one call. */
-export function planTask(prompt: string): TaskPlan {
+/**
+ * Classifies a task and builds its pipeline in one call.
+ *
+ * `planFirst` (M55-④): the owner asked to read a plan before any code is
+ * written, so a job that would otherwise go straight to one engineer is sized
+ * up to 'medium' — the smallest shape with a planner. Without this the plan
+ * gate has no plan stage to stop after and the option silently does nothing.
+ */
+export function planTask(prompt: string, opts: { planFirst?: boolean } = {}): TaskPlan {
   const kind = classifyKind(prompt);
-  const size = classifySize(prompt);
+  const classified = classifySize(prompt);
+  const size: TaskSize = opts.planFirst && classified === 'small' ? 'medium' : classified;
   const preset = composePipeline(kind, size, needsSecurityReview(prompt, size));
   const who = preset.stages.map((s) => s.stage).join(' → ');
   const sizeLabel = size === 'small' ? '작은 작업' : SIZE_KO[size];

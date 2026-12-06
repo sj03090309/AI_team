@@ -453,7 +453,7 @@ function haltAuth(engine: TaskEngine, taskId: string | null, runId: string | nul
 async function runTask(task: Task, cwd?: string, note?: string): Promise<void> {
   // 'auto' composes a pipeline from the task text. Deterministic for a given
   // prompt, so a resumed task rebuilds the identical stage list.
-  const preset = task.preset === 'auto' ? planTask(task.prompt).preset : resolvePreset(task.preset);
+  const preset = task.preset === 'auto' ? planTask(task.prompt, { planFirst: task.planFirst === true }).preset : resolvePreset(task.preset);
   if (!preset) {
     console.error(`[scheduler] task ${task.id} references unknown preset "${task.preset}"`);
     updateTask(task.id, { status: 'failed' });

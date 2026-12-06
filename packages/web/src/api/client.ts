@@ -165,6 +165,8 @@ export async function createTasksBatch(input: {
   workspacePath: string;
   preset?: string;
   engine?: TaskEngine;
+  planFirst?: boolean;
+  isolated?: boolean;
 }): Promise<Task[]> {
   const res = await fetch(`${API_BASE}/tasks/batch`, {
     method: 'POST',
@@ -235,11 +237,11 @@ export interface PlanPreview {
 }
 
 /** POST /api/plan-preview — which teammates 'auto' would assign to this prompt. */
-export async function previewPlan(prompt: string): Promise<PlanPreview> {
+export async function previewPlan(prompt: string, planFirst = false): Promise<PlanPreview> {
   const res = await fetch(`${API_BASE}/plan-preview`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ prompt }),
+    body: JSON.stringify(planFirst ? { prompt, planFirst } : { prompt }),
   });
   if (!res.ok) throw new Error(`Failed to preview plan (HTTP ${res.status})`);
   return (await res.json()) as PlanPreview;

@@ -256,6 +256,22 @@
     padding-right: 34px;
   }
 
+  /* The compact field of the one-line composer (M55): same look as .field,
+     sized like the terminal buttons beside it. */
+  .field-sm {
+    min-height: 36px;
+    padding-top: 8px;
+    padding-bottom: 8px;
+    padding-left: 12px;
+    font-size: 13px;
+    line-height: 18px;
+  }
+  @media (pointer: coarse) {
+    .field-sm {
+      min-height: 40px;
+    }
+  }
+
   /* The one "do this next" action. Only ever one per region. */
   .btn-primary {
     @apply inline-flex items-center justify-center gap-2 rounded-[--r-md] px-4 py-2.5 text-[14px] font-medium;
@@ -882,20 +898,20 @@
   background: var(--surface-3);
   color: var(--text-1);
   font-family: inherit;
-  font-size: 11px;
-  line-height: 17px;
+  font-size: 12px;
+  line-height: 18px;
 }
 .term-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  min-height: 28px;
-  padding: 0 10px;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 12px;
   border-radius: var(--r-sm);
   border: 1px solid var(--line-strong);
   background: transparent;
   color: var(--text-2);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 .term-btn:hover {
   color: var(--text-1);
@@ -908,6 +924,19 @@
 .term-btn-primary:hover {
   color: var(--accent-hi);
   border-color: var(--accent-hi);
+}
+.term-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+/* A quiet text-only action inside a row: no frame until it is hovered. */
+.term-btn-quiet {
+  border-color: transparent;
+  color: var(--text-3);
+}
+.term-btn-quiet:hover {
+  color: var(--text-1);
+  border-color: var(--line-strong);
 }
 .tree-row {
   display: flex;
@@ -937,4 +966,78 @@
 }
 .row-selected:hover {
   background: var(--surface-2);
+}
+
+/* ============================================================================
+   One-line list (M55): folder tabs, task lines, group heads.
+   ========================================================================= */
+.term-tab {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: var(--r-sm);
+  border: 1px solid transparent;
+  color: var(--text-3);
+  font-size: 13px;
+  transition:
+    background-color var(--dur) var(--ease),
+    color var(--dur) var(--ease);
+}
+.term-tab:hover {
+  color: var(--text-1);
+  background: var(--surface-2);
+}
+.term-tab[aria-pressed='true'],
+.term-tab[aria-expanded='true'] {
+  color: var(--text-1);
+  background: var(--accent-dim);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
+/* glyph | title | folder | state | time. Below 760px the folder and time give way. */
+.qline {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) 160px 240px 72px;
+  align-items: center;
+  gap: 0 16px;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 12px;
+  text-align: left;
+  color: var(--text-1);
+  font-size: 13px;
+  transition: background-color var(--dur) var(--ease);
+}
+.qline:hover {
+  background: var(--surface-1);
+}
+.qline:focus-visible {
+  outline-offset: -2px;
+}
+.qline-cell {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 760px) {
+  .qline {
+    grid-template-columns: 16px minmax(0, 1fr) auto;
+  }
+  .qline-wide {
+    display: none;
+  }
+  .qline-state {
+    max-width: 44vw;
+  }
+}
+@media (pointer: coarse) {
+  .term-btn,
+  .term-tab,
+  .qline {
+    min-height: 40px;
+  }
 }
