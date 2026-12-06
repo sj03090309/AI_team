@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -344,6 +344,19 @@ test('검사 중 이 폴더에 새 작업이 들어오면 그 자리에서 멈�
   assert.ok(Date.now() - started < 10_000, `30초 테스트를 기다리지 않아요 (${Date.now() - started}ms)`);
   assert.equal(getFolderHealth(ws), null);
   assert.equal(healthItems(ws).length, 0);
+});
+
+test('없어진 폴더는 검진 대상이 아니고, 검진하는 사이 없어지면 아무것도 적거나 올리지 않는다 (M60)', async () => {
+  const gone = shellProject('exit 1\n', 'gone');
+  rmSync(gone, { recursive: true, force: true });
+  assert.ok(!health.healthCandidates().includes(gone), '작업 기록에는 남아 있어도 폴더가 없으면 빼요');
+
+  // The suite deletes its own folder and fails — as a temp folder cleaned up mid-run would.
+  const vanishing = shellProject('rm -rf "$PWD"\nexit 1\n', 'vanishing');
+  const outcome = await health.checkFolderHealth(vanishing, { watchMs: 50 });
+  assert.ok(outcome.kind === 'skipped' || outcome.kind === 'cancelled', JSON.stringify(outcome));
+  assert.equal(getFolderHealth(vanishing), null, '기록을 남기지 않는다');
+  assert.equal(healthItems(vanishing).length, 0, '깨졌다고 제안을 올리지 않는다');
 });
 
 test('밖에서 멈추라고 하면(서버 종료 등) 바로 멈춘다', async () => {
