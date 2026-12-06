@@ -23,6 +23,7 @@ import {
   updateRunStatus,
 } from '../db/runs.js';
 import { runAgentStage } from '../engine/claude-agent.js';
+import { applySteerNotes } from '../engine/steer-prompt.js';
 import { buildAgentInput, summaryCapFor, truncate, type ParentArtifactRef } from './context.js';
 import {
   ensureGitWorkspace,
@@ -440,12 +441,14 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     const result = await runAgentStage({
       stage: stageDef.stage,
       systemPrompt,
-      promptText,
+      // M55 ③: what the owner added while the run was going goes in here.
+      promptText: applySteerNotes({ runId, stage: stageDef.stage, promptText, emit }),
       modelId,
       cwd: workspacePath,
       maxTurns: stageDef.maxTurns,
       permissionMode: stageDef.permissionMode,
       runId,
+      role: agent.name,
       engine,
       tier: tier === 'opus' ? 'opus' : 'sonnet',
     });

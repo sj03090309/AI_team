@@ -5,6 +5,7 @@ import { query, type Options, type SDKMessage } from '@anthropic-ai/claude-agent
 import { isCancelled, registerSession, unregisterSession } from './cancellation.js';
 import { DEFAULT_TASK_ENGINE, type TaskEngine } from '@aiteam/shared';
 import { looksLikeSecretPath } from '../security/secret-paths.js';
+import { recordActivity, recordToolUse, type ActivityContext } from './activity.js';
 import { claudeCodeStatus } from './login-status.js';
 
 export type PermissionMode = Options['permissionMode'];
@@ -34,6 +35,13 @@ export interface RunAgentStageParams {
   permissionMode?: PermissionMode;
   /** Which coding agent runs the stage (M51). Claude unless the task chose Codex. */
   engine?: TaskEngine;
+  /**
+   * The teammate acting (pm, backend, qa, ...). When set, what the stage reads,
+   * edits and runs is logged for the dashboard's live activity view (M55 ③).
+   * Side calls that are not part of a run (assistant, study, scout) leave it
+   * unset and are not logged.
+   */
+  role?: string;
   /** The workload tier the router picked — Codex maps it to reasoning effort. */
   tier?: 'opus' | 'sonnet';
   /**
@@ -360,6 +368,20 @@ async function fakeDelay(): Promise<void> {
   if (ms > 0) await new Promise((r) => setTimeout(r, ms));
 }
 
+/** What a fake stage appears to have done, for the M55 live activity view. 2–3 entries per stage. */
+function fakeActivity(params: RunAgentStageParams): void {
+  const ctx = activityContextOf(params);
+  recordActivity(ctx, { kind: 'read', target: 'README.md' });
+  recordActivity(ctx, { kind: 'write', target: `${params.stage}.txt` });
+  if (params.stage === 'qa' || params.stage === 'backend' || params.stage === 'frontend') {
+    recordActivity(ctx, { kind: 'run', target: 'pnpm test' });
+  }
+}
+
+function activityContextOf(params: RunAgentStageParams): ActivityContext {
+  return { runId: params.runId, stage: params.stage, role: params.role, cwd: params.cwd };
+}
+
 function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
   const zeroUsage: StageUsage = {
     inputTokens: 0,
@@ -448,6 +470,10 @@ function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
       errorDetail: 'fetch failed: ECONNRESET',
     };
   }
+
+  // M55 ③: a stage that gets this far actually "works" — leave a few plausible
+  // tool calls behind so the dashboard's activity view has something to show.
+  fakeActivity(params);
 
   // Test hook: a canned assistant reply. The assistant's value is the whole
   // chain — parse the proposals out, check each against real rows, rewrite the
@@ -739,6 +765,7 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
   }
 
   const textParts: string[] = [];
+  const activityCtx = activityContextOf(params);
   let rateLimit: RateLimitSignal | null = null;
   let authError = false;
   let errorDetail: string | null = null;
@@ -814,6 +841,8 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
         for (const block of message.message.content) {
           if (block.type === 'text') {
             textParts.push(block.text);
+          } else if (block.type === 'tool_use') {
+            recordToolUse(activityCtx, block.name, block.input);
           }
         }
         continue;

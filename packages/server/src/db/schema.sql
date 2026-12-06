@@ -147,3 +147,34 @@ CREATE TABLE IF NOT EXISTS backlog (
 );
 
 CREATE INDEX IF NOT EXISTS idx_backlog_status ON backlog(status);
+
+-- M55 ③: what the agents touched while a run was going — one row per tool call
+-- (read a file, edit one, run a command, search), shown live on the dashboard.
+-- No FOREIGN KEY on purpose: it is an observability log, so it must never be
+-- the reason a stage fails, and it must survive the `runs` table rebuilds the
+-- migrations in db/index.ts do. db/activity.ts keeps it to ~500 rows per run.
+CREATE TABLE IF NOT EXISTS activity (
+  id INTEGER PRIMARY KEY,
+  run_id TEXT NOT NULL,
+  stage TEXT NOT NULL,
+  role TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  target TEXT NOT NULL,
+  at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_activity_run ON activity(run_id);
+
+-- M55 ③: notes the owner adds to a run while it is going. A note is handed to
+-- the next stage that starts (consumed_stage says which) — never into a stage
+-- already running. Same reasoning as above for having no FOREIGN KEY.
+CREATE TABLE IF NOT EXISTS steer_notes (
+  id INTEGER PRIMARY KEY,
+  run_id TEXT NOT NULL,
+  text TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  consumed_at TEXT,
+  consumed_stage TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_steer_notes_run ON steer_notes(run_id);

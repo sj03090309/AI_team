@@ -1,6 +1,7 @@
 import { isCancelled, registerSession, unregisterSession } from './cancellation.js';
 import { codexCliLauncher, officialCodexLoginStatus, type CodexLogin } from './login-status.js';
 import { createIsolatedCodexLauncher } from './codex-runtime.js';
+import { recordCodexItem, type ActivityContext, type CodexItemLike } from './activity.js';
 import {
   assembleStageText,
   isTransientMessage,
@@ -44,7 +45,7 @@ export interface CodexThreadLike {
 /** The subset of ThreadEvent fields read here. */
 export interface CodexEvent {
   type: string;
-  item?: { type: string; text?: string; message?: string };
+  item?: { type: string; text?: string; message?: string } & CodexItemLike;
   usage?: {
     input_tokens: number;
     cached_input_tokens: number;
@@ -268,6 +269,15 @@ export async function runCodexStage(
   timer.unref?.();
 
   const blocks: string[] = [];
+  /** Live activity log (M55 ③): commands and file changes, each recorded once however many events announce it. */
+  const activityCtx: ActivityContext = { runId, stage, role: params.role, cwd };
+  const seenActivityItems = new Set<string>();
+  const noteActivity = (item: NonNullable<CodexEvent['item']>): void => {
+    if (!params.role || (item.id && seenActivityItems.has(item.id))) return;
+    // Remembered only once something was recorded: a search announced before
+    // its query is known must still be picked up when it completes.
+    if (recordCodexItem(activityCtx, item) > 0 && item.id) seenActivityItems.add(item.id);
+  };
   let finalResponse = '';
   let usage: StageUsage = zero;
   let errorDetail: string | null = null;
@@ -292,7 +302,12 @@ export async function runCodexStage(
   try {
     const { events } = await thread.runStreamed(input, { signal: ac.signal });
     for await (const ev of events) {
-      if (ev.type === 'item.completed' && ev.item) {
+      // A command and a search are fully described the moment they start, so
+      // they show up live; a file change is only known once it is applied.
+      if (ev.type === 'item.started' && ev.item && (ev.item.type === 'command_execution' || ev.item.type === 'web_search')) {
+        noteActivity(ev.item);
+      } else if (ev.type === 'item.completed' && ev.item) {
+        noteActivity(ev.item);
         if (ev.item.type === 'agent_message' && ev.item.text) {
           blocks.push(ev.item.text);
           finalResponse = ev.item.text;

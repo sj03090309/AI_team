@@ -2,9 +2,11 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { WsEvent } from '@aiteam/shared';
 import { config, getGithubToken } from '../../config.js';
+import { listActivityByRun, ACTIVITY_MAX_PER_RUN } from '../../db/activity.js';
 import { listArtifactsByRun } from '../../db/artifacts.js';
 import { listLedgerByRun } from '../../db/ledger.js';
 import { findActiveRun, getRun, markRunPrMerged, updateRunStatus } from '../../db/runs.js';
+import { insertSteerNote, listSteerNotes } from '../../db/steer.js';
 import { getTaskByRunId } from '../../db/tasks.js';
 import { createRun, runPipeline } from '../../orchestrator/pipeline.js';
 import { featureDevPreset } from '../../presets/feature-dev.js';
@@ -21,6 +23,15 @@ const createRunBodySchema = z.object({
   // survives because it is NOT NULL — see orchestrator/pipeline.createRun.
   // Accepting the field here advertised a knob that silently did nothing.
 });
+
+/** A note must say something, and not run on — it ends up in an agent's prompt. */
+const STEER_TEXT_MAX_CHARS = 2000;
+const steerBodySchema = z.object({ text: z.string().trim().min(1).max(STEER_TEXT_MAX_CHARS) });
+
+/** Runs that are over — nothing is left to hand a note to. */
+const FINISHED_RUN_STATUSES = new Set(['completed', 'failed', 'cancelled']);
+
+const ACTIVITY_DEFAULT_LIMIT = 200;
 
 export function registerRunRoutes(app: FastifyInstance): void {
   app.get('/api/presets', async () => {
@@ -103,6 +114,43 @@ export function registerRunRoutes(app: FastifyInstance): void {
   app.get('/api/runs/:id/artifacts', async (request) => {
     const { id } = request.params as { id: string };
     return { artifacts: listArtifactsByRun(id) };
+  });
+
+  /** M55 ③: what the agents touched during this run, oldest first. */
+  app.get('/api/runs/:id/activity', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    if (!getRun(id)) return reply.code(404).send({ error: `Run "${id}" not found` });
+    const raw = Number((request.query as { limit?: string }).limit);
+    const limit =
+      Number.isFinite(raw) && raw >= 1 ? Math.min(Math.floor(raw), ACTIVITY_MAX_PER_RUN) : ACTIVITY_DEFAULT_LIMIT;
+    return { entries: listActivityByRun(id, limit) };
+  });
+
+  /** M55 ③: the owner's notes on this run, and which stage got each. */
+  app.get('/api/runs/:id/steer', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    if (!getRun(id)) return reply.code(404).send({ error: `Run "${id}" not found` });
+    return { notes: listSteerNotes(id) };
+  });
+
+  /**
+   * M55 ③: "끼어들기" — add an instruction while the run is going. It reaches
+   * the next stage that starts, never one already running (see
+   * engine/steer-prompt.ts). Passes the same loopback/origin guards as every
+   * other route: they are global hooks (index.ts), nothing to repeat here.
+   */
+  app.post('/api/runs/:id/steer', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const run = getRun(id);
+    if (!run) return reply.code(404).send({ error: `Run "${id}" not found` });
+    if (FINISHED_RUN_STATUSES.has(run.status)) {
+      return reply.code(409).send({ error: '이미 끝난 작업이라 지시를 덧붙일 수 없어요' });
+    }
+    const parsed = steerBodySchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: `지시는 1자 이상 ${STEER_TEXT_MAX_CHARS}자 이하로 적어주세요` });
+    }
+    return reply.code(201).send(insertSteerNote(id, parsed.data.text));
   });
 
   app.get('/api/runs/:id/ledger', async (request) => {
