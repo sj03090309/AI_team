@@ -23,6 +23,13 @@ import type { DemoEngine } from './engine';
 import { type Ctx, cancelTask, windowOf } from './lifecycle';
 import { planFor } from './plan';
 import {
+  createDemoSchedule,
+  deleteDemoSchedule,
+  listDemoSchedules,
+  patchDemoSchedule,
+  runDemoScheduleNow,
+} from './schedules';
+import {
   type DemoState,
   blockedTaskIds,
   runBriefOf,
@@ -753,6 +760,25 @@ const routes: Array<[string, RegExp, Handler]> = [
   ['POST', /^\/backlog\/dismiss-all$/, dismissAllBacklog],
   ['POST', new RegExp(`^/backlog/${ID}/queue$`), queueBacklog],
   ['POST', new RegExp(`^/backlog/${ID}/dismiss$`), dismissBacklog],
+  // M56-⑧ 예약 — see demo/schedules.ts.
+  ['GET', /^\/schedules$/, ({ state, ctx }) => listDemoSchedules(state, ctx.now())],
+  ['POST', /^\/schedules$/, ({ state, ctx, body }) => createDemoSchedule(state, ctx.now(), body)],
+  ['PATCH', new RegExp(`^/schedules/${ID}$`), ({ state, ctx, params, body }) => patchDemoSchedule(state, ctx.now(), params[0], body)],
+  ['DELETE', new RegExp(`^/schedules/${ID}$`), ({ state, ctx, params }) => deleteDemoSchedule(state, ctx.now(), params[0])],
+  ['POST', new RegExp(`^/schedules/${ID}/run-now$`), (call) =>
+    runDemoScheduleNow(call.state, call.ctx.now(), call.params[0], (s) => {
+      const task = addTask(call, {
+        prompt: s.prompt,
+        title: s.title ?? undefined,
+        preset: s.preset,
+        workspacePath: s.workspacePath,
+        engine: s.engine,
+        planFirst: s.planFirst,
+        isolated: s.isolated,
+      });
+      call.engine.emit([queuedEvent(task)]);
+      return task;
+    })],
 ];
 
 function parseBody(body: unknown): Record<string, unknown> {

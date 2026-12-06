@@ -5,6 +5,7 @@ import { Backlog } from '../Backlog';
 import { TeamChat } from '../TeamChat';
 import { TeamLearning } from '../TeamLearning';
 import { TeamStudy } from '../TeamStudy';
+import { Schedules } from '../schedules/Schedules';
 import { OfficeDrawer } from './OfficeDrawer';
 import { MORE_PANELS, useTermUi, type MorePanel } from './termUiStore';
 import { useMoreCounts, type MoreCounts } from './useMoreCounts';
@@ -17,6 +18,7 @@ const EMPTY_TEXT: Partial<Record<MorePanel, string>> = {
 };
 
 function countOf(key: MorePanel, counts: MoreCounts): number | null {
+  if (key === 'schedules') return counts.schedules;
   return key === 'backlog' ? counts.backlog : key === 'lessons' ? counts.lessons : key === 'study' ? counts.study : null;
 }
 
@@ -49,6 +51,8 @@ function PanelBody({ panel, counts }: { panel: MorePanel; counts: MoreCounts }) 
       return <OfficeDrawer />;
     case 'achievements':
       return <Achievements />;
+    case 'schedules':
+      return <Schedules />;
   }
 }
 

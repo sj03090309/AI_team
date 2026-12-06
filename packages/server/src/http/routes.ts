@@ -4,6 +4,7 @@ import { registerBacklogRoutes } from './routes/backlog.js';
 import { registerForecastRoutes } from './routes/forecast.js';
 import { registerPlanApprovalRoutes } from './routes/plan-approval.js';
 import { registerRunRoutes } from './routes/runs.js';
+import { registerScheduleRoutes } from './routes/schedules.js';
 import { registerStageRoutes } from './routes/stages.js';
 import { registerStatusRoutes } from './routes/status.js';
 import { registerTaskRoutes } from './routes/tasks.js';
@@ -33,4 +34,5 @@ export function registerHttpRoutes(app: FastifyInstance): void {
   registerAssistantRoutes(app);
   registerStatusRoutes(app);
   registerForecastRoutes(app);
+  registerScheduleRoutes(app);
 }

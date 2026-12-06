@@ -213,3 +213,29 @@ CREATE TABLE IF NOT EXISTS run_commits (
 );
 
 CREATE INDEX IF NOT EXISTS idx_run_commits_run ON run_commits(run_id, id);
+
+-- M56-⑧ 반복·예약 작업: 정해진 시각(현지 시각 HH:MM)에 평범한 작업 하나를 큐에
+-- 넣는다. repeat = 'once' | 'daily' | 'weekly' (weekday 0=일 … 6=토, 매주일 때만).
+-- 'once'는 한 번 돌고 나면 enabled = 0. last_error = 마지막 차례를 건너뛴 이유.
+CREATE TABLE IF NOT EXISTS schedules (
+  id TEXT PRIMARY KEY,
+  title TEXT,
+  prompt TEXT NOT NULL,
+  workspace_path TEXT NOT NULL,
+  preset TEXT NOT NULL DEFAULT 'auto',
+  engine TEXT NOT NULL,
+  plan_first INTEGER NOT NULL DEFAULT 0,
+  isolated INTEGER NOT NULL DEFAULT 0,
+  repeat TEXT NOT NULL CHECK (repeat IN ('once', 'daily', 'weekly')),
+  time_of_day TEXT NOT NULL,
+  weekday INTEGER,
+  next_run_at TEXT,
+  last_run_at TEXT,
+  last_task_id TEXT,
+  last_error TEXT,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_schedules_due ON schedules(enabled, next_run_at);

@@ -12,6 +12,7 @@ import type {
   TaskEngine,
   TaskStatus,
 } from '@aiteam/shared';
+import type { CreateScheduleInput, Schedule, UpdateScheduleInput } from '@aiteam/shared';
 
 const API_BASE = '/api';
 
@@ -619,4 +620,40 @@ export function approvePlan(taskId: string, note?: string): Promise<{ approved: 
 /** POST /api/tasks/:id/revise-plan — redo the plan with this feedback, then wait again. */
 export function revisePlan(taskId: string, feedback: string): Promise<{ revising: boolean }> {
   return postJson(`/tasks/${taskId}/revise-plan`, { feedback }, '계획 수정을 맡기지 못했어요');
+}
+
+// --- M56-⑧ 반복·예약 작업 ---
+
+/** GET /api/schedules — on ones first, soonest first. */
+export async function getSchedules(): Promise<Schedule[]> {
+  const res = await fetch(`${API_BASE}/schedules`);
+  if (!res.ok) throw new Error(`예약 목록을 불러오지 못했어요 (HTTP ${res.status})`);
+  return ((await res.json()) as { schedules: Schedule[] }).schedules;
+}
+
+/** POST /api/schedules — at the time, the server queues it like POST /api/tasks. */
+export function createSchedule(input: CreateScheduleInput): Promise<Schedule> {
+  return postJson<Schedule>('/schedules', input, '예약하지 못했어요');
+}
+
+/** PATCH /api/schedules/:id — edit, or 켜기/끄기 with `{ enabled }`. */
+export async function patchSchedule(id: string, input: UpdateScheduleInput): Promise<Schedule> {
+  const res = await fetch(`${API_BASE}/schedules/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res, `예약을 바꾸지 못했어요 (HTTP ${res.status})`));
+  return (await res.json()) as Schedule;
+}
+
+/** DELETE /api/schedules/:id */
+export async function deleteSchedule(id: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/schedules/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  if (!res.ok) throw new Error(await parseErrorMessage(res, `예약을 지우지 못했어요 (HTTP ${res.status})`));
+}
+
+/** POST /api/schedules/:id/run-now — one extra run now; the regular time stays. */
+export function runScheduleNow(id: string): Promise<{ task: Task; schedule: Schedule }> {
+  return postJson(`/schedules/${encodeURIComponent(id)}/run-now`, {}, '지금 실행하지 못했어요');
 }
