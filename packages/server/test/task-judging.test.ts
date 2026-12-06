@@ -18,6 +18,7 @@ delete process.env.GH_TOKEN;
 const { formatReviewComments } = await import('@aiteam/shared');
 const { planTask, planForTask, presetForTask } = await import('../src/presets/compose.js');
 const { findCodeRefs, isPinpointRequest, stripCodeRefs } = await import('../src/presets/signals.js');
+const { githubEnabled } = await import('../src/git/github.js');
 const { precheckRequest, previewTask } = await import('../src/presets/precheck.js');
 const { resolvePreset } = await import('../src/presets/index.js');
 const { buildFollowUpPrompt, followUpRequestOf } = await import('../src/orchestrator/followup.js');
@@ -170,9 +171,12 @@ test('점검: 푸시를 시키면 걸리고, 코드 속 git push나 푸시 알�
   assert.deepEqual(codes('push.ts 12행 오타 고쳐줘'), []);
 });
 
-test('점검: 푸시 경고는 GitHub 연결이 없으면 직접 올리라고 한다', () => {
+test('점검: 푸시 경고는 GitHub 연결에 맞춰 안내한다 — 없으면 직접 올리라고, 있으면 PR로 올려 준다고', () => {
+  // The token comes from the repo's .env at load, so the main checkout has one
+  // and a fresh worktree does not: check the sentence that matches this machine.
   const [w] = precheckRequest('커밋 푸시해줘');
-  assert.match(w.message, /직접 올려/);
+  assert.equal(w.code, 'push');
+  assert.match(w.message, githubEnabled() ? /PR로 올려/ : /직접 올려/);
 });
 
 test('점검: 배포·비밀값·인터넷', () => {
