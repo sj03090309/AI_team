@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { friendlyError } from '../format';
 import type { Artifact, QuotaState, Run, RunStatus, Task, WsEvent } from '@aiteam/shared';
 import {
   askAssistant,
@@ -541,7 +542,7 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
     } catch (err) {
       get().resolveAsk(
         placeholderId,
-        `답을 가져오지 못했어요: ${err instanceof Error ? err.message : String(err)}`,
+        friendlyError(err, '답을 가져오지 못했어요. 잠시 뒤에 다시 물어봐 주세요.'),
       );
     } finally {
       set({ asking: false });

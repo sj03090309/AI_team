@@ -4,6 +4,7 @@ import { openPage, useShell } from '../../store/shellStore';
 import { groupCounts } from '../taskQueue/queueGroups';
 import { useQueueRows } from '../taskQueue/useQueueRows';
 import { useTermUi } from '../term/termUiStore';
+import { useAssistantUnread } from './side/assistantUnread';
 import { FolderNav } from './nav/FolderNav';
 import { PageLinks } from './nav/PageLinks';
 import { StatusFilters } from './nav/StatusFilters';
@@ -26,6 +27,7 @@ export function SideNav() {
   const setStatusFilter = useShell((s) => s.setStatusFilter);
   const sideOpen = useShell((s) => s.sideOpen);
   const setSideOpen = useShell((s) => s.setSideOpen);
+  const assistantUnread = useAssistantUnread();
   const setPaletteOpen = useTermUi((s) => s.setPaletteOpen);
   const rows = useQueueRows();
 
@@ -78,9 +80,18 @@ export function SideNav() {
           type="button"
           className="term-btn shell-side-toggle w-full"
           aria-expanded={sideOpen}
+          aria-controls="side-panel"
           onClick={() => setSideOpen(!sideOpen)}
         >
           팀·비서
+          {assistantUnread && (
+            <span
+              aria-label="새 소식"
+              role="img"
+              className="inline-block h-1.5 w-1.5 rounded-full"
+              style={{ background: 'var(--jarvis)' }}
+            />
+          )}
         </button>
         {/* .term-btn centres its content and sits after the utilities in the cascade, so the spread is inline. */}
         <button

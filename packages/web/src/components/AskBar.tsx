@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { friendlyError } from '../format';
 import {
   cancelTask,
   createTask,
@@ -149,7 +150,7 @@ export function AskMessage({ entry }: { entry: AskEntry }) {
         id: crypto.randomUUID(),
         at: new Date().toISOString(),
         role: 'assistant',
-        text: `그건 못 했어요: ${err instanceof Error ? err.message : String(err)}`,
+        text: `그건 못 했어요. ${friendlyError(err, '잠시 뒤에 다시 해 볼게요.')}`,
       });
     } finally {
       setBusy(null);

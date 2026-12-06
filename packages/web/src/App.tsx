@@ -49,7 +49,7 @@ export function App() {
         </div>
         <MainPane />
       </main>
-      <div className="shell-side">
+      <div className="shell-side" id="side-panel">
         <SidePanel />
       </div>
       <CommandPalette />

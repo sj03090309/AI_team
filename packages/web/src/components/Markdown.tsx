@@ -51,7 +51,7 @@ export function Markdown({ text }: { text: string }) {
         out.push(
           <pre
             key={key}
-            className="my-1.5 overflow-x-auto p-2 font-mono text-[12px] leading-snug"
+            className="my-1.5 overflow-x-auto p-2 font-mono text-[13px] leading-snug"
             style={{
               borderRadius: 'var(--r-sm)',
               background: 'var(--bg)',
@@ -135,7 +135,7 @@ export function Markdown({ text }: { text: string }) {
   // An unclosed fence still shows what it held.
   if (fence) {
     out.push(
-      <pre key="fence-open" className="my-1.5 overflow-x-auto p-2 font-mono text-[12px]">
+      <pre key="fence-open" className="my-1.5 overflow-x-auto p-2 font-mono text-[13px]">
         {(fence as string[]).join('\n')}
       </pre>,
     );

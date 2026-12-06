@@ -65,3 +65,16 @@ export function headline(text: string, max = 48): string {
   const first = text.trim().split('\n')[0] ?? '';
   return first.length > max ? `${first.slice(0, max - 1)}…` : first;
 }
+
+/**
+ * An error as the owner should read it (M58). Server routes answer in Korean
+ * when the reason is something the owner can act on ("이미 끝난 작업이에요");
+ * anything else is a transport detail like "Failed to ask (HTTP 500)", which
+ * goes to the console and is replaced by the plain fallback.
+ */
+export function friendlyError(err: unknown, fallback: string): string {
+  const raw = err instanceof Error ? err.message : String(err ?? '');
+  if (/[가-힣]/.test(raw)) return raw;
+  if (raw) console.warn('[aiteam]', raw);
+  return fallback;
+}
