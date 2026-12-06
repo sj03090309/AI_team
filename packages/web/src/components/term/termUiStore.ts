@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 
 /** The panels the "더 보기" line opens, one at a time. */
-export type MorePanel = 'backlog' | 'lessons' | 'study' | 'team' | 'assistant' | 'office' | 'achievements' | 'phone';
+export type MorePanel = 'backlog' | 'lessons' | 'study' | 'team' | 'assistant' | 'office' | 'achievements' | 'phone' | 'schedules';
 
 /** The 더 보기 items, in the order the footer line lists them. */
 export const MORE_PANELS: readonly { key: MorePanel; label: string }[] = [
@@ -13,6 +13,7 @@ export const MORE_PANELS: readonly { key: MorePanel; label: string }[] = [
   { key: 'office', label: '사무실' },
   { key: 'achievements', label: '성과' },
   { key: 'phone', label: '휴대폰 알림' },
+  { key: 'schedules', label: '예약' },
 ];
 
 /**

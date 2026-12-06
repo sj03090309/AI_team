@@ -64,10 +64,6 @@ const GET_ENDPOINTS: Array<{ shape: string; urls: string[] }> = [
   { shape: '/workspaces', urls: ['/api/workspaces'] },
   { shape: '/quota', urls: ['/api/quota'] },
   { shape: "/engines${refresh ? '?refresh=1' : ''}", urls: ['/api/engines', '/api/engines?refresh=1'] },
-  {
-    shape: '/briefing${qs}',
-    urls: ['/api/briefing', `/api/briefing?since=${encodeURIComponent(new Date(T0 - 86_400_000).toISOString())}`],
-  },
   { shape: '/trends', urls: ['/api/trends'] },
   { shape: '/lessons', urls: ['/api/lessons'] },
   { shape: '/backlog', urls: ['/api/backlog'] },
@@ -77,6 +73,7 @@ const GET_ENDPOINTS: Array<{ shape: string; urls: string[] }> = [
   { shape: '/forecast', urls: ['/api/forecast'] },
   { shape: '/runs/${runId}/stages', urls: [`/api/runs/${RUN}/stages`, `/api/runs/${IDS.failedRun}/stages`] },
   { shape: '/phone-notify', urls: ['/api/phone-notify'] },
+  { shape: '/schedules', urls: ['/api/schedules'] },
 ];
 
 describe('demo: GET endpoints', () => {
@@ -174,16 +171,11 @@ describe('demo: fixture', () => {
     assert.equal(steer[0].consumedAt, null);
   });
 
-  test('team, ideas, lessons and briefing have content', async () => {
+  test('team, ideas and lessons have content', async () => {
     const { engine } = quietEngine();
     assert.ok((await call(engine, 'GET', '/api/backlog')).body.backlog.length >= 3);
     assert.ok((await call(engine, 'GET', '/api/lessons')).body.lessons.length >= 3);
     assert.ok((await call(engine, 'GET', '/api/trends')).body.trends.length >= 2);
-    const briefing = (await call(engine, 'GET', '/api/briefing')).body;
-    assert.equal(briefing.needsYou.needsReview.length, 1);
-    assert.equal(briefing.needsYou.failed.length, 1);
-    assert.ok(briefing.needsYou.readyToMerge.length >= 1);
-    assert.equal(briefing.now.running.length, 1);
   });
 
   test('no real user paths anywhere — all of it lives under /demo', async () => {

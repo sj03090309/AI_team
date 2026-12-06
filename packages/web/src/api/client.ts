@@ -15,6 +15,7 @@ import type {
   TaskEngine,
   TaskStatus,
 } from '@aiteam/shared';
+import type { CreateScheduleInput, Schedule, UpdateScheduleInput } from '@aiteam/shared';
 
 const API_BASE = '/api';
 
@@ -374,38 +375,6 @@ export async function askAssistant(message: string, history: AskTurn[]): Promise
   return (await res.json()) as AssistantReply;
 }
 
-// --- 브리핑: 없는 동안 있었던 일 (M18) ---
-
-export interface BriefingItem {
-  taskId: string;
-  title: string;
-  workspace: string;
-  reason: string | null;
-  /** The run behind this row — landing a finished PR is keyed by run (M45). */
-  runId: string | null;
-}
-
-export interface Briefing {
-  since: string | null;
-  generatedAt: string;
-  needsYou: {
-    needsReview: BriefingItem[];
-    failed: BriefingItem[];
-    blocked: BriefingItem[];
-    readyToMerge: BriefingItem[];
-  };
-  done: BriefingItem[];
-  now: {
-    running: BriefingItem[];
-    waiting: number;
-    sleeping: boolean;
-    sleepUntil: string | null;
-    windowTokensUsed: number;
-  };
-  grew: { newLessons: number; repeatedLessons: number; studiedRoles: string[] };
-  suggestions: number;
-}
-
 /** GET /api/trends — what each teammate concluded while idle, newest first. */
 export async function getTrends(): Promise<RoleTrends[]> {
   const res = await fetch(`${API_BASE}/trends`);
@@ -639,4 +608,40 @@ export async function savePhoneNotify(settings: PhoneNotifySettings): Promise<Ph
 /** POST /api/phone-notify/test — sends one push with the saved settings. */
 export function testPhoneNotify(): Promise<PhoneNotifyTestResult> {
   return postJson<PhoneNotifyTestResult>('/phone-notify/test', {}, '시험 알림을 보내지 못했어요');
+}
+
+// --- M56-⑧ 반복·예약 작업 ---
+
+/** GET /api/schedules — on ones first, soonest first. */
+export async function getSchedules(): Promise<Schedule[]> {
+  const res = await fetch(`${API_BASE}/schedules`);
+  if (!res.ok) throw new Error(`예약 목록을 불러오지 못했어요 (HTTP ${res.status})`);
+  return ((await res.json()) as { schedules: Schedule[] }).schedules;
+}
+
+/** POST /api/schedules — at the time, the server queues it like POST /api/tasks. */
+export function createSchedule(input: CreateScheduleInput): Promise<Schedule> {
+  return postJson<Schedule>('/schedules', input, '예약하지 못했어요');
+}
+
+/** PATCH /api/schedules/:id — edit, or 켜기/끄기 with `{ enabled }`. */
+export async function patchSchedule(id: string, input: UpdateScheduleInput): Promise<Schedule> {
+  const res = await fetch(`${API_BASE}/schedules/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res, `예약을 바꾸지 못했어요 (HTTP ${res.status})`));
+  return (await res.json()) as Schedule;
+}
+
+/** DELETE /api/schedules/:id */
+export async function deleteSchedule(id: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/schedules/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  if (!res.ok) throw new Error(await parseErrorMessage(res, `예약을 지우지 못했어요 (HTTP ${res.status})`));
+}
+
+/** POST /api/schedules/:id/run-now — one extra run now; the regular time stays. */
+export function runScheduleNow(id: string): Promise<{ task: Task; schedule: Schedule }> {
+  return postJson(`/schedules/${encodeURIComponent(id)}/run-now`, {}, '지금 실행하지 못했어요');
 }

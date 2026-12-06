@@ -1,4 +1,6 @@
 import type { PresetSummary } from '../../api/client';
+import { ScheduleChoice } from '../schedules/ScheduleChoice';
+import type { ScheduleDraft } from '../schedules/scheduleModel';
 import { PRESET_KO } from './taskQueueModel';
 
 /**
@@ -20,6 +22,8 @@ export function TaskOptions({
   setIsolated,
   splitLines,
   setSplitLines,
+  schedule,
+  setSchedule,
   submitting,
 }: {
   title: string;
@@ -36,6 +40,9 @@ export function TaskOptions({
   setIsolated: (isolated: boolean) => void;
   splitLines: boolean;
   setSplitLines: (splitLines: boolean) => void;
+  /** ⑧ (M56) 지금 / 한 번 / 매일 / 매주 — anything but 지금 makes a schedule instead of a task. */
+  schedule: ScheduleDraft;
+  setSchedule: (schedule: ScheduleDraft) => void;
   submitting: boolean;
 }) {
   return (
@@ -88,6 +95,8 @@ export function TaskOptions({
           ))}
         </select>
       </div>
+
+      <ScheduleChoice draft={schedule} setDraft={setSchedule} disabled={submitting} />
 
       <Switch
         checked={urgent}

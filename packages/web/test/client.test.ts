@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import {
   createTask,
-  getBriefing,
   getEngines,
   getRun,
   getTasks,
@@ -71,13 +70,5 @@ describe('api client', () => {
     await getEngines();
     await getEngines(true);
     assert.deepEqual(calls.map((c) => c.url), ['/api/engines', '/api/engines?refresh=1']);
-  });
-
-  test('getBriefing URL-encodes the since timestamp', async () => {
-    const calls = stubFetch(() => json({}));
-    await getBriefing('2026-12-06T01:02:03+09:00');
-    await getBriefing(null);
-    assert.equal(calls[0].url, '/api/briefing?since=2026-12-06T01%3A02%3A03%2B09%3A00');
-    assert.equal(calls[1].url, '/api/briefing');
   });
 });

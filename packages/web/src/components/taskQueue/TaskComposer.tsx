@@ -1,5 +1,13 @@
 import { useEffect, useRef, useState, type MutableRefObject } from 'react';
-import { createTask, createTasksBatch, previewPlan, type PlanPreview } from '../../api/client';
+import { createSchedule, createTask, createTasksBatch, previewPlan, type PlanPreview } from '../../api/client';
+import {
+  DEFAULT_SCHEDULE_DRAFT,
+  draftHint,
+  draftRule,
+  scheduledNotice,
+  type ScheduleDraft,
+} from '../schedules/scheduleModel';
+import { useScheduleTick } from '../schedules/scheduleTick';
 import { useRunStore } from '../../store/runStore';
 import { EnginePicker } from './EnginePicker';
 import { TaskOptions } from './TaskOptions';
@@ -97,6 +105,11 @@ export function TaskComposer({
   const [splitLines, setSplitLines] = useState(false);
   /** Everything but the text and the folder lives behind 옵션. */
   const [showOptions, setShowOptions] = useState(false);
+  /** ⑧ (M56) 지금 맡길지, 정해진 시각에 맡길지. */
+  const [schedule, setSchedule] = useState<ScheduleDraft>(DEFAULT_SCHEDULE_DRAFT);
+  const scheduling = schedule.when !== 'now';
+  const [scheduledNote, setScheduledNote] = useState<string | null>(null);
+  const bumpSchedules = useScheduleTick((s) => s.bump);
 
   // Picking a folder tab above also points the new task at it: the tab is
   // where the owner is working. Only folders the picker knows can be selected.
@@ -158,7 +171,43 @@ export function TaskComposer({
     submitInFlight.current = true;
     setSubmitting(true);
     setError(null);
+    setScheduledNote(null);
     try {
+      // 예약: 지금 큐에 넣지 않고, 정해진 시각에 서버가 넣도록 예약만 만든다 (M56-⑧).
+      if (scheduling) {
+        const rule = draftRule(schedule);
+        if (!rule) {
+          setError('예약 시각을 00:00 ~ 23:59 로 골라주세요.');
+          return;
+        }
+        if (splitLines) {
+          setError('예약은 한 번에 하나씩만 만들 수 있어요. 옵션에서 “한 줄에 하나씩 따로 맡기기”를 꺼 주세요.');
+          return;
+        }
+        const created = await createSchedule({
+          title: title.trim() || undefined,
+          prompt: prompt.trim(),
+          preset: effectivePreset || undefined,
+          workspacePath: workspacePath.trim(),
+          engine,
+          planFirst: planFirst || undefined,
+          isolated: isolated || undefined,
+          repeat: rule.repeat,
+          timeOfDay: rule.timeOfDay,
+          weekday: rule.weekday ?? null,
+        });
+        rememberWorkspace(workspacePath.trim());
+        setScheduledNote(scheduledNotice(created));
+        setTitle('');
+        setPrompt('');
+        setUrgent(false);
+        setPlanFirst(false);
+        setIsolated(false);
+        setSchedule({ ...schedule, when: 'now' });
+        bumpSchedules();
+        return;
+      }
+
       // 한 줄에 하나씩 모드: 여러 개를 한 번에 큐에 넣는다. 제목·긴급은 여러
       // 건에 그대로 복사하면 의미가 흐려지므로 이 모드에서는 쓰지 않는다.
       if (splitLines) {
@@ -238,7 +287,10 @@ export function TaskComposer({
           className="field field-sm min-w-0 flex-[1_1_320px] resize-none"
           placeholder={narrow ? '만들고 싶은 걸 한 줄로 적어주세요' : '만들고 싶은 걸 한 줄로 — 예: 로그인 세션 만료 처리'}
           value={prompt}
-          onChange={(e) => setPrompt(e.target.value)}
+          onChange={(e) => {
+            setPrompt(e.target.value);
+            setScheduledNote(null);
+          }}
           onKeyDown={(e) => {
             // Enter hands it over; Shift+Enter adds a line. Not while a Korean
             // word is still being composed — that Enter belongs to the IME.
@@ -274,11 +326,13 @@ export function TaskComposer({
           onClick={() => void handleAdd()}
           disabled={submitDisabled}
           title={
-            engines?.[engine]?.ready ? 'Enter 로 맡겨요 (줄바꿈은 Shift + Enter)' : '선택한 AI의 로그인을 먼저 확인해 주세요'
+            engines?.[engine]?.ready
+              ? `Enter 로 ${scheduling ? '예약해요' : '맡겨요'} (줄바꿈은 Shift + Enter)`
+              : '선택한 AI의 로그인을 먼저 확인해 주세요'
           }
         >
           <span aria-hidden="true">⏎</span>
-          {submitting ? '맡기는 중…' : '맡기기'}
+          {submitting ? (scheduling ? '예약하는 중…' : '맡기는 중…') : scheduling ? '예약하기' : '맡기기'}
         </button>
       </div>
 
@@ -295,6 +349,25 @@ export function TaskComposer({
           <span className="min-w-0 break-words">
             {planHint({ splitLines, lineCount, preset: effectivePreset, plan, engine })}
             {!splitLines && lineCount > 1 && ' 줄이 여러 개예요 — 옵션에서 “한 줄에 하나씩”을 켜면 줄마다 따로 맡겨요.'}
+          </span>
+        </p>
+      )}
+
+      {/* A schedule is picked behind 옵션 — say so here too, since 옵션 may be folded. */}
+      {scheduling && (
+        <p className="flex min-w-0 items-start gap-2 text-[13px] leading-relaxed" style={{ color: 'var(--accent)' }}>
+          <span aria-hidden="true">◷</span>
+          <span className="min-w-0 break-words">
+            {draftHint(schedule)}{' '}
+            <button
+              type="button"
+              className="underline underline-offset-2"
+              style={{ color: 'var(--text-3)' }}
+              onClick={() => setSchedule({ ...schedule, when: 'now' })}
+              disabled={submitting}
+            >
+              지금 맡기기로 바꾸기
+            </button>
           </span>
         </p>
       )}
@@ -335,19 +408,21 @@ export function TaskComposer({
             setIsolated={setIsolated}
             splitLines={splitLines}
             setSplitLines={setSplitLines}
+            schedule={schedule}
+            setSchedule={setSchedule}
             submitting={submitting}
           />
         </div>
       )}
 
-      {notice && !error && (
+      {(scheduledNote ?? notice) && !error && (
         <p
           className="flex items-start gap-2 p-3 text-[13px]"
           style={{ borderRadius: 'var(--r-md)', background: 'var(--ok-dim)', color: 'var(--ok)' }}
           role="status"
         >
           <span aria-hidden="true">✓</span>
-          <span className="min-w-0 break-words">{notice}</span>
+          <span className="min-w-0 break-words">{scheduledNote ?? notice}</span>
         </p>
       )}
 

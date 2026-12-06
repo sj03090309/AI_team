@@ -13,8 +13,6 @@ import {
 import type {
   AssistantAction,
   AssistantReply,
-  Briefing,
-  BriefingItem,
   DeleteInfo,
   PresetSummary,
   TaskListResult,
@@ -23,6 +21,13 @@ import type { DemoEngine } from './engine';
 import { type Ctx, cancelTask, windowOf } from './lifecycle';
 import { demoGetPhoneNotify, demoPutPhoneNotify, demoTestPhoneNotify } from './phone';
 import { planFor } from './plan';
+import {
+  createDemoSchedule,
+  deleteDemoSchedule,
+  listDemoSchedules,
+  patchDemoSchedule,
+  runDemoScheduleNow,
+} from './schedules';
 import {
   type DemoState,
   blockedTaskIds,
@@ -236,49 +241,6 @@ const forecast: Handler = ({ state, ctx }) => {
     sampleSize: finished,
     etaAt: iso(now + minutes * MIN),
     basis: `최근에 끝낸 ${finished}건은 보통 ${typical}분씩 걸렸어요. 남은 ${remaining.length}건을 차례로 하면 이 시각쯤 끝나요.`,
-  };
-  return ok(body);
-};
-
-const briefing: Handler = ({ state, query, ctx }) => {
-  const since = query.get('since');
-  const blocked = new Set(blockedTaskIds(state));
-  const toItem = (t: Task, withReason: boolean): BriefingItem => ({
-    taskId: t.id,
-    title: titleOf(t),
-    workspace: folderName(t.workspacePath),
-    reason: withReason && t.runId ? (state.runs[t.runId]?.lastPauseReason ?? null) : null,
-    runId: t.runId,
-  });
-  const isNew = (iso8601: string) => since == null || iso8601 > since;
-  const body: Briefing = {
-    since,
-    generatedAt: iso(ctx.now()),
-    needsYou: {
-      needsReview: state.tasks.filter((t) => t.status === 'needs-review').map((t) => toItem(t, true)),
-      failed: state.tasks.filter((t) => t.status === 'failed').map((t) => toItem(t, true)),
-      blocked: state.tasks.filter((t) => blocked.has(t.id)).map((t) => toItem(t, false)),
-      readyToMerge: state.tasks
-        .filter((t) => {
-          const run = t.runId ? state.runs[t.runId] : undefined;
-          return t.status === 'completed' && run?.prNumber != null && run.prMergedAt == null;
-        })
-        .map((t) => toItem(t, false)),
-    },
-    done: state.tasks.filter((t) => t.status === 'completed' && isNew(t.updatedAt)).map((t) => toItem(t, false)),
-    now: {
-      running: state.tasks.filter((t) => t.status === 'running').map((t) => toItem(t, false)),
-      waiting: state.tasks.filter((t) => t.status === 'pending' && !blocked.has(t.id)).length,
-      sleeping: false,
-      sleepUntil: null,
-      windowTokensUsed: state.quota.claudeTokens,
-    },
-    grew: {
-      newLessons: state.lessons.filter((l) => isNew(l.at)).length,
-      repeatedLessons: state.lessons.filter((l) => l.hits > 1 && isNew(l.at)).length,
-      studiedRoles: state.trends.filter((t) => isNew(t.studiedAt)).map((t) => t.role),
-    },
-    suggestions: state.backlog.filter((b) => b.status === 'open').length,
   };
   return ok(body);
 };
@@ -746,7 +708,6 @@ const routes: Array<[string, RegExp, Handler]> = [
   ['GET', /^\/forecast$/, forecast],
   ['GET', /^\/engines$/, () => ok({ claude: { ready: true, reason: null }, codex: { ready: true, reason: null } })],
   ['POST', /^\/scheduler\/resume$/, () => ok({ resumed: true, tokenReloaded: false })],
-  ['GET', /^\/briefing$/, briefing],
   ['POST', /^\/ask$/, ask],
   ['GET', /^\/trends$/, ({ state }) => ok({ trends: state.trends })],
   ['GET', /^\/lessons$/, ({ state }) => ok({ lessons: state.lessons })],
@@ -757,6 +718,25 @@ const routes: Array<[string, RegExp, Handler]> = [
   ['GET', /^\/phone-notify$/, ({ state }) => demoGetPhoneNotify(state)],
   ['PUT', /^\/phone-notify$/, ({ state, body }) => demoPutPhoneNotify(state, body)],
   ['POST', /^\/phone-notify\/test$/, () => demoTestPhoneNotify()],
+  // M56-⑧ 예약 — see demo/schedules.ts.
+  ['GET', /^\/schedules$/, ({ state, ctx }) => listDemoSchedules(state, ctx.now())],
+  ['POST', /^\/schedules$/, ({ state, ctx, body }) => createDemoSchedule(state, ctx.now(), body)],
+  ['PATCH', new RegExp(`^/schedules/${ID}$`), ({ state, ctx, params, body }) => patchDemoSchedule(state, ctx.now(), params[0], body)],
+  ['DELETE', new RegExp(`^/schedules/${ID}$`), ({ state, ctx, params }) => deleteDemoSchedule(state, ctx.now(), params[0])],
+  ['POST', new RegExp(`^/schedules/${ID}/run-now$`), (call) =>
+    runDemoScheduleNow(call.state, call.ctx.now(), call.params[0], (s) => {
+      const task = addTask(call, {
+        prompt: s.prompt,
+        title: s.title ?? undefined,
+        preset: s.preset,
+        workspacePath: s.workspacePath,
+        engine: s.engine,
+        planFirst: s.planFirst,
+        isolated: s.isolated,
+      });
+      call.engine.emit([queuedEvent(task)]);
+      return task;
+    })],
 ];
 
 function parseBody(body: unknown): Record<string, unknown> {
