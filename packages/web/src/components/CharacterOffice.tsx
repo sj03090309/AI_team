@@ -3,7 +3,6 @@ import { markdownToLines } from '@aiteam/shared';
 import { ROSTER } from '../agents';
 import { usePageVisible } from '../usePageVisible';
 import { selectTeamState, useRunStore, type TeamActivity } from '../store/runStore';
-import { TEAM_CHIP } from './StatusBar';
 import { AgentSprite, isPassingFrame, type Facing, type Pose } from './PixelAgent';
 import { activityOverlay } from './office/activityOverlay';
 import { DeskFronts } from './office/Desks';
@@ -20,6 +19,16 @@ import {
   type Mover,
 } from './office/officeSim';
 import { Room } from './office/Room';
+
+/**
+ * Chip colours per team state. Idle is deliberately neutral, not green — a
+ * finished, empty queue is not an "all good, working away" condition.
+ */
+const TEAM_CHIP: Record<TeamActivity, React.CSSProperties> = {
+  working: { '--chip-fg': 'var(--ok)', '--chip-bg': 'var(--ok-dim)' } as React.CSSProperties,
+  sleeping: { '--chip-fg': 'var(--accent-hi)', '--chip-bg': 'var(--accent-dim)' } as React.CSSProperties,
+  idle: { '--chip-fg': 'var(--text-3)', '--chip-bg': 'var(--surface-3)' } as React.CSSProperties,
+};
 
 /*
  * The pixel office. The scene's pieces live in ./office: the walkable grid and

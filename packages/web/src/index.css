@@ -196,7 +196,7 @@
     color: var(--text-1);
   }
   .h-sub {
-    @apply mt-1 text-[12.5px] leading-relaxed;
+    @apply mt-1 text-[13px] leading-relaxed;
     color: var(--text-3);
   }
   /* Field label / small caption. 12.5px floor — anything smaller stops being
@@ -351,12 +351,6 @@
     border: 1px solid transparent;
   }
 
-  /* The one card that is currently live. A ring in the accent plus a faint
-     bloom, so the eye lands on "what is happening now" before reading a
-     single number — the question this dashboard exists to answer. */
-  .panel-live {
-    border-color: color-mix(in srgb, var(--accent) 42%, transparent);
-  }
   .chip-dot {
     @apply h-1.5 w-1.5 shrink-0 rounded-full;
     background: currentColor;
@@ -496,179 +490,12 @@
 .anim-dialog { animation: dialog-in var(--dur-slow) var(--ease-out-back) both; }
 
 /* ============================================================================
-   비서 코어 (M28)
-   The assistant's face. See components/AssistantCore.tsx for why it exists and
-   why it is not a character in the office.
-
-   Everything here animates `transform` and `opacity` only. This element is on
-   screen every minute the dashboard is open, including all night, so anything
-   that forces layout or paint would be a fan spinning up for decoration.
-   ========================================================================= */
-.core {
-  position: relative;
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-}
-
-/* The glow. A separate layer so it can pulse without touching the rings. */
-.core::before {
-  content: '';
-  position: absolute;
-  inset: -18%;
-  border-radius: 50%;
-  background: radial-gradient(circle, var(--core-glow, var(--jarvis-dim)) 0%, transparent 66%);
-  opacity: 0.55;
-  animation: core-breathe 4.2s var(--ease) infinite;
-}
-
-.core svg {
-  position: relative;
-  overflow: visible;
-}
-.core svg circle,
-.core svg path {
-  fill: none;
-  stroke: var(--core-color, var(--jarvis));
-  stroke-linecap: round;
-  transform-origin: 24px 24px;
-}
-
-.core-ring-outer {
-  stroke-width: 1.25;
-  stroke-dasharray: 3 7;
-  opacity: 0.55;
-  animation: core-spin 14s linear infinite;
-}
-.core-ring-mid path {
-  stroke-width: 2;
-  opacity: 0.85;
-}
-.core-ring-mid {
-  transform-origin: 24px 24px;
-  animation: core-spin-back 9s linear infinite;
-}
-.core-ring-inner {
-  stroke-width: 1;
-  opacity: 0.3;
-}
-/* Scoped through `svg` so it outranks the `.core svg circle { fill: none }`
-   reset above — otherwise the one filled shape in the mark is invisible. */
-.core svg .core-center {
-  fill: var(--core-color, var(--jarvis));
-  stroke: none;
-  opacity: 0.95;
-  animation: core-breathe 4.2s var(--ease) infinite;
-}
-
-@keyframes core-spin {
-  to { transform: rotate(360deg); }
-}
-@keyframes core-spin-back {
-  to { transform: rotate(-360deg); }
-}
-@keyframes core-breathe {
-  0%, 100% { opacity: 0.55; transform: scale(0.94); }
-  50%      { opacity: 1;    transform: scale(1.06); }
-}
-
-/* Drawn, not running (M31). See the `still` prop in AssistantCore.tsx — one of
-   these sits beside every message the assistant has sent, and animating each
-   copy meant dozens of infinite animations restating what the single header
-   core already reports. */
-.core-still::before,
-.core-still .core-ring-outer,
-.core-still .core-ring-mid,
-.core-still svg .core-center {
-  animation: none;
-}
-.core-still::before { opacity: 0.45; }
-
-/* --- states. Each is a fact from the store, never a mood. --- */
-
-/* Waiting. Slow breath, rings barely moving — present, not busy. */
-.core-idle .core-ring-outer { animation-duration: 26s; }
-.core-idle .core-ring-mid   { animation-duration: 18s; }
-
-/* Working. The mechanism speeds up; that is the whole signal. */
-.core-working .core-ring-outer { animation-duration: 5s; }
-.core-working .core-ring-mid   { animation-duration: 3.2s; }
-.core-working svg .core-center { animation-duration: 1.6s; }
-
-/* Something needs a person. Amber, and a pulse short enough to catch the eye
-   from across the room — this is the one state that should interrupt. */
-.core-attention {
-  --core-color: var(--warn);
-  --core-glow: var(--warn-dim);
-}
-.core-attention svg .core-center { animation-duration: 1.1s; }
-.core-attention::before      { animation-duration: 1.1s; }
-
-/* Out of quota. Dimmed and still, so "asleep" is visible at a glance rather
-   than looking like the page froze. */
-.core-sleeping {
-  --core-color: var(--text-4);
-  --core-glow: transparent;
-  opacity: 0.75;
-}
-.core-sleeping .core-ring-outer,
-.core-sleeping .core-ring-mid { animation-play-state: paused; }
-.core-sleeping svg .core-center { animation-duration: 7s; }
-
-/* The global reduced-motion rule already clamps every animation to ~0ms, which
-   would leave the breathing mid-scale. Pin the resting look explicitly. */
-@media (prefers-reduced-motion: reduce) {
-  .core::before,
-  .core svg .core-center { opacity: 0.9; transform: none; }
-}
-
-/* ============================================================================
-   HUD 디테일 (M28)
-   Thin corner brackets, for the one or two panels that should read as a
-   readout rather than a card. Used sparingly on purpose: put these on every
-   panel and they stop meaning anything.
-   ========================================================================= */
-.hud {
-  position: relative;
-}
-.hud::before,
-.hud::after {
-  content: '';
-  position: absolute;
-  width: 14px;
-  height: 14px;
-  border-color: var(--jarvis-ring);
-  border-style: solid;
-  opacity: 0.45;
-  pointer-events: none;
-}
-.hud::before {
-  top: 10px;
-  left: 10px;
-  border-width: 1px 0 0 1px;
-  border-top-left-radius: 3px;
-}
-.hud::after {
-  right: 10px;
-  bottom: 10px;
-  border-width: 0 1px 1px 0;
-  border-bottom-right-radius: 3px;
-}
-
-/* ============================================================================
-   비서 콘솔 (M31 — M29를 다시 씀)
-   The first pass reached for every sci-fi signal at once: saturated cyan on
-   fills, glow on anything that could carry one, a scanning bar, a `>` prompt,
-   letter-spaced Korean. Put together it read as a costume. The look this is
-   after is quieter than that — a well-made instrument is mostly dark, mostly
-   still, and spends its one accent on the single thing you need to notice.
-   So: colour lives in hairlines and small marks, never in fills; nothing
-   glows; and the space between things does the work the neon was doing.
+   Controls (M58): segmented tabs, the assistant's chat bubbles, keys and the
+   plain buttons the app uses everywhere.
    ========================================================================= */
 
-/* Tab strip. Two destinations, so it is a segmented control rather than a nav:
-   the selected state has to be obvious at a glance from across the room. */
+/* Segmented control (engine picker and the like): the selected state has to
+   be obvious at a glance. */
 .tabs {
   display: flex;
   gap: 2px;
@@ -678,7 +505,7 @@
   border: 1px solid var(--line);
 }
 .tab {
-  @apply relative flex items-center justify-center gap-1.5 px-3 py-1.5 text-[12.5px] font-medium;
+  @apply relative flex items-center justify-center gap-1.5 px-3 py-1.5 text-[13px] font-medium;
   flex: 1;
   border-radius: calc(var(--r-sm) - 1px);
   color: var(--text-3);
@@ -694,73 +521,6 @@
   background: var(--surface-3);
   box-shadow: none;
 }
-/* The assistant's tab is marked by a hairline underneath rather than a filled
-   pill. A block of colour here would compete with everything on the page; a
-   1px rule says the same thing and stays out of the way. */
-.tab-jarvis[aria-selected='true'] {
-  color: var(--text-1);
-  background: var(--surface-3);
-  box-shadow: inset 0 -2px 0 var(--jarvis);
-}
-/* Something was said while you were in the other room. No glow — at 5px a
-   solid dot is already the most conspicuous thing in a strip of grey text. */
-.tab-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--jarvis);
-}
-
-/* The console surface. Darker than a panel, and that is the whole treatment:
-   no grid, no scanlines, no glow pooling at the top. The room reads as the
-   assistant's because it is quieter than the page around it, not because it
-   is decorated. */
-.jarvis-console {
-  position: relative;
-  background: rgba(0, 0, 0, 0.16);
-}
-/* One hairline along the top edge, at a third of full strength. Enough to
-   register as a seam; not enough to look lit. */
-.jarvis-console::before {
-  content: '';
-  position: absolute;
-  inset: 0 0 auto 0;
-  height: 1px;
-  background: var(--jarvis);
-  opacity: 0.28;
-  pointer-events: none;
-}
-
-/* The readout strip: what the assistant is and what it is doing. No tracking
-   on the Korean — letter-spacing is what made the first version look like a
-   font demo. The numbers are tabular so they don't jitter as they change. */
-.jarvis-readout {
-  @apply flex items-center gap-2 px-4 py-2 text-[11.5px];
-  color: var(--text-3);
-  border-bottom: 1px solid var(--line);
-}
-.jarvis-readout .sep { color: var(--text-4); }
-.jarvis-readout .val { color: var(--text-2); }
-
-/* The assistant's own messages.
-   A single hairline on the left, no border, no fill. Against the console's
-   darker surface that is enough to separate the assistant's voice from the
-   owner's — and it keeps the reply looking like text rather than like a card
-   with text inside it. */
-.jarvis-say {
-  position: relative;
-  padding: 2px 0 2px 13px;
-}
-.jarvis-say::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 3px;
-  bottom: 3px;
-  width: 1px;
-  background: var(--jarvis);
-  opacity: 0.45;
-}
 
 /* The owner's own turn. A quiet slab, right-aligned — a person speaking. */
 .jarvis-you {
@@ -770,35 +530,12 @@
   color: var(--text-1);
 }
 
-/* Waiting for a reply. The rail brightens and dims where the answer will
-   appear — one property, no overlay, no sweep across the panel. */
-.jarvis-thinking::before {
-  animation: jarvis-wait 1.8s var(--ease) infinite;
-}
-@keyframes jarvis-wait {
-  0%, 100% { opacity: 0.18; }
-  50%      { opacity: 0.7; }
-}
-
-/* The composer. Focus is the only time it takes the assistant's colour. */
+/* The assistant's input. Focus is the only time it takes the assistant's colour. */
 .jarvis-input:focus {
   border-color: var(--jarvis) !important;
   box-shadow: 0 0 0 3px var(--jarvis-dim) !important;
 }
 
-/* ============================================================================
-   Terminal shell (M54): the status line, key legend, folder tabs and the
-   keyboard cursor on the queue. Text-first, box-drawn, no glow.
-   ========================================================================= */
-.term-bar {
-  background: var(--surface-1);
-  border-bottom: 1px solid var(--line);
-  font-size: 12.5px;
-}
-.term-bar-bottom {
-  border-bottom: 0;
-  border-top: 1px solid var(--line);
-}
 .kbd {
   display: inline-flex;
   align-items: center;
@@ -859,14 +596,6 @@
   border-color: transparent;
   background: var(--surface-3);
 }
-/* The queue row under the j/k cursor. */
-.row-selected {
-  background: var(--surface-2);
-  box-shadow: inset 0 0 0 2px var(--accent);
-}
-.row-selected:hover {
-  background: var(--surface-2);
-}
 
 /* ============================================================================
    One-line list (M55): folder tabs, task lines, group heads.
@@ -899,47 +628,9 @@
   font-weight: 600;
 }
 
-/* glyph | title | folder | state | time. Below 760px the folder and time give way. */
-.qline {
-  display: grid;
-  grid-template-columns: 16px minmax(0, 1fr) 160px 240px 72px;
-  align-items: center;
-  gap: 0 16px;
-  width: 100%;
-  min-height: 36px;
-  padding: 0 12px;
-  text-align: left;
-  color: var(--text-1);
-  font-size: 13px;
-  transition: background-color var(--dur) var(--ease);
-}
-.qline:hover {
-  background: var(--surface-1);
-}
-.qline:focus-visible {
-  outline-offset: -2px;
-}
-.qline-cell {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-@media (max-width: 760px) {
-  .qline {
-    grid-template-columns: 16px minmax(0, 1fr) auto;
-  }
-  .qline-wide {
-    display: none;
-  }
-  .qline-state {
-    max-width: 44vw;
-  }
-}
 @media (pointer: coarse) {
   .term-btn,
-  .term-tab,
-  .qline {
+  .term-tab {
     min-height: 40px;
   }
 }

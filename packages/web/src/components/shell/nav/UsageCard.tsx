@@ -1,6 +1,8 @@
 import type { CSSProperties } from 'react';
 import { useRunStore } from '../../../store/runStore';
 import { useNow } from '../../../useNow';
+import { etaLabel } from '../../term/statusModel';
+import { useForecast } from '../../term/useForecast';
 import { claudeUsage, codexUsage } from './usageModel';
 
 /** The "쉬는 중" tag: warm, with the word — colour is never the only signal. */
@@ -19,6 +21,9 @@ export function UsageCard() {
   const claude = claudeUsage(quota, hydrated, now);
   const codex = codexUsage(quota, now);
   const resting = claude.kind === 'sleeping';
+  // When the queue should be empty (M55 ⑦) — it used to sit in the top status line.
+  const forecast = useForecast();
+  const eta = etaLabel(forecast?.etaAt, now);
 
   return (
     <section
@@ -84,6 +89,22 @@ export function UsageCard() {
           <span className="nums break-words text-[13px]" style={{ color: codex.resting ? 'var(--warn)' : 'var(--text-2)' }}>
             {codex.text}
           </span>
+        </div>
+      )}
+
+      {eta && forecast && (
+        <div
+          className="flex items-baseline justify-between gap-3 pt-2"
+          style={{ borderTop: '1px solid var(--line)' }}
+          title={forecast.basis}
+        >
+          <span className="text-[13px]" style={{ color: 'var(--text-3)' }}>
+            할 일 끝 예상
+          </span>
+          <span className="nums text-[13px] font-semibold" style={{ color: 'var(--text-1)' }}>
+            {eta}
+          </span>
+          <span className="sr-only">{forecast.basis}</span>
         </div>
       )}
     </section>

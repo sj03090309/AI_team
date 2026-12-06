@@ -110,9 +110,6 @@ interface RunStoreState {
   sendAsk: (message: string) => Promise<void>;
   /** True while a question is in flight — one at a time, from any entry point. */
   asking: boolean;
-  /** Which side of the right-hand column is showing. In the store so the briefing can switch to it. */
-  chatTab: 'team' | 'assistant';
-  setChatTab: (tab: 'team' | 'assistant') => void;
   /** Puts a question in the composer *without* sending it. Distinct gesture from sendAsk. */
   askDraft: string | null;
   setAskDraft: (text: string | null) => void;
@@ -129,16 +126,6 @@ interface RunStoreState {
    */
   folderFilter: string | null;
   setFolderFilter: (path: string | null) => void;
-  /** The queue row the keyboard cursor (j/k) is on (M54). */
-  selectedTaskId: string | null;
-  setSelectedTaskId: (id: string | null) => void;
-  /**
-   * A shortcut waiting for its second press (M54): "a" arms 받아들이기 on the
-   * selected row, a second "a" does it. Accepting can open a PR and retrying
-   * spends the usage window, so one stray keystroke must never do either.
-   */
-  armedKey: ArmedKey | null;
-  setArmedKey: (armed: ArmedKey | null) => void;
 
   loadPresets: () => Promise<void>;
   loadTasks: () => Promise<void>;
@@ -156,16 +143,6 @@ interface RunStoreState {
   hydrate: () => Promise<void>;
   applyEvent: (event: WsEvent) => void;
   selectArtifact: (id: string | null) => void;
-}
-
-/** A two-press shortcut halfway done — see RunStoreState.armedKey. */
-export interface ArmedKey {
-  key: string;
-  taskId: string;
-  /** The task's title, so the bar can say what the second press will do it to. */
-  title: string;
-  /** "받아들여요" / "다시 시도해요". */
-  label: string;
 }
 
 /** What the team is actually doing right now. */
@@ -508,8 +485,6 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
     }),
 
   asking: false,
-  chatTab: 'team',
-  setChatTab: (chatTab: 'team' | 'assistant') => set({ chatTab }),
 
   sendAsk: async (message: string) => {
     const msg = message.trim();
@@ -555,10 +530,6 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
   setTaskDraft: (taskDraft: string | null) => set({ taskDraft }),
   folderFilter: null,
   setFolderFilter: (folderFilter: string | null) => set({ folderFilter }),
-  selectedTaskId: null,
-  setSelectedTaskId: (selectedTaskId: string | null) => set({ selectedTaskId }),
-  armedKey: null,
-  setArmedKey: (armedKey: ArmedKey | null) => set({ armedKey }),
 
   loadPresets: async () => {
     const presets = await getPresets();
@@ -591,7 +562,6 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
         haltReason: null,
         // An old record must not inherit the live feed or another record's selection.
         activityLog: [],
-        chatTab: 'team',
       });
     } catch (err) {
       if (request !== runViewRequest) return;
