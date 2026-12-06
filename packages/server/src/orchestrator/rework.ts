@@ -76,7 +76,28 @@ export function maybeScheduleRework(
     maxTurns: reviewStage.maxTurns,
   });
 
+  keepDirectionLast(stages, stages.indexOf(stageDef));
+
   console.log(
     `[pipeline] 리뷰가 수정을 요구 — "${codeStage.stage}"에게 재작업 1회 배정 후 재검토`,
   );
+}
+
+/**
+ * The CEO's direction check judges the finished work (M60), so it moves
+ * behind the rework and the second review that were just appended. Left where
+ * the preset put it, it ran between the rejected review and the fix: a
+ * verdict on code about to change, read later by follow-ups as "the last
+ * word" on the task.
+ *
+ * Only a CEO stage still ahead of the review being handled is moved — one
+ * already behind it has run (or been skipped as done), and moving it would
+ * shift the loop's position.
+ */
+function keepDirectionLast(stages: StageDefinition[], reviewAt: number): void {
+  if (reviewAt === -1) return;
+  const at = stages.findIndex((s, i) => i > reviewAt && s.produces === 'direction');
+  if (at === -1 || at === stages.length - 1) return;
+  const [direction] = stages.splice(at, 1);
+  stages.push(direction);
 }

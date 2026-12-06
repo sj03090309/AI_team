@@ -91,6 +91,8 @@ export function checkpointInterruptedStage(p: {
   message: string;
   reason: InterruptReason;
   report: string;
+  /** The Claude session the stage ran in (M60) — see resumableSessionId. */
+  sessionId?: string | null;
 }): void {
   const { committed } = stageCheckpoint(p.runId, p.cwd, p.stage, p.message);
   try {
@@ -101,8 +103,9 @@ export function checkpointInterruptedStage(p: {
         : [];
     const text = p.report.trim();
     const reportTail = text.length > RESUME_REPORT_MAX_CHARS ? `…${text.slice(-RESUME_REPORT_MAX_CHARS).trimStart()}` : text;
-    // Nothing done and nothing said: nothing to hand over.
-    if (!wipSha && !reportTail) return;
+    const sessionId = p.sessionId ?? null;
+    // Nothing done, nothing said, no conversation to go back to: nothing to hand over.
+    if (!wipSha && !reportTail && !sessionId) return;
     insertStageResumeNote(p.runId, {
       stage: p.stage,
       produces: p.produces,
@@ -111,6 +114,7 @@ export function checkpointInterruptedStage(p: {
       files,
       reportTail,
       reason: p.reason,
+      sessionId,
     });
   } catch (err) {
     console.warn(
@@ -133,4 +137,24 @@ export function resumeBaseSha(cwd: string, notes: readonly StageResumeNote[], cu
   } catch {
     return currentHead;
   }
+}
+
+/**
+ * Stops after which the stage's own session is worth continuing (M60): the
+ * session was doing its job and the outside world cut it off. A stage stopped
+ * for a timeout, an error or runaway spend went wrong inside the session, and
+ * a cancel is the owner changing their mind — those start fresh, with the
+ * note.
+ */
+const RESUMABLE_REASONS: ReadonlySet<InterruptReason> = new Set<InterruptReason>(['rate-limit', 'connection']);
+
+/**
+ * The Claude session the next attempt of this stage should continue instead
+ * of starting over (M60), or null. Only the latest interruption counts: if
+ * that one was not resumable, its session is not one to go back to.
+ */
+export function resumableSessionId(notes: readonly StageResumeNote[]): string | null {
+  const last = notes.at(-1);
+  if (!last?.sessionId || !RESUMABLE_REASONS.has(last.reason)) return null;
+  return last.sessionId;
 }

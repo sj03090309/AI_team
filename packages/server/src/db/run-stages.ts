@@ -102,6 +102,8 @@ export interface StageResumeNote {
   files: string[];
   reportTail: string;
   reason: InterruptReason;
+  /** The Claude session it was cut off in (M60), null when unknown or not Claude. */
+  sessionId: string | null;
   createdAt: string;
 }
 
@@ -109,8 +111,8 @@ export function insertStageResumeNote(runId: string, note: Omit<StageResumeNote,
   getDb()
     .prepare(
       `INSERT INTO stage_resume_notes
-         (run_id, stage, produces, base_sha, wip_sha, files_json, report_tail, reason, created_at, consumed_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+         (run_id, stage, produces, base_sha, wip_sha, files_json, report_tail, reason, created_at, consumed_at, session_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
     )
     .run(
       runId,
@@ -122,6 +124,7 @@ export function insertStageResumeNote(runId: string, note: Omit<StageResumeNote,
       note.reportTail,
       note.reason,
       new Date().toISOString(),
+      note.sessionId,
     );
 }
 
@@ -144,6 +147,7 @@ interface ResumeNoteRow {
   report_tail: string;
   reason: string;
   created_at: string;
+  session_id: string | null;
 }
 
 /** Interruptions of this stage that no later attempt has finished yet, oldest first. */
@@ -172,6 +176,7 @@ export function listPendingResumeNotes(runId: string, stage: string, produces: s
       files,
       reportTail: r.report_tail,
       reason: REASONS.has(r.reason) ? (r.reason as InterruptReason) : 'error',
+      sessionId: r.session_id ?? null,
       createdAt: r.created_at,
     };
   });

@@ -80,6 +80,17 @@ export function insertLedgerEntry(input: CreateLedgerEntryInput): LedgerEntry {
   return getLedgerEntry(input.id)!;
 }
 
+/**
+ * Ties a stage's ledger row to the artifact the stage produced (M60). The row
+ * is written as soon as the session ends — before anyone knows whether it
+ * produced anything — so the link is filled in afterwards, and a session that
+ * stopped part-way keeps a null link: that is how "spent, produced nothing"
+ * shows up in the ledger.
+ */
+export function setLedgerArtifactId(id: string, artifactId: string): void {
+  getDb().prepare('UPDATE ledger SET artifact_id = ? WHERE id = ?').run(artifactId, id);
+}
+
 export function getLedgerEntry(id: string): LedgerEntry | undefined {
   const row = getDb().prepare('SELECT * FROM ledger WHERE id = ?').get(id) as
     | LedgerRow

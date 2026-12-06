@@ -375,7 +375,9 @@ CREATE TABLE IF NOT EXISTS stage_resume_notes (
   report_tail TEXT NOT NULL,
   reason TEXT NOT NULL,
   created_at TEXT NOT NULL,
-  consumed_at TEXT
+  consumed_at TEXT,
+  -- M60: 멈춘 Claude 세션의 id. 한도·연결 끊김으로 멈췄으면 다음 시도가 이 대화를 이어 연다.
+  session_id TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_stage_resume_notes_run ON stage_resume_notes(run_id, stage, produces);

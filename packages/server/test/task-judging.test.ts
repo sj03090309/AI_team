@@ -62,8 +62,9 @@ test('이름을 빼고 읽어도 진짜 보안 단어는 그대로 걸린다', (
   assert.ok(!/session/.test(stripCodeRefs('session-end.js 228행')));
 });
 
-test('구조를 바꾸는 말이 있으면 위치를 짚어도 팀 전체가 붙는다', () => {
-  assert.equal(planTask('src/db/index.ts 전체를 리팩터링해줘').size, 'large');
+test('구조를 바꾸는 말이 있으면 위치를 짚어도 한 명이 아니라 기획·검토가 붙는다', () => {
+  // M60: 신호 하나라 전체 팀(large)이 아니라 보통 크기.
+  assert.equal(planTask('src/db/index.ts 전체를 리팩터링해줘').size, 'medium');
   // …but a folder or file NAMED like that is not the request.
   assert.equal(planTask('migrations/001_init.sql 12행 오타 고쳐줘').size, 'small');
 });
@@ -75,12 +76,13 @@ test('지정한 파일이 화면 쪽이면 화면 담당이, 서버 쪽이면 �
 
 /* ---------------------------- deliverable wording ---------------------------- */
 
-test('"플러그인"이라는 단어만으로 큰 작업이 되지 않는다 — 새로 만들 때만', () => {
+test('"플러그인"이라는 단어만으로 팀이 붙지 않는다 — 새로 만들 때만', () => {
   const followUp = 'memory-keeper 플러그인 연결해서 커밋 푸시해줘';
   assert.equal(planTask(followUp).size, 'small');
   assert.deepEqual(stagesOf(followUp), ['backend']);
+  // 새로 만드는 건 한 명 일이 아니지만, 신호 하나라 전체 팀까지는 아니다 (M60).
   for (const p of ['클로드 코드 플러그인을 만들어줘', '새 플러그인 하나 만들어줘', 'CLI 도구를 만들어줘', 'build a VS Code extension']) {
-    assert.equal(planTask(p).size, 'large', p);
+    assert.equal(planTask(p).size, 'medium', p);
   }
 });
 

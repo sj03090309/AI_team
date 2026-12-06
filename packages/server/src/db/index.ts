@@ -96,6 +96,7 @@ function runMigrationsWithBackup(database: Database.Database): void {
   if (needsTaskJudgingMigration(database)) pending.push(migrateAddTaskJudging);
   if (needsQuotaUsageReadingMigration(database)) pending.push(migrateQuotaAddUsageReading);
   if (needsSteerNotesLiveMigration(database)) pending.push(migrateSteerNotesAddLive);
+  if (needsResumeNotesSessionMigration(database)) pending.push(migrateResumeNotesAddSession);
   // After migrateTasksAddIsolation: the backfill reads isolated/worktree_path.
   if (needsTasksLandingMigration(database)) pending.push(migrateTasksAddLanding);
   if (pending.length === 0) return;
@@ -223,6 +224,21 @@ function migrateSteerNotesAddLive(database: Database.Database): void {
   const columns = database.prepare('PRAGMA table_info(steer_notes)').all() as Array<{ name: string }>;
   if (columns.some((c) => c.name === 'consumed_live')) return;
   database.exec('ALTER TABLE steer_notes ADD COLUMN consumed_live INTEGER NOT NULL DEFAULT 0');
+}
+
+/**
+ * M60: `stage_resume_notes.session_id` — the Claude session a stage was cut
+ * off in, so the next attempt can continue that conversation. Older notes have
+ * none, which just means "start fresh with the note", as before.
+ */
+function migrateResumeNotesAddSession(database: Database.Database): void {
+  if (!needsResumeNotesSessionMigration(database)) return;
+  database.exec('ALTER TABLE stage_resume_notes ADD COLUMN session_id TEXT');
+}
+
+function needsResumeNotesSessionMigration(database: Database.Database): boolean {
+  const columns = database.prepare('PRAGMA table_info(stage_resume_notes)').all() as Array<{ name: string }>;
+  return columns.length > 0 && !columns.some((c) => c.name === 'session_id');
 }
 
 function needsSteerNotesLiveMigration(database: Database.Database): boolean {

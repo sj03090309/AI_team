@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { assessWorkload, enforceModelPolicy } from '../src/router/index.js';
+import { assessWorkload, enforceModelPolicy, HEAVY_SPEC_CHARS, WORKLOAD_UPGRADED_ARTIFACTS } from '../src/router/index.js';
 
 const MODELS = {
   haiku: 'claude-haiku-5-5',
@@ -36,9 +36,24 @@ test('작업량 판단: 아키텍처급 키워드 → heavy', () => {
   assert.equal(assessWorkload('Refactor the auth architecture'), 'heavy');
 });
 
-test('작업량 판단: 긴 요구사항/긴 명세 → heavy', () => {
+test('작업량 판단: 긴 요구사항/아주 긴 명세 → heavy', () => {
   assert.equal(assessWorkload('a'.repeat(700)), 'heavy');
-  assert.equal(assessWorkload('작은 수정', 3000), 'heavy');
+  assert.equal(assessWorkload('작은 수정', HEAVY_SPEC_CHARS + 1), 'heavy');
+});
+
+test('작업량 판단 (M60): 보통 길이의 기획 명세(3.5k~6k자)만으로는 Opus가 되지 않는다', () => {
+  assert.equal(HEAVY_SPEC_CHARS, 8000);
+  for (const chars of [3000, 3500, 6000, 6001, HEAVY_SPEC_CHARS]) {
+    assert.equal(assessWorkload('작은 수정', chars), 'light', `${chars}자`);
+  }
+});
+
+test('작업량으로 Opus가 되는 건 첫 구현 단계뿐 — 재작업·테스트 고치기는 Sonnet (M60)', () => {
+  assert.ok(WORKLOAD_UPGRADED_ARTIFACTS.has('diff'));
+  assert.ok(WORKLOAD_UPGRADED_ARTIFACTS.has('ui-diff'));
+  for (const t of ['rework', 'test-fix', 'plan', 'review', 'test-result', 'direction']) {
+    assert.ok(!WORKLOAD_UPGRADED_ARTIFACTS.has(t), t);
+  }
 });
 
 test('작업량 판단: 일반 작업 → light (sonnet 유지)', () => {

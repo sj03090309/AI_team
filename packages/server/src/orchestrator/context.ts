@@ -260,25 +260,39 @@ export const RESUME_HEADING = '## 이어서 하기 — 이 단계는 전에 중�
 export function renderResumeNotes(notes: readonly ResumeNoteView[]): string {
   if (notes.length === 0) return '';
   const recent = notes.slice(-3);
-  const lines = [RESUME_HEADING];
-  for (const note of recent) {
-    const why = REASON_KO[note.reason] ?? '중간에';
-    if (note.wipSha) {
-      const files = note.files.slice(0, 20);
-      const more = note.files.length - files.length;
-      lines.push(
-        `- ${why} 멈췄어요. 그때까지 한 일은 [wip] 커밋 \`${short(note.wipSha)}\`에 저장돼 있어요` +
-          (files.length ? ` (바뀐 파일: ${files.join(', ')}${more > 0 ? ` 외 ${more}개` : ''})` : '') +
-          '.',
-      );
-    } else {
-      lines.push(`- ${why} 멈췄어요. 그때는 아직 바뀐 파일이 없었어요.`);
-    }
-  }
+  const lines = [RESUME_HEADING, ...recent.map(resumeNoteLine)];
   lines.push(
     '처음부터 다시 하지 마세요. 위 커밋과 지금 폴더 상태를 먼저 확인하고, 이미 된 부분은 두고 남은 일만 이어서 하세요.',
   );
   const tail = recent.at(-1)?.reportTail.trim();
   if (tail) lines.push('지난번 마지막으로 남긴 말:', '----- 시작 -----', tail, '----- 끝 -----');
   return lines.join('\n');
+}
+
+function resumeNoteLine(note: ResumeNoteView): string {
+  const why = REASON_KO[note.reason] ?? '중간에';
+  if (!note.wipSha) return `- ${why} 멈췄어요. 그때는 아직 바뀐 파일이 없었어요.`;
+  const files = note.files.slice(0, 20);
+  const more = note.files.length - files.length;
+  return (
+    `- ${why} 멈췄어요. 그때까지 한 일은 [wip] 커밋 \`${short(note.wipSha)}\`에 저장돼 있어요` +
+    (files.length ? ` (바뀐 파일: ${files.join(', ')}${more > 0 ? ` 외 ${more}개` : ''})` : '') +
+    '.'
+  );
+}
+
+export const SESSION_RESUME_HEADING = '## 이어서 하기 — 멈췄던 대화를 그대로 이어 가요';
+
+/**
+ * The next message in a resumed session (M60). The session already holds the
+ * stage's instructions and everything it did, so this says only that it was
+ * cut off, where the work it did is now, and to finish rather than restart.
+ */
+export function renderSessionResume(notes: readonly ResumeNoteView[]): string {
+  return [
+    SESSION_RESUME_HEADING,
+    '이 단계는 중간에 멈췄다가, 지금 같은 대화를 그대로 다시 열었어요. 위의 지시와 지금까지 한 일은 그대로예요.',
+    ...notes.slice(-3).map(resumeNoteLine),
+    '처음부터 다시 하지 마세요. 지금 폴더 상태를 확인하고 남은 일만 끝낸 뒤, 원래 지시대로 마지막 보고를 써 주세요.',
+  ].join('\n');
 }

@@ -15,6 +15,7 @@ import { loadAgentDefinition } from '../agents/loader.js';
 import { config } from '../config.js';
 import { insertArtifact, listArtifactsByRun } from '../db/artifacts.js';
 import { insertBacklogItem } from '../db/backlog.js';
+import { setLedgerArtifactId } from '../db/ledger.js';
 import { getQuotaState } from '../db/quota.js';
 import {
   getRun,
@@ -31,6 +32,7 @@ import {
   readRepoGuide,
   renderResumeNotes,
   renderRunChanges,
+  renderSessionResume,
   summaryCapFor,
   truncate,
   type ParentArtifactRef,
@@ -42,7 +44,7 @@ import {
   gitHeadSha,
 } from './workspace-git.js';
 import { buildDifficultyPreset, type MissionPreset, type StageDefinition } from '../presets/feature-dev.js';
-import { assessWorkload, enforceModelPolicy, resolveModel } from '../router/index.js';
+import { assessWorkload, enforceModelPolicy, resolveModel, WORKLOAD_UPGRADED_ARTIFACTS } from '../router/index.js';
 import { renderPrinciplesForPrompt } from '../owner/profile.js';
 import { addLessons, extractLessons, renderLessonsForPrompt } from '../owner/lessons.js';
 import { renderTrendsForPrompt } from '../owner/trends.js';
@@ -56,7 +58,13 @@ import { appendFolderSettings, prepareFreshRun } from './folder-prep.js';
 import { maybeCaptureRunScreen } from './capture.js';
 import { usageGateBeforeStage } from '../scheduler/usage-gate.js';
 import { consumeResumeNotes, listPendingResumeNotes, setRunBaseSha } from '../db/run-stages.js';
-import { checkpointInterruptedStage, collectRunChanges, resolveRunBase, resumeBaseSha } from './handoff.js';
+import {
+  checkpointInterruptedStage,
+  collectRunChanges,
+  resolveRunBase,
+  resumableSessionId,
+  resumeBaseSha,
+} from './handoff.js';
 import {
   agentCanRunTestCommand,
   autoSkipSummary,
@@ -441,12 +449,12 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
       config.models,
     );
 
-    // 작업양에 맞는 자동 선택: implementation stages (the ones that write
-    // code) get Opus when the task is architecture-sized, Sonnet otherwise.
-    // Verification/planning stages always stay on Sonnet — reviewing heavy
-    // work is much cheaper than producing it.
+    // 작업양에 맞는 자동 선택: the first implementation pass gets Opus when
+    // the task is architecture-sized, Sonnet otherwise. Verification/planning
+    // stages and the fix passes (rework, test-fix) always stay on Sonnet —
+    // reviewing or patching heavy work is much cheaper than producing it (M60).
     let chosenTier = resolved.tier;
-    if (CODE_ARTIFACTS.has(stageDef.produces)) {
+    if (WORKLOAD_UPGRADED_ARTIFACTS.has(stageDef.produces)) {
       const spec = artifactsByType.get('plan');
       const specChars = ((spec?.payload as { summary?: string } | null)?.summary ?? '').length;
       if (assessWorkload(params.request ?? task, specChars) === 'heavy') chosenTier = 'opus';
@@ -622,11 +630,26 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
 
     const baseSha = resumeBaseSha(workspacePath, resumeNotes, headSha);
 
+    // M55 ③: what the owner added while the run was going goes in here.
+    const stagePrompt = applySteerNotes({ runId, stage: stageDef.stage, promptText, emit });
+    // M60: cut off by a rate limit or a dropped connection, a Claude stage
+    // continues its own conversation instead of re-reading everything from
+    // zero. The engine falls back to `stagePrompt` when that conversation is
+    // gone. Notes the owner sent are repeated in the continuation too (the
+    // second call only re-lists what the first one handed to this stage).
+    const resumeSession = engine === 'claude' ? resumableSessionId(resumeNotes) : null;
+    const resume = resumeSession
+      ? {
+          sessionId: resumeSession,
+          promptText: applySteerNotes({ runId, stage: stageDef.stage, promptText: renderSessionResume(resumeNotes) }),
+        }
+      : undefined;
+
     const result = await runAgentStage({
       stage: stageDef.stage,
       systemPrompt,
-      // M55 ③: what the owner added while the run was going goes in here.
-      promptText: applySteerNotes({ runId, stage: stageDef.stage, promptText, emit }),
+      promptText: stagePrompt,
+      resume,
       modelId,
       cwd: workspacePath,
       maxTurns: stageDef.maxTurns,
@@ -640,7 +663,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
       images: showImages ? images : undefined,
     });
 
-    recordUsage({
+    const { ledgerEntry } = recordUsage({
       runId,
       engine,
       agent: agent.name,
@@ -659,6 +682,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
       produces: stageDef.produces,
       attemptBase: baseSha,
       report: result.report || result.text,
+      sessionId: result.sessionId ?? null,
     };
 
     const afterUsageRun = getRun(runId);
@@ -919,6 +943,8 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     });
 
     artifactsByType.set(stageDef.produces, { id: artifactId, producedBy: agent.name, payload });
+    // What this session's spend bought (M60) — see setLedgerArtifactId.
+    setLedgerArtifactId(ledgerEntry.id, artifactId);
 
     emit({
       type: 'artifact-created',
