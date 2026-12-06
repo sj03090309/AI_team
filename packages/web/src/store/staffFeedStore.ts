@@ -11,6 +11,8 @@ interface StaffFeedState {
   latestByRun: Record<string, ActivityEntry>;
   push: (entry: ActivityEntry) => void;
   forget: (runId: string) => void;
+  /** Drops several runs in one update, so a sweep is one render, not one per run. */
+  forgetMany: (runIds: readonly string[]) => void;
 }
 
 export const useStaffFeed = create<StaffFeedState>((set, get) => ({
@@ -24,6 +26,13 @@ export const useStaffFeed = create<StaffFeedState>((set, get) => ({
     if (!(runId in get().latestByRun)) return;
     const next = { ...get().latestByRun };
     delete next[runId];
+    set({ latestByRun: next });
+  },
+  forgetMany: (runIds) => {
+    const known = runIds.filter((id) => id in get().latestByRun);
+    if (known.length === 0) return;
+    const next = { ...get().latestByRun };
+    for (const id of known) delete next[id];
     set({ latestByRun: next });
   },
 }));
