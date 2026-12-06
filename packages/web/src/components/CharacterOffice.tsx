@@ -10,6 +10,7 @@ import { H, W } from './office/officeGeometry';
 import {
   advanceMovers,
   loadMovers,
+  officeWakeAt,
   restaggerMovers,
   saveMovers,
   sendOnHandoff,
@@ -94,22 +95,45 @@ export function CharacterOffice({ embedded = false }: { embedded?: boolean }) {
   }, [visible]);
 
   useEffect(() => {
-    // The office is decoration. While the tab is hidden there is nothing to
-    // animate for, so the timer stops entirely rather than computing seven
-    // people's movement 7.7x a second all night.
-    if (!visible) return;
-
     // Everyone's waitUntil is wall-clock, so after a long hidden stretch they
     // are all overdue and would set off on the same tick. Re-stagger first —
     // the same synchronised-exodus problem the localStorage restore has.
-    setMovers((prev) => restaggerMovers(prev, Date.now()));
+    if (visible) setMovers((prev) => restaggerMovers(prev, Date.now()));
+  }, [visible]);
 
-    const id = setInterval(() => {
+  // When the scene next changes: 0 = something is moving now, so tick; a time
+  // = everyone is still until then; Infinity = still until a stage or a
+  // hand-off changes something (both re-render, which recomputes this).
+  const wakeAt = visible ? officeWakeAt(movers, Date.now(), stateOf) : Infinity;
+  const restUntil = wakeAt > Date.now() ? wakeAt : 0;
+  // Re-reads the scene after a timed wake, even if that tick changed nothing.
+  const [, setWoken] = useState(0);
+
+  useEffect(() => {
+    // The office is decoration. While the tab is hidden there is nothing to
+    // animate for, so the timer stops entirely rather than computing seven
+    // people's movement 7.7x a second all night. M60: the same while everyone
+    // in view is sitting still — the timer sleeps until the next errand.
+    if (!visible || restUntil === Infinity) return;
+    const step = () => {
       const now = Date.now();
       setMovers((prev) => advanceMovers(prev, now, (name) => stateRef.current(name)));
-    }, TICK);
-    return () => clearInterval(id);
-  }, [visible]);
+    };
+    if (restUntil === 0) {
+      const id = setInterval(() => {
+        step();
+        // Settled without a change left to re-render for: look again, so the timer can stop.
+        const now = Date.now();
+        if (officeWakeAt(moversRef.current, now, stateRef.current) > now) setWoken((n) => n + 1);
+      }, TICK);
+      return () => clearInterval(id);
+    }
+    const t = setTimeout(() => {
+      step();
+      setWoken((n) => n + 1);
+    }, Math.max(0, restUntil - Date.now()));
+    return () => clearTimeout(t);
+  }, [visible, restUntil]);
 
   const lastArtifact = artifacts[artifacts.length - 1];
   const [bubble, setBubble] = useState<{ agent: string; text: string } | null>(null);

@@ -67,6 +67,7 @@ const GET_ENDPOINTS: Array<{ shape: string; urls: string[] }> = [
   { shape: '/trends', urls: ['/api/trends'] },
   { shape: '/lessons', urls: ['/api/lessons'] },
   { shape: '/backlog', urls: ['/api/backlog'] },
+  { shape: '/counts', urls: ['/api/counts'] },
   { shape: '/tasks/${taskId}/delete-info', urls: [`/api/tasks/${TASK}/delete-info`] },
   { shape: '/tasks/${taskId}/local-merge', urls: [`/api/tasks/${TASK}/local-merge`] },
   { shape: '/runs/${runId}/activity?limit=${limit}', urls: [`/api/runs/${RUN}/activity?limit=200`] },
@@ -514,6 +515,10 @@ describe('demo: buttons change the data and send matching events', () => {
     assert.equal((await call(engine, 'POST', '/api/backlog/b-2/dismiss')).status, 200);
     const all = await call(engine, 'POST', '/api/backlog/dismiss-all', {});
     assert.deepEqual(all.body, { dismissed: 2 });
+    // 더 보기 numbers count what is still open, like the real server (M60).
+    const counts = await call(engine, 'GET', '/api/counts');
+    assert.equal(counts.body.backlog, 0);
+    assert.equal(counts.body.lessons, engine.state.lessons.length);
     parseAll(events);
 
     const reply = await call(engine, 'POST', '/api/ask', { message: '실패한 일이 왜 멈췄어?', history: [] });

@@ -469,6 +469,41 @@ export function advanceMovers(
 }
 
 /**
+ * When the office next needs a tick (M60): `now` while anyone is walking,
+ * pausing mid-walk, working, settling into a new state or doing a little
+ * parked animation; otherwise the earliest time someone's dwell runs out and
+ * they pick their next errand; Infinity when nobody will stir until something
+ * outside changes (a stage starting, a hand-off). Until the returned time,
+ * advanceMovers would hand back `prev` unchanged — so the 130 ms timer can
+ * stop instead of computing seven still people eight times a second.
+ */
+export function officeWakeAt(
+  movers: Record<string, Mover>,
+  now: number,
+  stateOf: (name: string) => AgentUiState,
+): number {
+  let wake = Infinity;
+  for (const p of ROSTER) {
+    const m = movers[p.name];
+    if (!m) continue;
+    const st = stateOf(p.name);
+    // Typing at the desk animates; walking, a mid-walk beat or legs left to go move.
+    if (st === 'working' || m.pauseTicks > 0 || m.path.length > 0) return now;
+    if (Math.hypot(m.tx - m.x, m.ty - m.y) > 0.5) return now;
+    if (st === 'sleeping') {
+      // Settled at the desk with the rest label: still until woken. Anything else is about to change.
+      const settled =
+        Math.hypot(m.tx - p.desk.x, m.ty - p.desk.y) <= 2 && m.intent.kind === 'rest' && m.intent.label === '쉬는 중';
+      if (!settled) return now;
+      continue;
+    }
+    if (ANIMATED_PARKED.has(m.intent.kind) || now >= m.waitUntil) return now;
+    wake = Math.min(wake, m.waitUntil);
+  }
+  return wake;
+}
+
+/**
  * Sends `from` over to stand beside `toPersona`'s desk carrying the hand-off.
  * Returns `prev` itself when `from` isn't in the office or can't get there.
  */

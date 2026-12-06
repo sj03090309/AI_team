@@ -675,6 +675,14 @@ const deleteWorkspace: Handler = ({ engine, state, params, body, ctx }) => {
 
 const listBacklog: Handler = ({ state }) => ok({ backlog: state.backlog });
 
+/** Same three numbers the real server counts: open suggestions, lessons, study notes. */
+const moreCounts: Handler = ({ state }) =>
+  ok({
+    backlog: state.backlog.filter((b) => b.status === 'open').length,
+    lessons: state.lessons.length,
+    study: state.trends.reduce((n, r) => n + r.notes.length, 0),
+  });
+
 const queueBacklog: Handler = (call) => {
   const item = call.state.backlog.find((b) => b.id === call.params[0]);
   if (!item) return fail(404, '그 제안을 찾지 못했어요.');
@@ -879,6 +887,7 @@ const routes: Array<[string, RegExp, Handler]> = [
   ['GET', /^\/trends$/, ({ state }) => ok({ trends: state.trends })],
   ['GET', /^\/lessons$/, ({ state }) => ok({ lessons: state.lessons })],
   ['GET', /^\/backlog$/, listBacklog],
+  ['GET', /^\/counts$/, moreCounts],
   ['POST', /^\/backlog\/dismiss-all$/, dismissAllBacklog],
   ['POST', new RegExp(`^/backlog/${ID}/queue$`), queueBacklog],
   ['POST', new RegExp(`^/backlog/${ID}/dismiss$`), dismissBacklog],

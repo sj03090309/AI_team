@@ -408,6 +408,20 @@ export async function getLessons(): Promise<TeamLesson[]> {
   return ((await res.json()) as { lessons: TeamLesson[] }).lessons;
 }
 
+/** The numbers beside 할 일 제안 / 팀이 배운 것 / 요즘 흐름 공부 — null where the server could not count (M60). */
+export interface MoreCountsReply {
+  backlog: number | null;
+  lessons: number | null;
+  study: number | null;
+}
+
+/** GET /api/counts — three numbers, instead of downloading three whole lists to count them. */
+export async function getMoreCounts(): Promise<MoreCountsReply> {
+  const res = await fetch(`${API_BASE}/counts`);
+  if (!res.ok) throw new Error(`Failed to fetch counts (HTTP ${res.status})`);
+  return (await res.json()) as MoreCountsReply;
+}
+
 // --- improvement backlog ---
 
 export interface BacklogItem {
