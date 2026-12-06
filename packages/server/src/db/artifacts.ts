@@ -83,3 +83,17 @@ export function clearReworkArtifact(runId: string): boolean {
       .changes > 0
   );
 }
+
+/**
+ * Removes a run's artifacts of the given types (M55-⑦ rollback). A stage counts
+ * as done while its artifact exists, so dropping these is what makes the
+ * stages that were rolled back run again on 다시 시도.
+ */
+export function deleteArtifactsByTypes(runId: string, types: ArtifactType[]): number {
+  const unique = [...new Set(types)];
+  if (unique.length === 0) return 0;
+  const placeholders = unique.map(() => '?').join(', ');
+  return getDb()
+    .prepare(`DELETE FROM artifacts WHERE run_id = ? AND type IN (${placeholders})`)
+    .run(runId, ...unique).changes;
+}

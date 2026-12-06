@@ -82,6 +82,8 @@ const createTaskBodySchema = z.object({
   engine: z.enum(TASK_ENGINES).optional(),
   /** M55: run in its own git worktree, beside other work in the same repo. */
   isolated: z.boolean().optional(),
+  /** M55-④: stop after the planner's spec and wait for the owner's OK. */
+  planFirst: z.boolean().optional(),
 });
 
 /**
@@ -113,6 +115,8 @@ const updateTaskBodySchema = z.object({
   prompt: z.string().min(1).optional(),
   /** M55: like the prompt, only while the task is still 'pending' — once it has a worktree (or has run in the shared folder) the choice is made. */
   isolated: z.boolean().optional(),
+  /** Like `prompt`, only while the task is still 'pending' (M55-④) — see the PATCH handler. */
+  planFirst: z.boolean().optional(),
 });
 
 /** Several tasks queued from one paste — see POST /api/tasks/batch. */
@@ -122,6 +126,7 @@ const batchTaskBodySchema = z.object({
   preset: z.string().optional(),
   engine: z.enum(TASK_ENGINES).optional(),
   isolated: z.boolean().optional(),
+  planFirst: z.boolean().optional(),
 });
 
 export function registerTaskRoutes(app: FastifyInstance): void {
@@ -158,6 +163,7 @@ export function registerTaskRoutes(app: FastifyInstance): void {
       priority: parsed.data.priority,
       engine: parsed.data.engine,
       isolated: parsed.data.isolated,
+      planFirst: parsed.data.planFirst,
     });
 
     const event: WsEvent = {
@@ -212,6 +218,7 @@ export function registerTaskRoutes(app: FastifyInstance): void {
         workspacePath: parsed.data.workspacePath,
         engine: parsed.data.engine,
         isolated: parsed.data.isolated,
+        planFirst: parsed.data.planFirst,
       }),
     );
 
@@ -509,15 +516,19 @@ export function registerTaskRoutes(app: FastifyInstance): void {
     // stored request describing something other than what the artifacts and
     // git commits actually came from. Only work that hasn't started is safe
     // to reword.
-    if (parsed.data.prompt !== undefined || parsed.data.isolated !== undefined) {
+    if (parsed.data.prompt !== undefined || parsed.data.isolated !== undefined || parsed.data.planFirst !== undefined) {
       const existing = getTask(id);
       if (!existing) return reply.code(404).send({ error: `Task "${id}" not found` });
       if (existing.status !== 'pending') {
+        // planFirst is read when the planner finishes — switching it on a task
+        // that already started would either do nothing or stop it mid-way.
         return reply.code(400).send({
           error:
             parsed.data.prompt !== undefined
               ? '아직 시작하지 않은 일만 내용을 고칠 수 있어요'
-              : '아직 시작하지 않은 일만 따로 떼어 할지 바꿀 수 있어요',
+              : parsed.data.isolated !== undefined
+                ? '아직 시작하지 않은 일만 따로 떼어 할지 바꿀 수 있어요'
+                : '아직 시작하지 않은 일만 계획 확인 여부를 바꿀 수 있어요',
         });
       }
     }

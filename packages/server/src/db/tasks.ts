@@ -1,4 +1,11 @@
-import { DEFAULT_TASK_ENGINE, type Task, type TaskEngine, type TaskStatus } from '@aiteam/shared';
+import {
+  DEFAULT_TASK_ENGINE,
+  TASK_HOLD_REASONS,
+  type Task,
+  type TaskEngine,
+  type TaskHoldReason,
+  type TaskStatus,
+} from '@aiteam/shared';
 import { getDb } from './index.js';
 
 interface TaskRow {
@@ -15,6 +22,8 @@ interface TaskRow {
   engine: TaskEngine | null;
   isolated: number | null;
   worktree_path: string | null;
+  plan_first: number | null;
+  hold_reason: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -33,6 +42,11 @@ function rowToTask(row: TaskRow): Task {
     parentTaskId: row.parent_task_id,
     engine: row.engine === 'codex' ? 'codex' : 'claude',
     isolated: row.isolated === 1,
+    planFirst: row.plan_first === 1,
+    // A value this build does not know (a newer version wrote it) reads as "no hold".
+    holdReason: (TASK_HOLD_REASONS as readonly string[]).includes(row.hold_reason ?? '')
+      ? (row.hold_reason as TaskHoldReason)
+      : null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -51,6 +65,8 @@ export interface CreateTaskInput {
   engine?: TaskEngine;
   /** M55: run in its own git worktree, beside other work in the same repo. */
   isolated?: boolean;
+  /** M55-④: stop after the planner's spec and wait for the owner's OK. */
+  planFirst?: boolean;
 }
 
 function nextPosition(): number {
@@ -66,8 +82,8 @@ export function insertTask(input: CreateTaskInput): Task {
   const position = nextPosition();
   getDb()
     .prepare(
-      `INSERT INTO tasks (id, title, prompt, preset, workspace_path, priority, position, status, run_id, parent_task_id, engine, isolated, created_at, updated_at)
-       VALUES (@id, @title, @prompt, @preset, @workspacePath, @priority, @position, 'pending', NULL, @parentTaskId, @engine, @isolated, @createdAt, @updatedAt)`,
+      `INSERT INTO tasks (id, title, prompt, preset, workspace_path, priority, position, status, run_id, parent_task_id, engine, isolated, plan_first, created_at, updated_at)
+       VALUES (@id, @title, @prompt, @preset, @workspacePath, @priority, @position, 'pending', NULL, @parentTaskId, @engine, @isolated, @planFirst, @createdAt, @updatedAt)`,
     )
     .run({
       id: input.id,
@@ -79,6 +95,7 @@ export function insertTask(input: CreateTaskInput): Task {
       parentTaskId: input.parentTaskId ?? null,
       engine: input.engine ?? DEFAULT_TASK_ENGINE,
       isolated: input.isolated ? 1 : 0,
+      planFirst: input.planFirst ? 1 : 0,
       position,
       createdAt: now,
       updatedAt: now,
@@ -125,6 +142,8 @@ export interface UpdateTaskInput {
   runId?: string | null;
   /** M55: only changed while a task is still 'pending' (route), or when the scheduler falls back to the shared folder. */
   isolated?: boolean;
+  /** Only changed while a task is still 'pending' — enforced in the route. */
+  planFirst?: boolean;
 }
 
 /** Partial update — only fields present in `input` are changed. Returns undefined if the task doesn't exist. */
@@ -140,11 +159,17 @@ export function updateTask(id: string, input: UpdateTaskInput): Task | undefined
     status: input.status ?? existing.status,
     runId: input.runId !== undefined ? input.runId : existing.runId,
     isolated: (input.isolated ?? existing.isolated ?? false) ? 1 : 0,
+    planFirst: (input.planFirst ?? existing.planFirst) ? 1 : 0,
+    // A hold only means something on a paused task. Any other status — cancelled,
+    // retried, completed — ends it, so a stale hold can never make a task that
+    // is supposed to run (or is finished) look like it is waiting for the owner.
+    // Owner-facing: release it with releasePlanHold(), not by editing this.
+    holdReason: (input.status ?? existing.status) === 'paused' ? existing.holdReason ?? null : null,
   };
 
   getDb()
     .prepare(
-      `UPDATE tasks SET title = @title, prompt = @prompt, priority = @priority, position = @position, status = @status, run_id = @runId, isolated = @isolated, updated_at = @updatedAt WHERE id = @id`,
+      `UPDATE tasks SET title = @title, prompt = @prompt, priority = @priority, position = @position, status = @status, run_id = @runId, isolated = @isolated, plan_first = @planFirst, hold_reason = @holdReason, updated_at = @updatedAt WHERE id = @id`,
     )
     .run({ id, ...next, updatedAt: new Date().toISOString() });
 
@@ -244,6 +269,7 @@ export function findNextTask(
     .prepare(
       `SELECT t.* FROM tasks t
         WHERE t.status IN ('pending', 'paused')
+          AND t.hold_reason IS NULL
           ${exclusion}
           ${BLOCKED_BY_EARLIER_FAILURE}
         ORDER BY t.priority DESC, t.position ASC
@@ -274,6 +300,14 @@ export function findNextTask(
  * worktree, so the folder's own checkout is exactly as it was. (An isolated
  * task is still held back by a failed ordinary one — it starts from the
  * checkout's HEAD, which that failure's [wip] commits are part of.)
+ *
+ * A task waiting on the owner's plan approval (M55-④) blocks the same way, and
+ * for the same reason: it has not written any code yet, and everything queued
+ * behind it assumes its code is there. Letting the next task in the folder run
+ * first would commit on top of a checkout the held task's plan was never
+ * written against, and the held task would later resume onto someone else's
+ * changes. Other folders are untouched, and so are tasks queued BEFORE the held
+ * one — only the chain behind it waits, until the owner approves or removes it.
  */
 const BLOCKED_BY_EARLIER_FAILURE = `
   AND (
@@ -281,8 +315,8 @@ const BLOCKED_BY_EARLIER_FAILURE = `
     OR NOT EXISTS (
       SELECT 1 FROM tasks blocker
        WHERE blocker.workspace_path = t.workspace_path
-         AND blocker.status = 'failed'
          AND blocker.isolated = 0
+         AND (blocker.status = 'failed' OR blocker.hold_reason IS NOT NULL)
          AND blocker.position < t.position
     )
   )`;
@@ -300,11 +334,71 @@ export function listBlockedTaskIds(): Set<string> {
           AND EXISTS (
             SELECT 1 FROM tasks blocker
              WHERE blocker.workspace_path = t.workspace_path
-               AND blocker.status = 'failed'
                AND blocker.isolated = 0
+               AND (blocker.status = 'failed' OR blocker.hold_reason IS NOT NULL)
                AND blocker.position < t.position
           )`,
     )
     .all() as Array<{ id: string }>;
   return new Set(rows.map((r) => r.id));
+}
+
+// --- M55-④ plan approval -----------------------------------------------------
+
+/**
+ * Parks a task on the owner's plan approval: paused, with a hold the scheduler
+ * will not resume by itself. Returns undefined if the task is gone.
+ */
+export function holdTaskForPlan(id: string): Task | undefined {
+  const result = getDb()
+    .prepare(
+      `UPDATE tasks SET status = 'paused', hold_reason = 'plan-approval', updated_at = ? WHERE id = ?`,
+    )
+    .run(new Date().toISOString(), id);
+  return result.changes > 0 ? getTask(id) : undefined;
+}
+
+/**
+ * Lets a task held on plan approval go again, with an optional note for the
+ * next stage that actually runs. The WHERE clause is the lock: of two
+ * simultaneous approvals only one still finds the hold in place, so a double
+ * click cannot queue the note twice. Returns false when the task was not on a
+ * plan hold (or does not exist).
+ */
+export function releasePlanHold(id: string, note: string | null): boolean {
+  const result = getDb()
+    .prepare(
+      `UPDATE tasks SET hold_reason = NULL, plan_note = ?, updated_at = ?
+        WHERE id = ? AND status = 'paused' AND hold_reason = 'plan-approval'`,
+    )
+    .run(note, new Date().toISOString(), id);
+  return result.changes > 0;
+}
+
+/**
+ * Release the hold AND drop the plan in one step, so the planner runs again
+ * (M55-④ revise). One transaction: the hold must never be released while the
+ * old plan is still on file, or the scheduler could resume the task, see the
+ * plan, and skip straight past the planner the owner asked to redo.
+ */
+export function releasePlanHoldForRevision(id: string, runId: string | null, note: string): boolean {
+  const db = getDb();
+  return db.transaction((): boolean => {
+    if (!releasePlanHold(id, note)) return false;
+    if (runId) db.prepare("DELETE FROM artifacts WHERE run_id = ? AND type = 'plan'").run(runId);
+    return true;
+  })();
+}
+
+/** The owner's pending note for the run's task, if one is waiting to be handed to a stage. */
+export function getPlanNoteByRunId(runId: string): string | null {
+  const row = getDb().prepare('SELECT plan_note FROM tasks WHERE run_id = ? LIMIT 1').get(runId) as
+    | { plan_note: string | null }
+    | undefined;
+  return row?.plan_note ? row.plan_note : null;
+}
+
+/** Marks the note as handed over, so no later stage gets it again. */
+export function clearPlanNoteByRunId(runId: string): void {
+  getDb().prepare('UPDATE tasks SET plan_note = NULL WHERE run_id = ? AND plan_note IS NOT NULL').run(runId);
 }

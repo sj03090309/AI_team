@@ -10,7 +10,7 @@ import { looksLikeSecretPath } from '../security/secret-paths.js';
  * zero dependencies of its own, so importing it here doesn't compromise that.
  */
 
-const GIT_COMMIT_AUTHOR = ['-c', 'user.name=AITeam Bot', '-c', 'user.email=aiteam-bot@localhost'];
+export const GIT_COMMIT_AUTHOR = ['-c', 'user.name=AITeam Bot', '-c', 'user.email=aiteam-bot@localhost'];
 
 /**
  * execFileSync defaults to a 1 MiB maxBuffer and throws ENOBUFS the moment a
@@ -117,4 +117,80 @@ export function gitDiff(
       ? `${full.slice(0, MAX_PATCH_CHARS)}\n\n… 변경이 너무 커서 여기까지만 저장했어요. 전체 내용은 git 커밋 ${headSha.slice(0, 7)} 에 그대로 있어요.`
       : full;
   return { filesChanged, patch };
+}
+
+// --- M55-⑦ rollback helpers ---------------------------------------------------
+// Reverts only: nothing below resets, rewrites history or forces anything.
+
+/** True when `sha` is part of the checked-out branch's history. An unknown object counts as "no". */
+export function gitIsAncestorOfHead(cwd: string, sha: string): boolean {
+  try {
+    execFileSync('git', ['merge-base', '--is-ancestor', sha, 'HEAD'], { cwd, stdio: 'ignore' });
+    return true;
+  } catch (err) {
+    const status = (err as { status?: number | null }).status;
+    // 1 = "not an ancestor", 128 = "no such commit". Anything else (git missing,
+    // folder gone) is a real failure the caller should see.
+    if (status === 1 || status === 128) return false;
+    throw err;
+  }
+}
+
+/** Full shas of commits that a `git revert` already undid in the current branch (newest 1000 reverts). */
+export function gitRevertedShas(cwd: string): string[] {
+  const out = git(cwd, ['log', '--format=%B%x00', '--grep=^This reverts commit ', '-n', '1000', 'HEAD']);
+  return [...out.matchAll(/This reverts commit ([0-9a-f]{7,40})/g)].map((m) => m[1]);
+}
+
+export interface LoggedCommit {
+  sha: string;
+  /** Committer time, unix seconds. */
+  at: number;
+  subject: string;
+}
+
+/** The newest `limit` commits of the current branch, newest first. */
+export function gitRecentCommits(cwd: string, limit = 2000): LoggedCommit[] {
+  const out = git(cwd, ['log', '--format=%H%x1f%ct%x1f%s', '-n', String(limit), 'HEAD']);
+  return out
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => {
+      const [sha, at, subject] = line.split('\x1f');
+      return { sha, at: Number(at), subject: subject ?? '' };
+    });
+}
+
+/** Never let a stuck revert (a signing prompt, a lock) hold the server forever. */
+const GIT_REVERT_TIMEOUT_MS = 120_000;
+
+/**
+ * `git revert --no-edit <sha>` — a new commit that undoes that one. On any
+ * failure (a conflict, an empty result, a signing problem) the half-done revert
+ * is aborted so the folder is back exactly as it was before this call.
+ */
+export function gitRevert(cwd: string, sha: string): { ok: true } | { ok: false; error: string } {
+  try {
+    execFileSync('git', [...GIT_COMMIT_AUTHOR, 'revert', '--no-edit', sha], {
+      cwd,
+      encoding: 'utf-8',
+      maxBuffer: GIT_MAX_BUFFER,
+      timeout: GIT_REVERT_TIMEOUT_MS,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    return { ok: true };
+  } catch (err) {
+    const e = err as { stderr?: string | Buffer; stdout?: string | Buffer; message?: string };
+    let detail = String(e.stderr ?? '').trim() || String(e.stdout ?? '').trim() || e.message || String(err);
+    try {
+      git(cwd, ['revert', '--abort']);
+    } catch (abortErr) {
+      // "no revert in progress" is the normal answer when git refused before
+      // starting. Only a folder that is STILL dirty afterwards needs saying.
+      if (gitHasChanges(cwd)) {
+        detail += ` (되돌리기 취소도 실패했어요: ${abortErr instanceof Error ? abortErr.message : String(abortErr)})`;
+      }
+    }
+    return { ok: false, error: detail.split('\n').slice(0, 6).join(' ').slice(0, 400) };
+  }
 }

@@ -97,7 +97,13 @@ CREATE TABLE IF NOT EXISTS tasks (
   -- M55: 1 = runs in its own git worktree so it can go beside other work in
   -- the same repo; worktree_path is where that worktree is, once it exists.
   isolated INTEGER NOT NULL DEFAULT 0,
-  worktree_path TEXT
+  worktree_path TEXT,
+  -- M55-④ 계획 먼저: 기획 단계가 끝나면 멈추고 오너 승인을 기다린다.
+  -- hold_reason이 있는 paused 작업은 스케줄러가 절대 알아서 다시 시작하지 않는다.
+  -- plan_note는 승인/수정 요청에 붙인 말로, 다음에 실제로 도는 단계의 프롬프트에 한 번만 들어간다.
+  plan_first INTEGER NOT NULL DEFAULT 0,
+  hold_reason TEXT,
+  plan_note TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
@@ -182,3 +188,28 @@ CREATE TABLE IF NOT EXISTS steer_notes (
 );
 
 CREATE INDEX IF NOT EXISTS idx_steer_notes_run ON steer_notes(run_id);
+
+-- M55-⑦ 단계 기록: 단계별 시작/끝 시각과, 단계가 작업 폴더에 남긴 git 커밋.
+-- 되돌리기(롤백)가 어떤 커밋을 되돌려야 하는지 추측하지 않도록 파이프라인이
+-- 커밋할 때마다 적어 둔다. run_id에 FK를 걸지 않은 건 runs 테이블을 다시 만드는
+-- 옛 마이그레이션이 FK를 잘못 건드린 전력이 있어서다.
+CREATE TABLE IF NOT EXISTS stage_times (
+  run_id TEXT NOT NULL,
+  stage TEXT NOT NULL,
+  started_at TEXT,
+  ended_at TEXT,
+  PRIMARY KEY (run_id, stage)
+);
+
+CREATE TABLE IF NOT EXISTS run_commits (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id TEXT NOT NULL,
+  stage TEXT NOT NULL,
+  sha TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  -- 'stage' = 단계를 끝내며 남긴 커밋, 'wip' = 중간에 멈추며 보존한 커밋.
+  kind TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_run_commits_run ON run_commits(run_id, id);
