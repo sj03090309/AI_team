@@ -345,6 +345,12 @@ export interface RoleTrends {
   studiedAt: string;
 }
 
+/** What idle-time study has spent so far (M60) — a study is not a run, so it has no ledger of its own. */
+export interface StudyUsage {
+  sessions: number;
+  tokens: number;
+}
+
 // --- 비서에게 묻기 (M19) ---
 
 export interface AssistantAction {
@@ -391,11 +397,17 @@ export async function askAssistant(message: string, history: AskTurn[]): Promise
   return (await res.json()) as AssistantReply;
 }
 
-/** GET /api/trends — what each teammate concluded while idle, newest first. */
-export async function getTrends(): Promise<RoleTrends[]> {
+/** GET /api/trends — what each teammate concluded while idle, newest first, and what studying has spent. */
+export async function getStudy(): Promise<{ trends: RoleTrends[]; usage: StudyUsage | null }> {
   const res = await fetch(`${API_BASE}/trends`);
   if (!res.ok) throw new Error(`Failed to fetch trends (HTTP ${res.status})`);
-  return ((await res.json()) as { trends: RoleTrends[] }).trends;
+  const body = (await res.json()) as { trends: RoleTrends[]; usage?: StudyUsage };
+  return { trends: body.trends, usage: body.usage ?? null };
+}
+
+/** The notes only — see getStudy. */
+export async function getTrends(): Promise<RoleTrends[]> {
+  return (await getStudy()).trends;
 }
 
 /** GET /api/lessons — what the team has learned, most-repeated first. */

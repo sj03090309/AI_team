@@ -23,6 +23,8 @@ process.env.DB_PATH = dbPath;
 process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
 process.env.AITEAM_TEST_FAKE_ENGINE = '1';
 delete process.env.AITEAM_HEALTH_CHECK;
+// As if unset — and a developer's own .env can't switch it back on (dotenv never overrides).
+process.env.AITEAM_STUDY = '';
 
 // A database from before this feature: the backlog with one of the scout's old ideas in it.
 const old = new Database(dbPath);
@@ -100,7 +102,8 @@ async function check(ws: string, opts: Parameters<typeof health.checkFolderHealt
 
 // --- settings --------------------------------------------------------------------------------
 
-test('건강검진은 기본으로 켜져 있다', () => {
+test('건강검진은 기본으로 켜져 있고, 공부는 기본으로 꺼져 있다 (M60)', () => {
+  assert.equal(config.studyEnabled, false);
   assert.equal(config.healthCheckEnabled, true);
   assert.equal(config.healthCheckIntervalMs, 12 * 60 * 60_000, '같은 폴더는 기본 12시간에 한 번');
 });

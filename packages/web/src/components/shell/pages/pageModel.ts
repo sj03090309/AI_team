@@ -30,7 +30,7 @@ export const PAGE_INFO: Record<ShellPage, PageInfo> = {
   study: {
     title: '요즘 흐름 공부',
     description: '할 일이 없는 틈에 팀원들이 공부한 거예요. 그대로 따르지 않고 걸러서 받아들여요.',
-    empty: '아직 공부한 게 없어요. 할 일이 없는 틈에 팀원들이 요즘 흐름을 공부해요.',
+    empty: '아직 공부한 게 없어요. 공부는 기본으로 꺼져 있어요 (켜려면 .env에 AITEAM_STUDY=1).',
   },
   achievements: {
     title: '성과',

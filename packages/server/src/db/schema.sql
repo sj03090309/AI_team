@@ -370,3 +370,20 @@ CREATE TABLE IF NOT EXISTS folder_health (
   filed_json TEXT NOT NULL DEFAULT '{}',
   checked_at TEXT NOT NULL
 );
+
+-- M60 공부에 쓴 양: 놀 때 공부(study/index.ts)는 작업이 아니라 runs에 줄이 없어서
+-- ledger(run_id NOT NULL)에 적을 수 없다. 그래서 같은 칸을 가진 따로 된 표에 한
+-- 세션당 한 줄. 사용량 창에는 전처럼 바로 더해지고, 이 표는 "지금까지 공부에 얼마나
+-- 썼나"를 나중에 볼 수 있게 남긴다(GET /api/trends의 usage). 새 표라 CREATE TABLE IF
+-- NOT EXISTS만으로 기존 DB에도 생긴다.
+CREATE TABLE IF NOT EXISTS study_usage (
+  id TEXT PRIMARY KEY,
+  role TEXT NOT NULL,
+  model TEXT NOT NULL,
+  input_tokens INTEGER NOT NULL,
+  output_tokens INTEGER NOT NULL,
+  cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+  cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+  cost_usd REAL NOT NULL,
+  created_at TEXT NOT NULL
+);

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { getTrends, type RoleTrends, type TrendNote } from '../api/client';
+import { getStudy, type RoleTrends, type StudyUsage, type TrendNote } from '../api/client';
 import { roleKo } from '../agents';
+import { compactCount } from '../format';
 import { useRunStore } from '../store/runStore';
 
 /**
@@ -30,12 +31,19 @@ export function TeamStudy({ defaultOpen = false, embedded = false }: { defaultOp
   const tasks = useRunStore((s) => s.tasks);
   const studyTick = useRunStore((s) => s.studyTick);
   const [trends, setTrends] = useState<RoleTrends[]>([]);
+  const [usage, setUsage] = useState<StudyUsage | null>(null);
   const [open, setOpen] = useState(defaultOpen);
 
   const refresh = useCallback(() => {
-    getTrends()
-      .then(setTrends)
-      .catch(() => setTrends([]));
+    getStudy()
+      .then((s) => {
+        setTrends(s.trends);
+        setUsage(s.usage);
+      })
+      .catch(() => {
+        setTrends([]);
+        setUsage(null);
+      });
   }, []);
 
   // Refetch when a study finishes (studyTick) and on the same task-list signal
@@ -62,6 +70,12 @@ export function TeamStudy({ defaultOpen = false, embedded = false }: { defaultOp
         </div>
       )}
       <span className="flex shrink-0 items-center gap-2">
+        {/* What studying has cost so far (M60): it shares the usage window with the work. */}
+        {usage && usage.sessions > 0 && (
+          <span className="nums text-[13px]" style={{ color: 'var(--text-3)' }} title="지금까지 공부한 횟수와 쓴 토큰">
+            {usage.sessions}번 · 토큰 {compactCount(usage.tokens)}
+          </span>
+        )}
         {cautious > 0 && (
           <span
             className="chip nums"

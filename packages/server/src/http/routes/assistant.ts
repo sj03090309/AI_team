@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { getOwnerPrinciples, saveOwnerPrinciples } from '../../owner/profile.js';
 import { getLessons } from '../../owner/lessons.js';
 import { listAllTrends } from '../../owner/trends.js';
+import { studyUsageSummary } from '../../db/study-usage.js';
 import { buildBriefing } from '../../briefing/index.js';
 import { askAssistant } from '../../assistant/index.js';
 
@@ -75,7 +76,7 @@ export function registerAssistantRoutes(app: FastifyInstance): void {
   });
 
   app.get('/api/trends', async () => {
-    return { trends: listAllTrends() };
+    return { trends: listAllTrends(), usage: studyUsageSummary() };
   });
 
   app.get('/api/lessons', async () => {

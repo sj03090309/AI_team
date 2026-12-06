@@ -22,6 +22,8 @@ process.env.DB_PATH = join(dir, 'db.sqlite');
 process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
 process.env.AITEAM_TEST_FAKE_ENGINE = '1';
 process.env.AITEAM_TEST_TREND_TEXT = '1';
+// Off by default since M60.
+process.env.AITEAM_STUDY = '1';
 // Long enough per stage that the queue is demonstrably still busy while the
 // assertions below run.
 process.env.AITEAM_TEST_STAGE_DELAY_MS = '300';

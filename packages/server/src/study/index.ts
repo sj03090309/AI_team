@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { config } from '../config.js';
 import { incrementWindowTokens } from '../db/quota.js';
+import { insertStudyUsage } from '../db/study-usage.js';
 import { loadAgentDefinition } from '../agents/loader.js';
 import { runAgentStage } from '../engine/claude-agent.js';
 import { enforceModelPolicy } from '../router/index.js';
@@ -156,13 +157,25 @@ export async function studyRole(role: string): Promise<StudyResult | null> {
 
   // Book the spend against the rate-limit window even though there is no run
   // to attach a ledger row to. Skipping this would make studies invisible to
-  // the very budget they must not eat into.
+  // the very budget they must not eat into. M60: and write it down in its own
+  // table, so what studying cost can still be read after the window has moved on.
   const spent =
     result.usage.inputTokens +
     result.usage.outputTokens +
     result.usage.cacheReadTokens +
     result.usage.cacheWriteTokens;
-  if (spent > 0) incrementWindowTokens(spent, 'claude');
+  if (spent > 0) {
+    incrementWindowTokens(spent, 'claude');
+    insertStudyUsage({
+      role,
+      model: modelId,
+      inputTokens: result.usage.inputTokens,
+      outputTokens: result.usage.outputTokens,
+      cacheReadTokens: result.usage.cacheReadTokens,
+      cacheWriteTokens: result.usage.cacheWriteTokens,
+      costUsd: result.totalCostUsd,
+    });
+  }
 
   if (result.isError || result.cancelled) return null;
 

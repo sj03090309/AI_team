@@ -20,6 +20,7 @@ const { getQuotaState, updateQuotaState } = await import('../src/db/quota.js');
 const { bookAssistantSpend, assistantBudgetState, assistantHasBudget } = await import('../src/assistant/index.js');
 const { config } = await import('../src/config.js');
 const { studyRole } = await import('../src/study/index.js');
+const { studyUsageSummary } = await import('../src/db/study-usage.js');
 
 test('정찰처럼 Claude에서 쓴 비서 몫은 Claude 한도에 잡히고, 비서 몫에도 더해진다', () => {
   const codexBefore = getQuotaState('codex').windowTokensUsed;
@@ -47,6 +48,15 @@ test('공부는 Claude 한도에서 쓴다 (스케줄러가 Claude 한도를 보
 
   assert.ok(getQuotaState('claude').windowTokensUsed > claudeBefore);
   assert.equal(getQuotaState('codex').windowTokensUsed, codexBefore);
+});
+
+test('공부에 쓴 양은 세션마다 따로 남는다 — 창이 넘어가도 나중에 볼 수 있게 (M60)', async () => {
+  const before = studyUsageSummary();
+  const windowBefore = getQuotaState('claude').windowTokensUsed;
+  await studyRole('qa');
+  const after = studyUsageSummary();
+  assert.equal(after.sessions, before.sessions + 1);
+  assert.equal(after.tokens - before.tokens, getQuotaState('claude').windowTokensUsed - windowBefore, '창에 더한 만큼 그대로');
 });
 
 test('Codex를 아무도 안 써도, Claude 창이 새로 열리면 정찰 몫이 다시 찬다', () => {

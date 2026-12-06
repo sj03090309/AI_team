@@ -117,11 +117,13 @@ export const config = {
    */
   maxConcurrentRuns: requireEnvNumber('MAX_CONCURRENT_RUNS', 2),
   /**
-   * Idle-time craft study (M16, see study/index.ts). On by default: an idle
-   * team that keeps itself current is the point of the feature, and the loop
-   * only ever runs when the queue is completely empty.
+   * Idle-time craft study (M16, see study/index.ts). Off unless AITEAM_STUDY=1
+   * (M60). It was on by default, and one real install's log held 161 study
+   * sessions against 87 pipeline sessions — more of the shared usage window
+   * went to studying than to the work it was meant to help. The loop only
+   * ever runs when the queue is completely empty.
    */
-  studyEnabled: process.env.AITEAM_STUDY !== '0',
+  studyEnabled: process.env.AITEAM_STUDY?.trim() === '1',
   /**
    * Minimum gap between two study sessions. Six hours means at most four
    * short sessions a day across the whole team — noticeable growth, nowhere
