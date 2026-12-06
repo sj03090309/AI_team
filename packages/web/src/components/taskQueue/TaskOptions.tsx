@@ -24,11 +24,11 @@ export function TaskOptions({
 }) {
   return (
     <div
-      className="anim-rise flex flex-col gap-3 p-4"
+      className="anim-rise flex flex-col gap-3 p-3"
       style={{
         borderRadius: 'var(--r-md)',
         border: '1px solid var(--line)',
-        background: 'rgba(255,255,255,0.022)',
+        background: 'var(--surface-2)',
       }}
     >
       <div className="flex flex-wrap items-center gap-2.5">

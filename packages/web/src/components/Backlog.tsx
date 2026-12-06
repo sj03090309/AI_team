@@ -111,13 +111,13 @@ export function Backlog() {
         <div className="min-w-[min(100%,240px)] flex-1">
           <button
             type="button"
-            className="block w-full text-left text-[14px] font-medium"
+            className="block w-full break-words text-left text-[13.5px] font-medium"
             style={{ color: 'var(--text-1)' }}
             onClick={() => setExpanded(expanded === item.id ? null : item.id)}
             aria-expanded={expanded === item.id}
           >
             {item.title}
-            <span aria-hidden="true" className="ml-1.5 text-[11px]" style={{ color: 'var(--text-3)' }}>
+            <span aria-hidden="true" className="ml-1.5 text-[12px]" style={{ color: 'var(--text-3)' }}>
               {expanded === item.id ? '▴' : '▾'}
             </span>
           </button>
@@ -128,8 +128,8 @@ export function Backlog() {
             </span>
             {/* A scouted idea is a program that doesn't exist yet, so it
                 has no folder — saying so is more honest than picking one. */}
-            <span className="truncate">
-              {item.workspacePath ? `📁 ${item.workspacePath.split('/').pop()}` : '📁 폴더 미정'}
+            <span className="truncate" title={item.workspacePath ?? undefined}>
+              {item.workspacePath ? `${item.workspacePath.split('/').pop()}/` : '폴더 미정'}
             </span>
             <span aria-hidden="true" style={{ color: 'var(--text-4)' }}>
               ·
@@ -138,10 +138,11 @@ export function Backlog() {
           </div>
           {expanded === item.id && (
             <p
-              className="anim-rise mt-2.5 whitespace-pre-wrap break-words p-3 text-[12.5px] leading-relaxed"
+              className="anim-rise mt-2 whitespace-pre-wrap break-words p-3 text-[12.5px] leading-relaxed"
               style={{
                 borderRadius: 'var(--r-sm)',
-                background: 'rgba(0,0,0,0.18)',
+                border: '1px solid var(--line)',
+                background: 'var(--bg)',
                 color: 'var(--text-2)',
               }}
             >
@@ -182,9 +183,9 @@ export function Backlog() {
   return (
     <section className="panel flex flex-col">
       <div className="panel-head">
-        <div className="min-w-0">
-          <h2 className="h-title">💡 이렇게 더 하면 좋겠어요</h2>
-          <p className="h-sub">
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+          <h2 className="h-title">이렇게 더 하면 좋겠어요</h2>
+          <p className="h-sub mt-0">
             {team.length > 0 ? '팀이 일하다 떠올린 것' : '할 일이 없을 때 비서가 찾아온 것'}
             {team.length > 0 && scout.length > 0 ? '과 비서가 찾아온 것' : ''}이에요.
           </p>
@@ -202,15 +203,15 @@ export function Backlog() {
       {scout.length > 0 && (
         <>
           <div
-            className="flex flex-wrap items-center gap-x-3 gap-y-2 px-5 py-2.5 text-[12.5px]"
+            className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2 text-[12.5px]"
             style={{
               borderTop: team.length > 0 ? '1px solid var(--line)' : undefined,
-              background: 'rgba(255,255,255,0.015)',
+              background: 'var(--surface-2)',
               color: 'var(--text-3)',
             }}
           >
             <span className="flex-1">
-              🔭 비서가 찾아온 아이디어 <span className="nums">{scout.length}</span>개
+              비서가 찾아온 아이디어 <span className="nums">{scout.length}</span>개
             </span>
             {confirmClear ? (
               <span className="flex items-center gap-2">
@@ -239,7 +240,7 @@ export function Backlog() {
           {scout.length > SCOUT_PREVIEW && (
             <button
               type="button"
-              className="btn-quiet mx-5 mb-3 mt-1 self-start"
+              className="btn-quiet mx-4 mb-3 mt-2 self-start"
               onClick={() => setShowAllScout((v) => !v)}
               aria-expanded={showAllScout}
             >
@@ -253,7 +254,7 @@ export function Backlog() {
       )}
 
       {error && (
-        <p className="px-5 pb-4 text-[13px]" style={{ color: 'var(--danger)' }} role="alert">
+        <p className="break-words px-4 py-3 text-[13px]" style={{ color: 'var(--danger)' }} role="alert">
           {error}
         </p>
       )}

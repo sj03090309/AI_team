@@ -44,23 +44,24 @@ export function AuthBanner() {
 
   return (
     <section
-      className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center"
+      className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center"
       role="alert"
       style={{
-        borderRadius: 'var(--r-lg)',
-        border: '1px solid rgba(242,112,127,0.4)',
+        borderRadius: 'var(--r-md)',
+        border: '1px solid color-mix(in srgb, var(--danger) 45%, transparent)',
         background: 'var(--danger-dim)',
-        color: '#ffd9de',
+        color: 'var(--text-1)',
       }}
     >
-      <div className="min-w-0 flex-1 text-[13px] leading-relaxed">
-        <p className="text-[14px] font-semibold" style={{ color: 'var(--danger)' }}>
-          {codex ? '🔑 Codex 로그인이 풀려서 Codex 작업이 멈춰 있어요' : '🔑 로그인이 풀려서 Claude 작업이 멈춰 있어요'}
+      <div className="min-w-0 flex-1 break-words text-[13px] leading-relaxed">
+        <p className="text-[13.5px] font-bold" style={{ color: 'var(--danger)' }}>
+          <span aria-hidden="true">! </span>
+          {codex ? 'Codex 로그인이 풀려서 Codex 작업이 멈춰 있어요' : '로그인이 풀려서 Claude 작업이 멈춰 있어요'}
         </p>
         {codex ? (
           <p className="mt-1">
             터미널에서{' '}
-            <code className="rounded px-1.5 py-0.5 font-mono text-[12.5px]" style={{ background: 'rgba(0,0,0,0.35)' }}>
+            <code className="rounded px-1.5 py-0.5 font-mono text-[12.5px]" style={{ background: 'var(--bg)', border: '1px solid var(--line)' }}>
               codex login
             </code>{' '}
             으로 ChatGPT 계정에 다시 로그인한 뒤, 오른쪽 버튼을 눌러주세요. Claude 작업은 그대로 돌고 있어요.
@@ -68,17 +69,17 @@ export function AuthBanner() {
         ) : (
         <p className="mt-1">
           터미널에서{' '}
-          <code className="rounded px-1.5 py-0.5 font-mono text-[12.5px]" style={{ background: 'rgba(0,0,0,0.35)' }}>
+          <code className="rounded px-1.5 py-0.5 font-mono text-[12.5px]" style={{ background: 'var(--bg)', border: '1px solid var(--line)' }}>
             claude setup-token
           </code>{' '}
           으로 새 열쇠를 받아{' '}
-          <code className="rounded px-1.5 py-0.5 font-mono text-[12.5px]" style={{ background: 'rgba(0,0,0,0.35)' }}>
+          <code className="rounded px-1.5 py-0.5 font-mono text-[12.5px]" style={{ background: 'var(--bg)', border: '1px solid var(--line)' }}>
             .env
           </code>
           의 CLAUDE_CODE_OAUTH_TOKEN에 붙여넣고 저장한 뒤, 오른쪽 버튼을 눌러주세요.
         </p>
         )}
-        <p className="mt-1 truncate text-[11.5px]" style={{ color: 'rgba(255,217,222,0.6)' }} title={message}>
+        <p className="mt-1 truncate text-[12px]" style={{ color: 'var(--text-3)' }} title={message}>
           {message}
         </p>
         {note && (
@@ -106,17 +107,18 @@ export function DiskBanner() {
   const free = disk.freeMb == null ? '?' : disk.freeMb >= 1024 ? `${(disk.freeMb / 1024).toFixed(1)}GB` : `${disk.freeMb}MB`;
   return (
     <section
-      className="p-4 text-[13px] leading-relaxed"
+      className="px-4 py-3 text-[13px] leading-relaxed"
       role="alert"
       style={{
-        borderRadius: 'var(--r-lg)',
-        border: '1px solid rgba(240,180,90,0.4)',
+        borderRadius: 'var(--r-md)',
+        border: '1px solid color-mix(in srgb, var(--warn) 45%, transparent)',
         background: 'var(--warn-dim)',
         color: 'var(--text-1)',
       }}
     >
-      <p className="text-[14px] font-semibold" style={{ color: 'var(--warn)' }}>
-        💾 디스크가 거의 찼어요 (남은 공간 {free})
+      <p className="text-[13.5px] font-bold" style={{ color: 'var(--warn)' }}>
+        <span aria-hidden="true">! </span>
+        디스크가 거의 찼어요 (남은 공간 {free})
       </p>
       <p className="mt-1" style={{ color: 'var(--text-2)' }}>
         작업 중에 공간이 바닥나면 설치·커밋이 중간에 실패해서, 새 작업은 시작하지 않고 기다리고 있어요.

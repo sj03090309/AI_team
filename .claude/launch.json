@@ -12,6 +12,18 @@
       "runtimeExecutable": "env",
       "runtimeArgs": ["PORT=8787", "WEB_PORT=5199", "pnpm", "--filter", "@aiteam/web", "dev"],
       "port": 5199
+    },
+    {
+      "name": "verify-api",
+      "runtimeExecutable": "env",
+      "runtimeArgs": ["DB_PATH=/private/tmp/claude-501/s/569827388751/scratchpad/verify/aiteam.db", "PORT=8790", "AITEAM_TEST_FAKE_ENGINE=1", "AITEAM_SCOUT=0", "AITEAM_STUDY=0", "AITEAM_DESKTOP_NOTIFICATIONS=0", "GITHUB_TOKEN=", "GH_TOKEN=", "pnpm", "--filter", "@aiteam/server", "exec", "tsx", "src/index.ts"],
+      "port": 8790
+    },
+    {
+      "name": "verify-web",
+      "runtimeExecutable": "env",
+      "runtimeArgs": ["PORT=8790", "WEB_PORT=5198", "pnpm", "--filter", "@aiteam/web", "dev"],
+      "port": 5198
     }
   ]
 }

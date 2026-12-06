@@ -52,9 +52,9 @@ export function TeamLearning() {
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
       >
-        <div className="min-w-0">
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
           <h2 className="h-title">팀이 배운 것</h2>
-          <p className="h-sub">스스로 쌓은 교훈 — 다음 작업 때 자동으로 전달돼요.</p>
+          <p className="h-sub mt-0">스스로 쌓은 교훈 — 다음 작업 때 자동으로 전달돼요.</p>
         </div>
         <span className="flex shrink-0 items-center gap-2">
           {repeated > 0 && (
@@ -81,15 +81,17 @@ export function TeamLearning() {
         <>
       {repeated > 0 && (
         <p
-          className="mx-5 mt-4 flex items-start gap-2 p-3 text-[12.5px] leading-relaxed"
+          className="mx-4 mt-3 flex items-start gap-2 p-3 text-[12.5px] leading-relaxed"
           style={{
             borderRadius: 'var(--r-md)',
             background: 'var(--warn-dim)',
-            border: '1px solid rgba(224,176,80,0.28)',
+            border: '1px solid color-mix(in srgb, var(--warn) 30%, transparent)',
             color: 'var(--text-2)',
           }}
         >
-          <span aria-hidden="true">⚠</span>
+          <span aria-hidden="true" className="font-bold" style={{ color: 'var(--warn)' }}>
+            !
+          </span>
           <span>
             <strong style={{ color: 'var(--warn)' }}>{repeated}개</strong>는 팀이 두 번 이상 반복해서
             배운 거예요. 계속 놓치고 있다는 뜻이라 더 눈여겨볼 만해요.
@@ -127,14 +129,7 @@ export function TeamLearning() {
               {l.hits > 1 && (
                 <span
                   className="chip nums"
-                  style={
-                    {
-                      '--chip-fg': 'var(--warn)',
-                      '--chip-bg': 'var(--warn-dim)',
-                      padding: '1px 8px',
-                      fontSize: 11.5,
-                    } as React.CSSProperties
-                  }
+                  style={{ '--chip-fg': 'var(--warn)', '--chip-bg': 'var(--warn-dim)' } as React.CSSProperties}
                 >
                   {l.hits}번 반복
                 </span>
@@ -145,8 +140,8 @@ export function TeamLearning() {
                   <span aria-hidden="true" style={{ color: 'var(--text-4)' }}>
                     ·
                   </span>
-                  <span className="truncate" style={{ color: 'var(--text-3)' }}>
-                    📁 {l.workspacePath.split('/').pop()}
+                  <span className="truncate" style={{ color: 'var(--text-3)' }} title={l.workspacePath}>
+                    {l.workspacePath.split('/').pop()}/
                   </span>
                 </>
               )}
@@ -158,7 +153,7 @@ export function TeamLearning() {
       {lessons.length > PREVIEW_COUNT && (
         <button
           type="button"
-          className="btn-quiet px-5 py-3"
+          className="btn-quiet px-4 py-2.5"
           style={{ borderTop: '1px solid var(--line)', justifyContent: 'center' }}
           onClick={() => setShowAll((v) => !v)}
           aria-expanded={showAll}

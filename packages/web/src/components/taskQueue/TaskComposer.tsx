@@ -160,13 +160,13 @@ export function TaskComposer({
   }
 
   return (
-    <div className="flex flex-col gap-4 p-5" style={{ borderBottom: '1px solid var(--line)' }}>
+    <div className="flex flex-col gap-4 p-4" style={{ borderBottom: '1px solid var(--line)' }}>
       <div>
-        <label className="mb-2 block h-label" htmlFor="task-prompt">
+        <label className="mb-2 block h-label" htmlFor="task-composer-input">
           무엇을 만들어 드릴까요?
         </label>
         <textarea
-          id="task-prompt"
+          id="task-composer-input"
           ref={promptRef}
           className="field min-h-[92px] resize-y leading-relaxed"
           placeholder="예) 가계부 앱을 만들어줘. 날짜별로 쓴 돈을 적고, 이번 달 합계를 보여주면 좋겠어."
@@ -190,7 +190,7 @@ export function TaskComposer({
             style={{ color: plan || effectivePreset !== 'auto' ? 'var(--text-2)' : 'var(--text-3)' }}
           >
             <span aria-hidden="true" style={{ opacity: 0.65 }}>
-              {splitLines ? '📋' : plan || effectivePreset !== 'auto' ? '👥' : '💡'}
+              {splitLines ? '≡' : '›'}
             </span>
             <span>{planHint({ splitLines, lineCount, preset: effectivePreset, plan, engine })}</span>
           </p>
@@ -287,12 +287,14 @@ export function TaskComposer({
           style={{
             borderRadius: 'var(--r-md)',
             background: 'var(--danger-dim)',
-            border: '1px solid rgba(242,112,127,0.28)',
-            color: '#ffd9de',
+            border: '1px solid color-mix(in srgb, var(--danger) 35%, transparent)',
+            color: 'var(--text-1)',
           }}
           role="alert"
         >
-          <span aria-hidden="true">⚠</span>
+          <span aria-hidden="true" className="font-bold" style={{ color: 'var(--danger)' }}>
+            !
+          </span>
           {error}
         </p>
       )}

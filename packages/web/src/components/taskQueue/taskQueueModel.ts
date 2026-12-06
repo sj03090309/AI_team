@@ -110,10 +110,19 @@ export function taskBucket(status: TaskStatus): Exclude<TaskFilter, 'all'> {
       : 'active';
 }
 
-/** The rows the list shows for a filter chip + free-text search (title, prompt, folder). */
-export function filterTasks(tasks: Task[], filter: TaskFilter, search: string): Task[] {
+/**
+ * The rows the list shows for a filter chip + free-text search (title, prompt,
+ * folder), optionally narrowed to one folder picked in the folder tree (M54).
+ */
+export function filterTasks(
+  tasks: Task[],
+  filter: TaskFilter,
+  search: string,
+  folder: string | null = null,
+): Task[] {
   const q = search.trim().toLowerCase();
   return tasks.filter((t) => {
+    if (folder && t.workspacePath !== folder) return false;
     const bucket = taskBucket(t.status);
     if (filter !== 'all' && filter !== bucket) return false;
     if (!q) return true;
@@ -198,4 +207,72 @@ export function engineSubmitBlock(
 /** Whole minutes since `sinceIso`, never negative — the "N분째" on a running row. */
 export function minutesSince(now: number, sinceIso: string): number {
   return Math.max(0, Math.floor((now - new Date(sinceIso).getTime()) / 60_000));
+}
+
+/** One line of the folder tree (M54): a workspace and what its tasks are doing. */
+export interface FolderSummary {
+  path: string;
+  /** Last path segment — what the owner calls the project. */
+  name: string;
+  running: number;
+  /** Waiting their turn, including ones held back by an earlier failure. */
+  waiting: number;
+  /** Of `waiting`, the ones held back because something earlier failed. */
+  held: number;
+  review: number;
+  /** Failed — the run stopped on its own and holds the rest of the folder. */
+  failed: number;
+  done: number;
+  /** What needs the owner here: review + failed. */
+  needsMe: number;
+  /** Most recent change, to order folders by activity. */
+  lastAt: string;
+}
+
+/**
+ * Per-folder counts for the folder tree, busiest-for-the-owner first: folders
+ * with something to act on, then ones with work moving, then by last change.
+ * Cancelled tasks count toward nothing — the owner stopped them on purpose.
+ */
+export function folderSummaries(tasks: Task[], blockedTaskIds: ReadonlySet<string>): FolderSummary[] {
+  const byPath = new Map<string, FolderSummary>();
+  for (const t of tasks) {
+    let f = byPath.get(t.workspacePath);
+    if (!f) {
+      f = {
+        path: t.workspacePath,
+        name: t.workspacePath.split('/').filter(Boolean).pop() ?? t.workspacePath,
+        running: 0, waiting: 0, held: 0, review: 0, failed: 0, done: 0, needsMe: 0,
+        lastAt: t.updatedAt,
+      };
+      byPath.set(t.workspacePath, f);
+    }
+    if (t.updatedAt > f.lastAt) f.lastAt = t.updatedAt;
+    if (t.status === 'running') f.running++;
+    else if (t.status === 'pending' || t.status === 'paused') {
+      f.waiting++;
+      if (blockedTaskIds.has(t.id)) f.held++;
+    } else if (t.status === 'needs-review') f.review++;
+    else if (t.status === 'failed') f.failed++;
+    else if (t.status === 'completed') f.done++;
+  }
+  for (const f of byPath.values()) f.needsMe = f.review + f.failed;
+  return [...byPath.values()].sort(
+    (a, b) =>
+      Number(b.needsMe > 0) - Number(a.needsMe > 0) ||
+      Number(b.running > 0) - Number(a.running > 0) ||
+      (a.lastAt < b.lastAt ? 1 : a.lastAt > b.lastAt ? -1 : 0),
+  );
+}
+
+/**
+ * Where the j/k cursor goes next (M54). Nothing selected, or the selected row
+ * gone from the list: j lands on the first row, k on the last. Stops at the
+ * ends rather than wrapping — wrapping makes "how far down am I" unreadable.
+ */
+export function moveSelection(ids: readonly string[], current: string | null, dir: 1 | -1): string | null {
+  if (ids.length === 0) return null;
+  const i = current === null ? -1 : ids.indexOf(current);
+  if (i === -1) return dir === 1 ? ids[0] : ids[ids.length - 1];
+  return ids[Math.min(ids.length - 1, Math.max(0, i + dir))];
 }

@@ -15,25 +15,27 @@
     /* Surfaces — a near-neutral ink base with the faintest violet cast.
        Layers get lighter as they come forward; that difference, not a border,
        is what separates them. */
-    --bg: #0d0b14;
-    --surface-1: rgba(255, 255, 255, 0.035);
-    --surface-2: rgba(255, 255, 255, 0.055);
-    --surface-3: rgba(255, 255, 255, 0.08);
+    /* Terminal theme (M54): flat, near-black slate. Opaque layers so panel
+       edges read like a TUI's box-drawing, not frosted glass. */
+    --bg: #0b0e0f;
+    --surface-1: #101517;
+    --surface-2: #151c1f;
+    --surface-3: #1b2427;
 
     /* Hairlines. Deliberately very low contrast: borders are a last resort
        here, used to close a shape rather than to divide content. */
-    --line: rgba(255, 255, 255, 0.07);
-    --line-strong: rgba(255, 255, 255, 0.12);
+    --line: #233034;
+    --line-strong: #31424a;
 
     /* Text — a 4-step ramp. Hierarchy comes from these plus weight, not from
        five different font sizes. */
-    --text-1: #f4f2fb; /* headings, primary values */
-    --text-2: #c9c4dc; /* body */
-    --text-3: #918aa8; /* secondary / labels */
+    --text-1: #e8f0f2; /* headings, primary values */
+    --text-2: #c8d3d6; /* body */
+    --text-3: #8fa0a4; /* secondary / labels — 6.6:1 on --surface-1 */
     /* Faint. Placeholders, disabled labels, separators, status dots — never
        text the user has to read. The old #635d78 sat at 2.93:1 on a panel,
        which failed even the 3:1 bar non-text UI has to clear. */
-    --text-4: #736c8a;
+    --text-4: #6b7c80;
 
     /* The assistant's own colour (M28, muted in M31).
        Distinct from --accent on purpose. Violet belongs to the team and to
@@ -47,29 +49,32 @@
        assistant look like a costume rather than an instrument. Pulled back
        toward steel — still unmistakably its own colour at a hairline's width,
        no longer shouting when several appear at once. */
-    --jarvis: #7ab5c8;
-    --jarvis-dim: rgba(122, 181, 200, 0.12);
-    --jarvis-ring: rgba(122, 181, 200, 0.32);
+    --jarvis: #79c0ff;
+    --jarvis-dim: rgba(121, 192, 255, 0.12);
+    --jarvis-ring: rgba(121, 192, 255, 0.32);
 
     /* Accent: reserved for the one action to take next. */
-    --accent: #8b7cf6;
-    --accent-hi: #a99bff;
-    --accent-dim: rgba(139, 124, 246, 0.14);
-    --accent-ring: rgba(139, 124, 246, 0.42);
+    /* Terminal green — "live" and "the next thing to press". */
+    --accent: #7ee787;
+    --accent-hi: #a6f0ac;
+    --accent-dim: rgba(126, 231, 135, 0.12);
+    --accent-ring: rgba(126, 231, 135, 0.4);
+    /* Text on an --accent fill. */
+    --on-accent: #07140a;
 
     /* Status. Always paired with a word or icon in the markup — never colour
        alone (see the frontend agent's accessibility rules). */
-    --ok: #4ec9a8;
-    --ok-dim: rgba(78, 201, 168, 0.12);
-    --warn: #e0b050;
-    --warn-dim: rgba(224, 176, 80, 0.12);
-    --danger: #f2707f;
-    --danger-dim: rgba(242, 112, 127, 0.12);
+    --ok: #56d4bc;
+    --ok-dim: rgba(86, 212, 188, 0.12);
+    --warn: #f2cc60;
+    --warn-dim: rgba(242, 204, 96, 0.12);
+    --danger: #ff7b72;
+    --danger-dim: rgba(255, 123, 114, 0.12);
 
     /* Radii — three steps only. */
-    --r-sm: 8px;
-    --r-md: 12px;
-    --r-lg: 18px;
+    --r-sm: 3px;
+    --r-md: 4px;
+    --r-lg: 6px;
 
     /* Elevation. Three steps, each a *pair*: a tight contact shadow that
        anchors the edge plus a wide soft one for the cast. A single large
@@ -117,15 +122,13 @@
     /* Two faint pools of light, fixed so they don't slide while scrolling.
        Subtle enough that panels read as flat surfaces catching light rather
        than as gradients of their own. */
-    background-image:
-      radial-gradient(880px 520px at 8% -10%, rgba(139, 124, 246, 0.1), transparent 60%),
-      radial-gradient(720px 460px at 92% 0%, rgba(78, 201, 168, 0.055), transparent 58%);
-    background-attachment: fixed;
-    /* Korean text needs a font stack that actually resolves to a Korean face,
-       or the browser falls back to something with uneven metrics. */
+    /* Terminal theme (M54): monospace first, then a real Korean face — mono
+       fonts carry no Hangul, so without one the browser picks something with
+       uneven metrics. All local fonts: the dashboard makes no font requests. */
     font-family:
-      -apple-system, BlinkMacSystemFont, 'Pretendard', 'Apple SD Gothic Neo', 'Segoe UI',
-      'Malgun Gothic', system-ui, sans-serif;
+      'JetBrains Mono', 'D2Coding', ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas,
+      'Apple SD Gothic Neo', 'Pretendard', 'Malgun Gothic', monospace;
+    font-size: 13.5px;
     font-feature-settings: 'tnum' 0;
   }
 
@@ -178,14 +181,9 @@
      does, not as a coloured box. */
   .panel {
     position: relative;
-    border-radius: var(--r-lg);
-    background:
-      linear-gradient(180deg, rgba(255, 255, 255, 0.022), rgba(255, 255, 255, 0) 42%),
-      var(--surface-1);
+    border-radius: var(--r-md);
+    background: var(--surface-1);
     border: 1px solid var(--line);
-    box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.055),
-      var(--elev-1);
   }
 
   /* Panels that represent one clickable thing (a task row card, a dialog).
@@ -198,19 +196,17 @@
   }
   .panel-interactive:hover {
     border-color: var(--line-strong);
-    box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.07),
-      var(--elev-2);
   }
 
   /* Section header inside a panel. */
   .panel-head {
-    @apply flex items-center justify-between gap-3 px-5 py-4;
+    @apply flex items-center justify-between gap-3 px-4 py-2.5;
     border-bottom: 1px solid var(--line);
+    background: var(--surface-2);
   }
 
   .h-title {
-    @apply text-[15px] font-semibold tracking-[-0.01em];
+    @apply text-[13px] font-bold;
     color: var(--text-1);
   }
   .h-sub {
@@ -243,7 +239,7 @@
   .field:focus {
     border-color: var(--accent);
     background: rgba(255, 255, 255, 0.06);
-    box-shadow: 0 0 0 3px var(--accent-dim);
+    box-shadow: none;
     /* The ring above already marks focus; the global outline would double it. */
     outline: none;
   }
@@ -254,7 +250,7 @@
   /* Native selects need the arrow drawn in, or they render light-on-light. */
   select.field {
     appearance: none;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5 6 6.5l5-5' stroke='%23918aa8' stroke-width='1.6' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5 6 6.5l5-5' stroke='%238fa0a4' stroke-width='1.6' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
     background-repeat: no-repeat;
     background-position: right 12px center;
     padding-right: 34px;
@@ -264,12 +260,10 @@
   .btn-primary {
     @apply inline-flex items-center justify-center gap-2 rounded-[--r-md] px-4 py-2.5 text-[14px] font-medium;
     min-height: 40px; /* comfortable touch target */
-    color: #fff;
-    background: linear-gradient(180deg, var(--accent-hi), var(--accent));
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.22),
-      0 1px 2px rgba(0, 0, 0, 0.3);
+    color: var(--on-accent);
+    font-weight: 700;
+    background: var(--accent);
+    border: 1px solid var(--accent);
     transition:
       filter var(--dur) var(--ease),
       transform var(--dur) var(--ease),
@@ -277,21 +271,10 @@
   }
   .btn-primary:hover:not(:disabled) {
     filter: brightness(1.08);
-    /* Lifts by a hair and casts a tinted glow, so the one real action on the
-       page announces itself without changing size or colour. */
-    transform: translateY(-1px);
-    box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.28),
-      0 2px 4px rgba(0, 0, 0, 0.3),
-      0 8px 20px -8px var(--accent-ring);
   }
   .btn-primary:active:not(:disabled) {
     /* A tiny press, not a bounce. */
-    transform: translateY(1px);
-    filter: brightness(0.96);
-    box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.22),
-      0 1px 2px rgba(0, 0, 0, 0.3);
+    filter: brightness(0.94);
   }
   .btn-primary:disabled {
     cursor: not-allowed;
@@ -359,11 +342,10 @@
      top highlight is what stops a flat tinted pill from looking like a
      rectangle someone rounded off. */
   .chip {
-    @apply inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-medium;
+    @apply inline-flex shrink-0 items-center gap-1.5 rounded-[--r-sm] px-2 py-0.5 text-[12px] font-medium;
     color: var(--chip-fg, var(--text-2));
     background: var(--chip-bg, var(--surface-2));
     border: 1px solid var(--line);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
   }
 
   /* The one card that is currently live. A ring in the accent plus a faint
@@ -371,11 +353,6 @@
      single number — the question this dashboard exists to answer. */
   .panel-live {
     border-color: color-mix(in srgb, var(--accent) 42%, transparent);
-    box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.07),
-      0 0 0 1px color-mix(in srgb, var(--accent) 16%, transparent),
-      0 10px 32px -14px var(--accent-ring),
-      var(--elev-1);
   }
   .chip-dot {
     @apply h-1.5 w-1.5 shrink-0 rounded-full;
@@ -384,7 +361,7 @@
 
   /* Row in a list. Hover is a surface change, not a border. */
   .row {
-    @apply px-5 py-3;
+    @apply px-4 py-2.5;
     transition: background-color var(--dur) var(--ease);
   }
   .row:hover {
@@ -879,4 +856,85 @@
 /* Touch and keyboard never hover, so the hint has to be permanent there. */
 @media (hover: none) {
   .brief-arrow { opacity: 0.75; }
+}
+
+/* ============================================================================
+   Terminal shell (M54): the status line, key legend, folder tree and the
+   keyboard cursor on the queue. Text-first, box-drawn, no glow.
+   ========================================================================= */
+.term-bar {
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--line);
+  font-size: 12.5px;
+}
+.term-bar-bottom {
+  border-bottom: 0;
+  border-top: 1px solid var(--line);
+}
+.kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--surface-3);
+  color: var(--text-1);
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 17px;
+}
+.term-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line-strong);
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+.term-btn:hover {
+  color: var(--text-1);
+  border-color: var(--text-4);
+}
+.term-btn-primary {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.term-btn-primary:hover {
+  color: var(--accent-hi);
+  border-color: var(--accent-hi);
+}
+.tree-row {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 14px;
+  text-align: left;
+  font-size: 13px;
+  color: var(--text-2);
+  border-left: 2px solid transparent;
+}
+.tree-row:hover {
+  background: var(--surface-2);
+  color: var(--text-1);
+}
+.tree-row[aria-pressed='true'] {
+  background: var(--accent-dim);
+  border-left-color: var(--accent);
+  color: var(--text-1);
+}
+/* The queue row under the j/k cursor. */
+.row-selected {
+  background: var(--surface-2);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.row-selected:hover {
+  background: var(--surface-2);
 }

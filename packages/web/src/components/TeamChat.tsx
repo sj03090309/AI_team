@@ -121,7 +121,7 @@ export function TeamChat() {
           >
             팀 대화
             {items.length > 0 && (
-              <span className="nums text-[11px]" style={{ color: 'var(--text-4)' }}>
+              <span className="nums text-[12px]" style={{ color: 'var(--text-3)' }}>
                 {items.length}
               </span>
             )}
@@ -142,9 +142,11 @@ export function TeamChat() {
       {tab === 'team' && currentRun && (
         <div
           className="flex items-center gap-2 px-4 py-2 text-[12px]"
-          style={{ borderBottom: '1px solid var(--line)', background: 'rgba(255,255,255,0.015)' }}
+          style={{ borderBottom: '1px solid var(--line)', background: 'var(--surface-2)' }}
         >
-          <span aria-hidden="true">{live ? '🟢' : '📂'}</span>
+          <span aria-hidden="true" style={{ color: live ? 'var(--accent)' : 'var(--text-4)' }}>
+            {live ? '●' : '○'}
+          </span>
           <span className="min-w-0 flex-1 truncate" style={{ color: 'var(--text-2)' }} title={runTitle}>
             {runTitle || '이름 없는 작업'}
           </span>
@@ -153,7 +155,7 @@ export function TeamChat() {
               Codex
             </span>
           )}
-          <span className="shrink-0" style={{ color: 'var(--text-4)' }}>
+          <span className="shrink-0" style={{ color: 'var(--text-3)' }}>
             {live ? '지금 기록' : `${dayLabel(currentRun.updatedAt)} 기록`}
           </span>
           {runningElsewhere && (viewedRunId || !live) && (
@@ -175,10 +177,7 @@ export function TeamChat() {
         <AssistantPanel />
       ) : items.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
-          <span className="text-[26px]" aria-hidden="true">
-            💬
-          </span>
-          <p className="mt-2 text-[13.5px] font-medium" style={{ color: 'var(--text-2)' }}>
+          <p className="text-[13.5px] font-medium" style={{ color: 'var(--text-2)' }}>
             아직 조용해요
           </p>
           <p className="mt-1 text-[12.5px] leading-relaxed" style={{ color: 'var(--text-3)' }}>
@@ -196,7 +195,7 @@ export function TeamChat() {
               <div key={item.id} className="flex items-center gap-2.5 py-0.5">
                 <span className="h-px flex-1" style={{ background: 'var(--line)' }} />
                 <span
-                  className="flex shrink-0 items-center gap-1.5 text-[11.5px]"
+                  className="flex shrink-0 items-center gap-1.5 text-[12px]"
                   style={{ color: 'var(--text-3)' }}
                 >
                   <span aria-hidden="true">{item.icon}</span>
@@ -246,10 +245,15 @@ function AgentMessage({
       {/* Avatar carries the teammate's shirt colour from the office roster, so
           the same person is recognisable in both places. */}
       <span
-        className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold text-white"
+        className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center text-[12px] font-bold"
         style={{
-          backgroundColor: persona?.colors.shirt ?? 'var(--text-4)',
-          boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.22)',
+          // The teammate's colour as an outline, with the lighter tint of it as
+          // the letter — readable on the dark panel for every shirt colour,
+          // which white text on a flat fill was not.
+          borderRadius: 'var(--r-sm)',
+          border: `1px solid ${persona?.colors.shirt ?? 'var(--line-strong)'}`,
+          color: persona?.colors.accent ?? 'var(--text-3)',
+          background: 'var(--surface-1)',
         }}
         aria-hidden="true"
       >
@@ -261,11 +265,11 @@ function AgentMessage({
             {persona?.role ?? artifact.producedBy}
           </span>
           {to && (
-            <span className="truncate text-[11.5px]" style={{ color: 'var(--text-3)' }}>
+            <span className="truncate text-[12px]" style={{ color: 'var(--text-3)' }}>
               → {to}
             </span>
           )}
-          <span className="nums ml-auto shrink-0 text-[11.5px]" style={{ color: 'var(--text-3)' }}>
+          <span className="nums ml-auto shrink-0 text-[12px]" style={{ color: 'var(--text-3)' }}>
             {whenLabel(artifact.createdAt)}
           </span>
         </div>
@@ -273,13 +277,12 @@ function AgentMessage({
         <div
           className="mt-1.5 px-3.5 py-3"
           style={{
-            borderRadius: 'var(--r-md)',
-            borderTopLeftRadius: 'var(--r-sm)',
+            borderRadius: 'var(--r-sm)',
             border: '1px solid var(--line)',
             background: 'var(--surface-2)',
           }}
         >
-          <p className="text-[11.5px] font-medium" style={{ color: 'var(--accent-hi)' }}>
+          <p className="text-[12px] font-medium" style={{ color: 'var(--accent-hi)' }}>
             {ARTIFACT_VERB[artifact.type] ?? artifact.type}
           </p>
           {/* Read-only stages (PM, designer, tech lead) hand over their whole
@@ -307,7 +310,7 @@ function AgentMessage({
 
           {diff && diff.filesChanged.length > 0 && (
             <p className="mt-2 text-[12px]" style={{ color: 'var(--text-3)' }}>
-              📄 파일 {diff.filesChanged.length}개를 고쳤어요
+              파일 {diff.filesChanged.length}개를 고쳤어요
             </p>
           )}
 
@@ -328,10 +331,10 @@ function AgentMessage({
                   changed?" — so only the file list stays. */}
               {diff.filesChanged.length > 0 && (
                 <>
-                  <p className="text-[11.5px]" style={{ color: 'var(--text-3)' }}>
+                  <p className="text-[12px]" style={{ color: 'var(--text-3)' }}>
                     고친 파일
                   </p>
-                  <ul className="mt-1 space-y-0.5 font-mono text-[11px]" style={{ color: 'var(--text-2)' }}>
+                  <ul className="mt-1 space-y-0.5 font-mono text-[12px]" style={{ color: 'var(--text-2)' }}>
                     {diff.filesChanged.map((f) => (
                       <li key={f} className="truncate" title={f}>
                         · {f}
@@ -366,8 +369,8 @@ function DiffView({ patch }: { patch: string }) {
 
   return (
     <pre
-      className="mt-2.5 max-h-56 overflow-auto p-2.5 text-[11px] leading-snug"
-      style={{ borderRadius: 'var(--r-sm)', background: 'rgba(0,0,0,0.32)' }}
+      className="mt-2 max-h-56 overflow-auto p-2.5 text-[12px] leading-snug"
+      style={{ borderRadius: 'var(--r-sm)', border: '1px solid var(--line)', background: 'var(--bg)' }}
     >
       {shown.map((line, i) => {
         const added = line.startsWith('+') && !line.startsWith('+++');
@@ -388,9 +391,9 @@ function DiffView({ patch }: { patch: string }) {
                       ? 'var(--text-4)'
                       : 'var(--text-3)',
               background: added
-                ? 'rgba(78,201,168,0.07)'
+                ? 'var(--ok-dim)'
                 : removed
-                  ? 'rgba(242,112,127,0.07)'
+                  ? 'var(--danger-dim)'
                   : undefined,
             }}
           >

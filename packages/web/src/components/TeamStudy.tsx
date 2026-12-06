@@ -59,9 +59,9 @@ export function TeamStudy() {
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
       >
-        <div className="min-w-0">
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
           <h2 className="h-title">요즘 흐름 공부</h2>
-          <p className="h-sub">쉴 때 각자 공부한 것 — 걸러서 받아들입니다.</p>
+          <p className="h-sub mt-0">쉴 때 각자 공부한 것 — 걸러서 받아들입니다.</p>
         </div>
         <span className="flex shrink-0 items-center gap-2">
           {cautious > 0 && (
@@ -90,19 +90,19 @@ export function TeamStudy() {
           {trends.map((t, i) => (
             <div
               key={t.role}
-              className="px-5 py-4"
+              className="px-4 py-3"
               style={i > 0 ? { borderTop: '1px solid var(--line)' } : undefined}
             >
               <div className="flex items-baseline gap-2">
                 <h3 className="text-[13.5px] font-semibold" style={{ color: 'var(--text-1)' }}>
                   {roleKo(t.role)}
                 </h3>
-                <span className="nums text-[11.5px]" style={{ color: 'var(--text-4)' }}>
+                <span className="nums text-[12px]" style={{ color: 'var(--text-3)' }}>
                   {dayLabel(t.studiedAt)} 공부함
                 </span>
               </div>
 
-              <ul className="mt-2.5 flex flex-col gap-2.5">
+              <ul className="mt-2 flex flex-col gap-2">
                 {t.notes.map((n, k) => (
                   <li key={k} className="flex items-start gap-2">
                     <span
@@ -111,8 +111,6 @@ export function TeamStudy() {
                         {
                           '--chip-fg': STANCE[n.stance].fg,
                           '--chip-bg': STANCE[n.stance].bg,
-                          padding: '1px 8px',
-                          fontSize: 11.5,
                         } as React.CSSProperties
                       }
                     >

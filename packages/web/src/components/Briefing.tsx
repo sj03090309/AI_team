@@ -40,18 +40,16 @@ import { useRunStore } from '../store/runStore';
  *   it is non-zero. Facts you scan rather than read.
  * - **The whole row is the button.** Clicking asks the assistant about that
  *   item, which is what the repeated buttons did, minus the repetition.
+ *
+ * Terminal restyle (M54): the greeting and the big headline are gone. The panel
+ * is a small header line (`내 차례 N`, with the count per kind in its own
+ * colour) over one-line rows — a text symbol, the title, the folder, the
+ * reason, the buttons. The decisions above (what shows, in which order, what
+ * each button does) are unchanged.
  */
 
 /** When the owner last saw the dashboard. Per-browser, hence localStorage. */
 const LAST_SEEN_KEY = 'aiteam.lastSeenAt';
-
-function greeting(): string {
-  const h = new Date().getHours();
-  if (h < 5) return '늦었네요';
-  if (h < 11) return '좋은 아침이에요';
-  if (h < 18) return '안녕하세요';
-  return '좋은 저녁이에요';
-}
 
 function sinceLabel(since: string | null): string {
   if (!since) return '지금까지';
@@ -70,6 +68,11 @@ type Tone = 'danger' | 'warn' | 'ok';
 interface Row {
   item: BriefingItem;
   label: string;
+  /**
+   * One text character that says the same thing as `label`, so the kind is
+   * never carried by colour alone (✕ 멈춤, ! 봐주세요, ‖ 대기, ↑ 올리면 끝).
+   */
+  symbol: string;
   tone: Tone;
   /**
    * What pressing this row actually does (M45).
@@ -112,12 +115,14 @@ function buildRows(needsYou: BriefingData['needsYou']): Row[] {
     ...needsYou.failed.map((item) => ({
       item,
       label: '멈춤',
+      symbol: '✕',
       tone: 'danger' as const,
       fix: 'retry' as const,
     })),
     ...needsYou.needsReview.map((item) => ({
       item,
       label: '봐주세요',
+      symbol: '!',
       tone: 'warn' as const,
       fix: 'retry' as const,
       alt: 'accept' as const,
@@ -128,16 +133,29 @@ function buildRows(needsYou: BriefingData['needsYou']): Row[] {
     ...needsYou.blocked.map((item) => ({
       item,
       label: '대기',
+      symbol: '‖',
       tone: 'warn' as const,
       fix: null,
     })),
     ...needsYou.readyToMerge.map((item) => ({
       item,
       label: '올리면 끝',
+      symbol: '↑',
       tone: 'ok' as const,
       fix: 'merge' as const,
     })),
   ];
+}
+
+/** How many rows of each kind, in the order the rows themselves come. */
+function countByKind(rows: Row[]): { label: string; symbol: string; tone: Tone; count: number }[] {
+  const out: { label: string; symbol: string; tone: Tone; count: number }[] = [];
+  for (const r of rows) {
+    const hit = out.find((o) => o.label === r.label);
+    if (hit) hit.count += 1;
+    else out.push({ label: r.label, symbol: r.symbol, tone: r.tone, count: 1 });
+  }
+  return out;
 }
 
 /** One line: what state it is in, what it is, where, why — and the fix. */
@@ -154,83 +172,97 @@ function ActionRow({
   busy: boolean;
   done: boolean;
 }) {
-  const { item, label, tone, fix, alt } = row;
+  const { item, label, symbol, tone, fix, alt } = row;
   const reason = reasonForDisplay(item.reason);
 
   return (
-    <div className="brief-row">
-      <div className="flex items-center gap-2.5">
+    <li className="row py-2">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <span
-          className="brief-tag shrink-0"
-          style={{ color: TONE_COLOR[tone], borderColor: TONE_COLOR[tone] }}
+          className="w-4 shrink-0 text-center text-[13px] font-bold"
+          style={{ color: TONE_COLOR[tone] }}
+          title={label}
+          aria-hidden="true"
         >
-          {label}
+          {symbol}
         </span>
-        <span className="min-w-0 flex-1 truncate text-[13.5px]" style={{ color: 'var(--text-1)' }}>
+        <span className="sr-only">{label}</span>
+        <span
+          className="min-w-[8rem] flex-1 truncate text-[13px]"
+          style={{ color: 'var(--text-1)' }}
+          title={item.title}
+        >
           {item.title}
         </span>
-        <span className="hidden shrink-0 text-[11.5px] sm:inline" style={{ color: 'var(--text-4)' }}>
+        <span
+          className="hidden max-w-[10rem] shrink-0 truncate text-[12px] sm:inline"
+          style={{ color: 'var(--text-3)' }}
+          title={item.workspace}
+        >
           {item.workspace}
         </span>
 
         {/* The row is no longer a doorway to a conversation — it carries the
             button that resolves it. A 대기 row gets none, because the thing to
             press belongs to the failure above it. */}
-        {!done && alt && (
-          <button
-            type="button"
-            onClick={onAlt}
-            disabled={busy}
-            className="btn-quiet shrink-0"
-            title="팀장의 지적을 확인했고, 이대로 끝난 걸로 할게요"
-          >
-            {FIX_LABEL[alt]}
-          </button>
-        )}
-        {done ? (
-          <span className="shrink-0 text-[12px]" style={{ color: 'var(--ok)' }}>
-            ✓ 처리했어요
-          </span>
-        ) : fix ? (
-          <button
-            type="button"
-            onClick={onFix}
-            disabled={busy}
-            className="brief-fix shrink-0"
-            style={
-              fix === 'merge'
-                ? { borderColor: 'var(--warn)', color: 'var(--warn)' }
-                : undefined
-            }
-            title={
-              fix === 'merge'
-                ? '확인한 변경 내용을 진짜 프로젝트에 합쳐요'
-                : '멈춘 지점부터 이어서 다시 해요'
-            }
-          >
-            {busy ? '…' : FIX_LABEL[fix]}
-          </button>
-        ) : (
-          <span className="shrink-0 text-[11.5px]" style={{ color: 'var(--text-4)' }}>
-            앞 작업 먼저
-          </span>
-        )}
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          {!done && alt && (
+            <button
+              type="button"
+              onClick={onAlt}
+              disabled={busy}
+              className="btn-quiet shrink-0 px-1 py-1"
+              title="팀장의 지적을 확인했고, 이대로 끝난 걸로 할게요"
+            >
+              {FIX_LABEL[alt]}
+            </button>
+          )}
+          {done ? (
+            <span className="shrink-0 text-[12px]" style={{ color: 'var(--ok)' }}>
+              ✓ 처리했어요
+            </span>
+          ) : fix ? (
+            <button
+              type="button"
+              onClick={onFix}
+              disabled={busy}
+              className="btn-ghost shrink-0 px-2.5 py-1 text-[12.5px]"
+              style={
+                fix === 'merge'
+                  ? { minHeight: 32, borderColor: 'var(--warn)', color: 'var(--warn)' }
+                  : { minHeight: 32 }
+              }
+              title={
+                fix === 'merge'
+                  ? '확인한 변경 내용을 진짜 프로젝트에 합쳐요'
+                  : '멈춘 지점부터 이어서 다시 해요'
+              }
+            >
+              {busy ? '…' : FIX_LABEL[fix]}
+            </button>
+          ) : (
+            <span className="shrink-0 text-[12px]" style={{ color: 'var(--text-3)' }}>
+              앞 작업 먼저
+            </span>
+          )}
+        </div>
       </div>
 
       {/* The reason is the difference between "something failed" and "here is
           what to do about it". */}
       {reason && (
         <p
-          className="mt-1 truncate text-[12px]"
-          // Lands exactly under the title rather than under the tag: tag width
-          // (3.4rem) plus the flex gap (0.625rem). A few pixels off and the
-          // line reads as a separate item instead of as this one's reason.
-          style={{ color: 'var(--text-3)', paddingLeft: 'calc(3.4rem + 0.625rem)' }}
+          className="mt-0.5 truncate pl-6 text-[12px]"
+          // pl-6 is the symbol's w-4 plus the row's gap-x-2, so the line sits
+          // exactly under the title and reads as this item's reason rather
+          // than as a separate one.
+          style={{ color: 'var(--text-3)' }}
+          title={reason}
         >
           {reason}
         </p>
       )}
-    </div>
+    </li>
   );
 }
 
@@ -239,10 +271,8 @@ function Stat({ label, value, tone }: { label: string; value: number; tone?: str
   if (value === 0) return null;
   return (
     <span className="flex items-baseline gap-1.5">
-      <span className="text-[12px]" style={{ color: 'var(--text-3)' }}>
-        {label}
-      </span>
-      <span className="nums text-[13px] font-semibold" style={{ color: tone ?? 'var(--text-1)' }}>
+      <span style={{ color: 'var(--text-3)' }}>{label}</span>
+      <span className="nums font-semibold" style={{ color: tone ?? 'var(--text-1)' }}>
         {value}
       </span>
     </span>
@@ -357,53 +387,83 @@ export function Briefing() {
   // excluded on purpose — see fixAllRetryable.
   const retryable = rows.filter((r) => r.fix === 'retry' && !handled.has(r.item.taskId));
 
-  const headline =
+  // Said in the header only when there is nothing to act on — otherwise the
+  // count already is the headline, and the rows say the rest.
+  const aside =
     rows.length > 0
-      ? `${rows.length}가지만 봐주시면 돼요`
+      ? `${sinceLabel(data.since)} 있었던 일`
       : now.running.length > 0
         ? '지금도 일하고 있어요'
         : `${done.length}개를 끝냈어요`;
 
+  const hasFacts =
+    done.length > 0 ||
+    now.running.length > 0 ||
+    now.waiting > 0 ||
+    grew.newLessons > 0 ||
+    grew.repeatedLessons > 0 ||
+    grew.studiedRoles.length > 0 ||
+    data.suggestions > 0 ||
+    (now.sleeping && now.sleepUntil != null);
+
   return (
-    // The briefing is the assistant talking, so it carries the one mark the
-    // rest of the page does not: faint corner brackets.
-    <section className="panel panel-live hud flex flex-col gap-4 p-5">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-[12.5px]" style={{ color: 'var(--text-3)' }}>
-            {greeting()} · {sinceLabel(data.since)} 있었던 일이에요
-          </p>
-          <h2
-            className="mt-0.5 text-[17px] font-semibold tracking-[-0.01em]"
-            style={{ color: 'var(--text-1)' }}
-          >
-            {headline}
+    <section className="panel flex flex-col" aria-labelledby="briefing-title">
+      <div className="panel-head">
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+          <h2 id="briefing-title" className="h-title">
+            내 차례 <span className="nums">{rows.length}</span>
           </h2>
+          {/* What the number is made of. Symbol and word beside every count, so
+              the colour is a hint and not the message. */}
+          {countByKind(rows).map((k) => (
+            <span key={k.label} className="flex items-baseline gap-1 text-[12px]">
+              <span aria-hidden="true" style={{ color: TONE_COLOR[k.tone] }}>
+                {k.symbol}
+              </span>
+              <span style={{ color: 'var(--text-3)' }}>{k.label}</span>
+              <span className="nums font-bold" style={{ color: TONE_COLOR[k.tone] }}>
+                {k.count}
+              </span>
+            </span>
+          ))}
         </div>
-        <button
-          type="button"
-          className="btn-quiet shrink-0"
-          onClick={() => setDismissed(true)}
-          title="이번에는 접어둘게요"
-        >
-          닫기
-        </button>
+        <div className="flex shrink-0 items-baseline gap-3">
+          <span
+            className={`text-[12px] ${rows.length > 0 ? 'hidden sm:inline' : ''}`}
+            style={{ color: 'var(--text-3)' }}
+          >
+            {aside}
+          </span>
+          <button
+            type="button"
+            className="btn-quiet -my-2 -mr-2 px-2 py-2"
+            onClick={() => setDismissed(true)}
+            title="이번에는 접어둘게요"
+          >
+            닫기
+          </button>
+        </div>
       </div>
 
       {shown.length > 0 && (
-        <div className="flex flex-col gap-1">
-          {shown.map((row) => (
-            <ActionRow
-              key={row.item.taskId}
-              row={row}
-              busy={busyId === row.item.taskId}
-              done={handled.has(row.item.taskId)}
-              onFix={() => void fixOne(row)}
-              onAlt={() => void fixOne(row, row.alt)}
-            />
-          ))}
+        <div className="flex flex-col">
+          <ul className="flex flex-col divide-y divide-[color:var(--line)]">
+            {shown.map((row) => (
+              <ActionRow
+                key={row.item.taskId}
+                row={row}
+                busy={busyId === row.item.taskId}
+                done={handled.has(row.item.taskId)}
+                onFix={() => void fixOne(row)}
+                onAlt={() => void fixOne(row, row.alt)}
+              />
+            ))}
+          </ul>
           {rows.length > shown.length && (
-            <p className="px-2 pt-1 text-[12px]" style={{ color: 'var(--text-4)' }}>
+            <p
+              className="px-4 py-2 text-[12px]"
+              style={{ color: 'var(--text-3)', borderTop: '1px solid var(--line)' }}
+            >
               외 {rows.length - shown.length}개는 아래 할 일 목록에 있어요
             </p>
           )}
@@ -411,45 +471,54 @@ export function Briefing() {
           {/* The one press the owner actually wants on a bad morning. Only
               appears when it would do more than the row buttons already do. */}
           {retryable.length > 1 && (
-            <button
-              type="button"
-              className="btn-primary mt-2 self-start px-3 py-1.5 text-[13px]"
-              style={{ minHeight: 32 }}
-              onClick={() => void fixAllRetryable(retryable)}
-              disabled={busyId !== null}
-            >
-              {busyId !== null ? '맡기는 중…' : `${retryable.length}개 전부 다시 시도`}
-            </button>
+            <div className="px-4 py-2" style={{ borderTop: '1px solid var(--line)' }}>
+              <button
+                type="button"
+                className="btn-primary px-3 py-1.5 text-[13px]"
+                style={{ minHeight: 32 }}
+                onClick={() => void fixAllRetryable(retryable)}
+                disabled={busyId !== null}
+              >
+                {busyId !== null ? '맡기는 중…' : `${retryable.length}개 전부 다시 시도`}
+              </button>
+            </div>
           )}
 
           {fixError && (
-            <p className="px-2 pt-1 text-[12px]" style={{ color: 'var(--danger)' }} role="alert">
+            <p
+              className="break-words px-4 py-2 text-[12.5px]"
+              style={{ color: 'var(--danger)', borderTop: '1px solid var(--line)' }}
+              role="alert"
+            >
               {fixError}
             </p>
           )}
         </div>
       )}
 
-      {/* Facts to glance at, not a sentence to read. The quiet payoff of
-          leaving it running lives here: it finished things, and it got better
-          at its job — both easy to miss when only problems get reported. */}
-      <div
-        className="flex flex-wrap items-baseline gap-x-5 gap-y-2 pt-1"
-        style={{ borderTop: '1px solid var(--line)' }}
-      >
-        <Stat label="끝낸 일" value={done.length} tone="var(--ok)" />
-        <Stat label="진행 중" value={now.running.length} tone="var(--ok)" />
-        <Stat label="대기" value={now.waiting} />
-        <Stat label="새로 배운 것" value={grew.newLessons} />
-        <Stat label="반복해서 틀린 것" value={grew.repeatedLessons} tone="var(--warn)" />
-        <Stat label="공부한 팀원" value={grew.studiedRoles.length} />
-        <Stat label="해볼 만한 제안" value={data.suggestions} />
-        {now.sleeping && now.sleepUntil && (
-          <span className="text-[12.5px]" style={{ color: 'var(--accent-hi)' }}>
-            사용량을 다 써서 {timeKo(now.sleepUntil)}에 일어나요
-          </span>
-        )}
-      </div>
+      {/* Facts to glance at, not a sentence to read — one small line. The quiet
+          payoff of leaving it running lives here: it finished things, and it
+          got better at its job — both easy to miss when only problems get
+          reported. */}
+      {hasFacts && (
+        <div
+          className="flex flex-wrap items-baseline gap-x-4 gap-y-1 px-4 py-2 text-[12px]"
+          style={{ borderTop: '1px solid var(--line)' }}
+        >
+          <Stat label="끝낸 일" value={done.length} tone="var(--ok)" />
+          <Stat label="진행 중" value={now.running.length} tone="var(--ok)" />
+          <Stat label="대기" value={now.waiting} />
+          <Stat label="새로 배운 것" value={grew.newLessons} />
+          <Stat label="반복해서 틀린 것" value={grew.repeatedLessons} tone="var(--warn)" />
+          <Stat label="공부한 팀원" value={grew.studiedRoles.length} />
+          <Stat label="해볼 만한 제안" value={data.suggestions} />
+          {now.sleeping && now.sleepUntil && (
+            <span style={{ color: 'var(--accent-hi)' }}>
+              사용량을 다 써서 {timeKo(now.sleepUntil)}에 일어나요
+            </span>
+          )}
+        </div>
+      )}
     </section>
   );
 }

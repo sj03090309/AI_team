@@ -55,7 +55,7 @@ export function EnginePicker({
       <div
         id="task-engine-status"
         className="mt-3 flex flex-col gap-2 p-3 text-[12px] leading-relaxed"
-        style={{ borderRadius: 'var(--r-md)', background: 'var(--surface-2)' }}
+        style={{ borderRadius: 'var(--r-md)', border: '1px solid var(--line)', background: 'var(--surface-2)' }}
         role="status"
         aria-live="polite"
       >
@@ -75,7 +75,7 @@ export function EnginePicker({
           </p>
         )}
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span style={{ color: 'var(--text-4)' }}>설치·로그인 상태 확인이며 실제 작업 테스트 결과는 아니에요.</span>
+          <span style={{ color: 'var(--text-3)' }}>설치·로그인 상태 확인이며 실제 작업 테스트 결과는 아니에요.</span>
           <button
             type="button"
             className="btn-ghost shrink-0"

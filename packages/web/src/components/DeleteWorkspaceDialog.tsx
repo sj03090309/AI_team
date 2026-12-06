@@ -55,16 +55,12 @@ export function DeleteWorkspaceDialog({
   return (
     <div
       className="anim-backdrop fixed inset-0 z-50 flex items-center justify-center p-4"
-      style={{
-        background: 'rgba(6, 4, 14, 0.72)',
-        backdropFilter: 'blur(8px) saturate(120%)',
-        WebkitBackdropFilter: 'blur(8px) saturate(120%)',
-      }}
+      style={{ background: 'rgba(0, 0, 0, 0.72)' }}
       onClick={onClose}
     >
       <div
-        className="panel anim-dialog w-full max-w-[480px] p-6"
-        style={{ boxShadow: 'var(--elev-3), inset 0 1px 0 rgba(255,255,255,0.07)' }}
+        className="panel anim-dialog max-h-full w-full max-w-[480px] overflow-y-auto p-5"
+        style={{ borderColor: 'var(--line-strong)' }}
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
@@ -72,14 +68,14 @@ export function DeleteWorkspaceDialog({
       >
         <div className="flex items-start gap-3">
           <span
-            className="flex h-9 w-9 shrink-0 items-center justify-center text-[17px]"
-            style={{ borderRadius: 'var(--r-md)', background: 'var(--danger-dim)' }}
+            className="flex h-8 w-8 shrink-0 items-center justify-center text-[16px] font-bold"
+            style={{ borderRadius: 'var(--r-sm)', background: 'var(--danger-dim)', color: 'var(--danger)' }}
             aria-hidden="true"
           >
-            🗑️
+            !
           </span>
           <div className="min-w-0">
-            <h3 id="delete-title" className="text-[15px] font-semibold" style={{ color: 'var(--text-1)' }}>
+            <h3 id="delete-title" className="text-[14px] font-bold" style={{ color: 'var(--text-1)' }}>
               결과물을 삭제할까요?
             </h3>
             <p className="mt-0.5 text-[12.5px]" style={{ color: 'var(--text-3)' }}>
@@ -109,9 +105,9 @@ export function DeleteWorkspaceDialog({
                 className="mt-4 px-3.5 py-2.5 text-[13px]"
                 style={{
                   borderRadius: 'var(--r-md)',
-                  border: '1px solid rgba(242,112,127,0.3)',
+                  border: '1px solid color-mix(in srgb, var(--danger) 35%, transparent)',
                   background: 'var(--danger-dim)',
-                  color: '#ffd9de',
+                  color: 'var(--text-1)',
                 }}
               >
                 삭제할 수 없어요 — {info.blockedReason}
@@ -123,12 +119,12 @@ export function DeleteWorkspaceDialog({
                     className="mt-4 px-3.5 py-3"
                     style={{
                       borderRadius: 'var(--r-md)',
-                      border: '1px solid rgba(224,176,80,0.3)',
+                      border: '1px solid color-mix(in srgb, var(--warn) 35%, transparent)',
                       background: 'var(--warn-dim)',
                     }}
                   >
-                    <p className="text-[13px] font-semibold" style={{ color: 'var(--warn)' }}>
-                      ⚠ 이 폴더를 쓰는 작업 {info.affectedTasks.length}개가 함께 사라집니다
+                    <p className="text-[13px] font-bold" style={{ color: 'var(--warn)' }}>
+                      ! 이 폴더를 쓰는 작업 {info.affectedTasks.length}개가 함께 사라집니다
                     </p>
                     <ul className="mt-1.5 space-y-1 text-[12.5px]" style={{ color: 'var(--text-2)' }}>
                       {info.affectedTasks.map((t) => (
@@ -187,7 +183,7 @@ export function DeleteWorkspaceDialog({
           </p>
         )}
 
-        <div className="mt-6 flex justify-end gap-2.5">
+        <div className="mt-5 flex justify-end gap-2">
           <button type="button" className="btn-ghost" onClick={onClose} disabled={busy}>
             취소
           </button>

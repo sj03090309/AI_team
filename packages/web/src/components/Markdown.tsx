@@ -29,7 +29,7 @@ function inline(text: string, keyBase: string): ReactNode[] {
         <code
           key={key}
           className="rounded px-1 py-px font-mono text-[0.88em]"
-          style={{ background: 'rgba(0,0,0,0.3)', color: 'var(--text-1)' }}
+          style={{ background: 'var(--bg)', border: '1px solid var(--line)', color: 'var(--text-1)' }}
         >
           {part.slice(1, -1)}
         </code>
@@ -51,8 +51,13 @@ export function Markdown({ text }: { text: string }) {
         out.push(
           <pre
             key={key}
-            className="my-1.5 overflow-x-auto p-2 font-mono text-[11.5px] leading-snug"
-            style={{ borderRadius: 'var(--r-sm)', background: 'rgba(0,0,0,0.3)', color: 'var(--text-2)' }}
+            className="my-1.5 overflow-x-auto p-2 font-mono text-[12px] leading-snug"
+            style={{
+              borderRadius: 'var(--r-sm)',
+              background: 'var(--bg)',
+              border: '1px solid var(--line)',
+              color: 'var(--text-2)',
+            }}
           >
             {fence.join('\n')}
           </pre>,
@@ -130,7 +135,7 @@ export function Markdown({ text }: { text: string }) {
   // An unclosed fence still shows what it held.
   if (fence) {
     out.push(
-      <pre key="fence-open" className="my-1.5 overflow-x-auto p-2 font-mono text-[11.5px]">
+      <pre key="fence-open" className="my-1.5 overflow-x-auto p-2 font-mono text-[12px]">
         {(fence as string[]).join('\n')}
       </pre>,
     );

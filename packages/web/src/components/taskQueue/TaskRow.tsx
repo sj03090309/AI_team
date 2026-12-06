@@ -5,10 +5,23 @@ import { dayLabel } from '../../format';
 import { TaskRowActions, type TaskRowHandlers } from './TaskRowActions';
 import { minutesSince, STATUS_LABEL, STATUS_TOKEN, STOPPED, URGENT_PRIORITY } from './taskQueueModel';
 
+/** One-glyph status, TUI style (M54). Always next to the word, never alone. */
+const STATUS_GLYPH: Record<Task['status'], string> = {
+  pending: '·',
+  running: '●',
+  paused: '‖',
+  completed: '✓',
+  'needs-review': '!',
+  failed: '✕',
+  cancelled: '−',
+};
+
 /** One task in the queue: what it is, where it stands, what can be done with it. */
 export function TaskRow({
   task,
   index,
+  selected,
+  onSelect,
   runBriefs,
   now,
   shownRunId,
@@ -29,6 +42,10 @@ export function TaskRow({
 }: {
   task: Task;
   index: number;
+  /** Under the j/k cursor. */
+  selected: boolean;
+  /** Puts the cursor on this row — a click anywhere on it. */
+  onSelect: () => void;
   runBriefs: Record<string, RunBrief>;
   now: number;
   shownRunId: string | null;
@@ -50,10 +67,24 @@ export function TaskRow({
 }) {
   return (
     <div
-      className="group row"
+      id={`task-row-${task.id}`}
+      className={`group row${selected ? ' row-selected' : ''}`}
       style={index > 0 ? { borderTop: '1px solid var(--line)' } : undefined}
+      onClick={onSelect}
+      aria-current={selected ? 'true' : undefined}
     >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        {/* Line number + status glyph: the two columns a TUI list scans by. */}
+        <span className="nums flex w-[46px] shrink-0 items-center gap-2 self-start pt-px text-[12px]">
+          <span style={{ color: 'var(--text-4)' }}>{String(index + 1).padStart(2, '0')}</span>
+          <span
+            aria-hidden="true"
+            className={task.status === 'running' ? 'animate-pulse' : ''}
+            style={{ color: blocked ? 'var(--warn)' : STATUS_TOKEN[task.status].fg, fontWeight: 700 }}
+          >
+            {blocked ? '‖' : STATUS_GLYPH[task.status]}
+          </span>
+        </span>
         {/* The floor on the title's width is what makes a busy row wrap
             its buttons onto a second line instead of squeezing the
             title into a two-word column. */}
@@ -90,7 +121,7 @@ export function TaskRow({
             style={{ color: 'var(--text-3)' }}
             title={`${task.workspacePath} · ${new Date(task.updatedAt).toLocaleString('ko-KR')}`}
           >
-            📁 {task.workspacePath.split('/').pop()}
+            <span style={{ color: 'var(--text-2)' }}>{task.workspacePath.split('/').pop()}</span>
             <span style={{ color: 'var(--text-4)' }}> · {dayLabel(task.updatedAt)}</span>
             {task.status === 'pending' && task.priority >= URGENT_PRIORITY && (
               <span style={{ color: 'var(--accent-hi)' }}> · 먼저</span>
@@ -121,8 +152,8 @@ export function TaskRow({
               style={{ color: 'var(--warn)' }}
               title={runBriefs[task.runId]?.lastPauseReason ?? undefined}
             >
-              <span aria-hidden="true" className="shrink-0">
-                ⚠
+              <span aria-hidden="true" className="shrink-0 font-bold">
+                !
               </span>
               <span className="line-clamp-2">{reasonForDisplay(runBriefs[task.runId]?.lastPauseReason)}</span>
             </div>
@@ -142,7 +173,7 @@ export function TaskRow({
             }
             title="같은 폴더의 앞선 작업이 실패해서 멈춰 있어요. 그 작업을 다시 시도하거나 목록에서 지우면 이어서 진행돼요."
           >
-            ⏸ 앞 작업 때문에 대기
+            ‖ 앞 작업 때문에 대기
           </span>
         )}
 
@@ -155,7 +186,6 @@ export function TaskRow({
             } as React.CSSProperties
           }
         >
-          <span className={`chip-dot ${task.status === 'running' ? 'animate-pulse' : ''}`} />
           {STATUS_LABEL[task.status]}
         </span>
 

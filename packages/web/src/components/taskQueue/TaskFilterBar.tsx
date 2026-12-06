@@ -24,7 +24,7 @@ export function TaskFilterBar({
 }) {
   return (
     <div
-      className="flex flex-wrap items-center gap-2 px-5 py-3"
+      className="flex flex-wrap items-center gap-2 px-4 py-2"
       style={{ borderBottom: '1px solid var(--line)' }}
     >
       {FILTERS.map(([key, label]) => (
@@ -44,6 +44,7 @@ export function TaskFilterBar({
         </button>
       ))}
       <input
+        id="task-search-input"
         className="field ml-auto max-w-[220px] flex-1 py-1.5 text-[13px]"
         style={{ minWidth: 130 }}
         placeholder="내용·폴더로 찾기"

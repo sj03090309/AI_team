@@ -88,7 +88,7 @@ function ProposalCard({
       }}
     >
       <p
-        className="text-[11.5px] font-medium"
+        className="text-[12px] font-medium"
         style={{ color: leavesTheMachine ? 'var(--warn)' : 'var(--text-3)' }}
       >
         {action.kind === 'queue'

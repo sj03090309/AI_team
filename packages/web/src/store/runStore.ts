@@ -120,6 +120,22 @@ interface RunStoreState {
    */
   taskDraft: string | null;
   setTaskDraft: (text: string | null) => void;
+  /**
+   * The folder the owner narrowed the queue to from the folder tree (M54);
+   * null = every folder. A full workspace path, as tasks carry it.
+   */
+  folderFilter: string | null;
+  setFolderFilter: (path: string | null) => void;
+  /** The queue row the keyboard cursor (j/k) is on (M54). */
+  selectedTaskId: string | null;
+  setSelectedTaskId: (id: string | null) => void;
+  /**
+   * A shortcut waiting for its second press (M54): "a" arms 받아들이기 on the
+   * selected row, a second "a" does it. Accepting can open a PR and retrying
+   * spends the usage window, so one stray keystroke must never do either.
+   */
+  armedKey: ArmedKey | null;
+  setArmedKey: (armed: ArmedKey | null) => void;
 
   loadPresets: () => Promise<void>;
   loadTasks: () => Promise<void>;
@@ -137,6 +153,16 @@ interface RunStoreState {
   hydrate: () => Promise<void>;
   applyEvent: (event: WsEvent) => void;
   selectArtifact: (id: string | null) => void;
+}
+
+/** A two-press shortcut halfway done — see RunStoreState.armedKey. */
+export interface ArmedKey {
+  key: string;
+  taskId: string;
+  /** The task's title, so the bar can say what the second press will do it to. */
+  title: string;
+  /** "받아들여요" / "다시 시도해요". */
+  label: string;
 }
 
 /** What the team is actually doing right now. */
@@ -524,6 +550,12 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
 
   taskDraft: null,
   setTaskDraft: (taskDraft: string | null) => set({ taskDraft }),
+  folderFilter: null,
+  setFolderFilter: (folderFilter: string | null) => set({ folderFilter }),
+  selectedTaskId: null,
+  setSelectedTaskId: (selectedTaskId: string | null) => set({ selectedTaskId }),
+  armedKey: null,
+  setArmedKey: (armedKey: ArmedKey | null) => set({ armedKey }),
 
   loadPresets: async () => {
     const presets = await getPresets();
