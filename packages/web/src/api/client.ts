@@ -3,6 +3,7 @@ import type {
   Artifact,
   ArtifactType,
   Forecast,
+  OwnerQuestion,
   PhoneNotifyInfo,
   PhoneNotifySettings,
   PhoneNotifyTestResult,
@@ -573,9 +574,35 @@ export async function getSteerNotes(runId: string): Promise<SteerNote[]> {
   return ((await res.json()) as { notes: SteerNote[] }).notes;
 }
 
-/** POST /api/runs/:id/steer — handed to the next stage that starts. */
+/**
+ * POST /api/runs/:id/steer — goes straight into a Claude stage that is running
+ * (the note comes back already consumed, `consumedLive`), otherwise to the next
+ * stage that starts.
+ */
 export function steerRun(runId: string, text: string): Promise<SteerNote> {
   return postJson<SteerNote>(`/runs/${runId}/steer`, { text }, '끼어들기를 보내지 못했어요');
+}
+
+// --- M59 질문 카드 ---
+
+/** GET /api/questions — what teammates are waiting on the owner for right now, oldest first. */
+export async function getOpenQuestions(): Promise<OwnerQuestion[]> {
+  const res = await fetch(`${API_BASE}/questions`);
+  if (!res.ok) throw new Error(`팀의 질문을 불러오지 못했어요 (HTTP ${res.status})`);
+  return ((await res.json()) as { questions: OwnerQuestion[] }).questions;
+}
+
+/** GET /api/runs/:id/questions — everything a run asked: answered, gone on with the default (가정), or withdrawn. */
+export async function getRunQuestions(runId: string): Promise<OwnerQuestion[]> {
+  const res = await fetch(`${API_BASE}/runs/${runId}/questions`);
+  if (res.status === 404) return [];
+  if (!res.ok) throw new Error(`팀이 물어본 것을 불러오지 못했어요 (HTTP ${res.status})`);
+  return ((await res.json()) as { questions: OwnerQuestion[] }).questions;
+}
+
+/** POST /api/questions/:id/answer — 409 (with the reason in plain Korean) once the teammate stopped waiting. */
+export function answerQuestion(questionId: string, answer: string): Promise<{ question: OwnerQuestion }> {
+  return postJson(`/questions/${questionId}/answer`, { answer }, '답을 보내지 못했어요');
 }
 
 /** GET /api/forecast */

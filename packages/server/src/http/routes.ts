@@ -4,6 +4,7 @@ import { registerBacklogRoutes } from './routes/backlog.js';
 import { registerForecastRoutes } from './routes/forecast.js';
 import { registerPhoneNotifyRoutes } from './routes/phone-notify.js';
 import { registerPlanApprovalRoutes } from './routes/plan-approval.js';
+import { registerQuestionRoutes } from './routes/questions.js';
 import { registerReviewCommentRoutes } from './routes/review-comments.js';
 import { registerRunRoutes } from './routes/runs.js';
 import { registerScheduleRoutes } from './routes/schedules.js';
@@ -41,4 +42,5 @@ export function registerHttpRoutes(app: FastifyInstance): void {
   registerPhoneNotifyRoutes(app);
   registerScheduleRoutes(app);
   registerWorkspaceSettingsRoutes(app);
+  registerQuestionRoutes(app);
 }

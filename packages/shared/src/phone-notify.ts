@@ -10,7 +10,7 @@ import { z } from 'zod';
  */
 
 /** The moments the owner can be told about, in the order the panel lists them. */
-export const PHONE_NOTIFY_EVENTS = ['done', 'needs-review', 'failed', 'plan-approval', 'auth-problem'] as const;
+export const PHONE_NOTIFY_EVENTS = ['done', 'needs-review', 'failed', 'plan-approval', 'question', 'auth-problem'] as const;
 export type PhoneNotifyEvent = (typeof PHONE_NOTIFY_EVENTS)[number];
 
 export const PHONE_NOTIFY_EVENT_LABELS: Record<PhoneNotifyEvent, string> = {
@@ -18,6 +18,7 @@ export const PHONE_NOTIFY_EVENT_LABELS: Record<PhoneNotifyEvent, string> = {
   'needs-review': '팀장이 수정을 요구했을 때',
   failed: '일이 실패했을 때',
   'plan-approval': '계획 승인이 필요할 때',
+  question: '팀이 질문했을 때',
   'auth-problem': '로그인이 풀렸을 때',
 };
 

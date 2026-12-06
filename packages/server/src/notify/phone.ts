@@ -24,6 +24,8 @@ const STYLE: Record<PhoneNotifyEvent, { priority: number; tags: string[] }> = {
   'needs-review': { priority: 3, tags: ['eyes'] },
   failed: { priority: 4, tags: ['x'] },
   'plan-approval': { priority: 4, tags: ['memo'] },
+  // M59: a teammate waits a few minutes for the answer — loud enough to be seen in time.
+  question: { priority: 4, tags: ['question'] },
   'auth-problem': { priority: 5, tags: ['key'] },
 };
 

@@ -21,6 +21,7 @@ function useStaffView() {
   const tasks = useRunStore((s) => s.tasks);
   const runBriefs = useRunStore((s) => s.runBriefs);
   const quota = useRunStore((s) => s.quota);
+  const questions = useRunStore((s) => s.questions);
   const latestByRun = useStaffFeed((s) => s.latestByRun);
   const now = useNow(30_000);
 
@@ -29,8 +30,8 @@ function useStaffView() {
   }, [tasks, latestByRun, now]);
 
   return useMemo(
-    () => buildStaffView({ tasks, runBriefs, latestByRun, quota, now }),
-    [tasks, runBriefs, latestByRun, quota, now],
+    () => buildStaffView({ tasks, runBriefs, latestByRun, quota, now, questions }),
+    [tasks, runBriefs, latestByRun, quota, now, questions],
   );
 }
 

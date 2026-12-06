@@ -1,12 +1,32 @@
 import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
-import { query, type Options, type SDKMessage } from '@anthropic-ai/claude-agent-sdk';
+import {
+  query,
+  type McpServerConfig,
+  type Options,
+  type SDKMessage,
+  type SDKUserMessage,
+} from '@anthropic-ai/claude-agent-sdk';
 import { isCancelled, registerSession, unregisterSession } from './cancellation.js';
-import { DEFAULT_TASK_ENGINE, type TaskEngine } from '@aiteam/shared';
+import { DEFAULT_TASK_ENGINE, type SteerNote, type TaskEngine, type WsEvent } from '@aiteam/shared';
 import { looksLikeSecretPath } from '../security/secret-paths.js';
 import { recordActivity, recordToolUse, type ActivityContext } from './activity.js';
+import {
+  ASK_MAX_PER_STAGE,
+  ASK_SERVER_NAME,
+  ASK_TOOL_ID,
+  askOwnerEnabled,
+  askOwnerServer,
+  askWaitMs,
+  createAskSession,
+  waitLabel,
+  type AskOutcome,
+  type AskSession,
+} from './ask-owner.js';
 import { claudeCodeStatus } from './login-status.js';
+import { deliverSteerNow, liveSteerDeliverer, openLiveSteer, StageInput } from './stage-input.js';
+import { startStageTimer } from './stage-timer.js';
 
 export type PermissionMode = Options['permissionMode'];
 
@@ -50,6 +70,12 @@ export interface RunAgentStageParams {
    * a real implementation stage is allowed.
    */
   timeoutMs?: number;
+  /**
+   * The run's event sink (M59). A Claude stage that is part of a run (`role`
+   * set) announces a note it took mid-stage (`steer-consumed`) and the
+   * questions it asks the owner (`question-asked` / `question-resolved`).
+   */
+  onEvent?: (event: WsEvent) => void;
 }
 
 export interface StageUsage {
@@ -291,8 +317,12 @@ function isInsideWorkspace(root: string, p: string): boolean {
  * command that would write outside it — while never blocking on a prompt, so
  * an overnight run can't stall waiting for a human.
  */
-function buildToolGuard(cwd: string) {
+function buildToolGuard(cwd: string, extraTools: readonly string[] = []) {
   return async (toolName: string, input: Record<string, unknown>) => {
+    // Our own in-process tools (M59: ask_owner) — they touch no file and run no command.
+    if (extraTools.includes(toolName)) {
+      return { behavior: 'allow' as const, updatedInput: input };
+    }
     if (!ALLOWED_TOOLS.includes(toolName)) {
       return { behavior: 'deny' as const, message: `${toolName} is not available in unattended runs` };
     }
@@ -335,10 +365,37 @@ const DISALLOWED_TOOLS = [
  * first — but MCP tools aren't available in these sessions, and a real run
  * burned its entire turn budget retrying them. Say so up front.
  */
-const UNATTENDED_NOTE = [
-  '## Run environment',
+const UNATTENDED_HEAD = [
   '- Unattended run: nobody can answer questions. Never ask for confirmation — decide and proceed.',
   '- MCP servers (including ContextOS) are NOT available. Ignore any instruction to use them.',
+];
+
+/**
+ * M59: the head for a stage that can reach the owner — a Claude stage that is
+ * part of a run. It may ask through ask_owner (never in plain text, which
+ * nobody reads mid-run), and notes the owner sends arrive as user messages.
+ * Only a genuinely open, result-changing decision is worth a question.
+ */
+function attendedHead(askWait: number | null): string[] {
+  const lines: string[] = [];
+  if (askWait === null) {
+    lines.push(UNATTENDED_HEAD[0]);
+  } else {
+    lines.push(
+      '- Mostly unattended: the owner may be away and never reads text questions mid-run. Never ask for confirmation in your replies.',
+      `- For a genuinely ambiguous decision that would substantially change the result (one the task, plan and code do not settle), call the \`ask_owner\` tool with a question, short options and your default answer. It waits up to ${waitLabel(askWait)}; with no answer you proceed with your default and list it in your final report as "- [가정] ...". At most ${ASK_MAX_PER_STAGE} per stage. Everything else: decide yourself and note the decision in your report.`,
+    );
+  }
+  lines.push(
+    '- The owner may send you a note while you work; it arrives as a new user message. Apply it to the work in progress.',
+    askWait === null
+      ? UNATTENDED_HEAD[1]
+      : '- Apart from ask_owner, MCP servers (including ContextOS) are NOT available. Ignore any instruction to use them.',
+  );
+  return lines;
+}
+
+const RUN_ENVIRONMENT_RULES = [
   '- Explore with Read / Glob / Grep only, and keep exploration short — the turn budget is small.',
   '- Every path you touch must stay inside the current working directory. Prefer relative paths.',
   '- Bash: ONE simple command per call — no pipes, no &&/;, no redirection (>), no $VAR, no `-c`/`-e` inline code. Denied commands will not work on retry; use Read/Write/Edit tools for file content instead.',
@@ -348,7 +405,19 @@ const UNATTENDED_NOTE = [
   // every stage. Only the prose the human reads must be Korean — code,
   // identifiers, and file contents stay in whatever the codebase uses.
   '- 한국어로 답하세요. 진행 상황·설명·요약·보고 등 사람이 읽는 모든 문장은 한국어로 작성합니다. (코드·식별자·파일 내용은 예외)',
-].join('\n');
+];
+
+/**
+ * The run-environment section of a stage's system prompt. Without options it
+ * is the plain unattended note (side calls: assistant, study, scout). A stage
+ * that is part of a run takes notes mid-stage (`liveNotes`) and, unless
+ * AITEAM_ASK_OWNER=0, can ask the owner (`askWait` = how long a question
+ * waits). Exported for tests.
+ */
+export function runEnvironmentNote(opts: { liveNotes?: boolean; askWait?: number | null } = {}): string {
+  const head = opts.liveNotes ? attendedHead(opts.askWait ?? null) : UNATTENDED_HEAD;
+  return ['## Run environment', ...head, ...RUN_ENVIRONMENT_RULES].join('\n');
+}
 
 const AUTH_ERROR_CODES = new Set(['authentication_failed', 'oauth_org_not_allowed']);
 
@@ -380,6 +449,98 @@ function fakeActivity(params: RunAgentStageParams): void {
 
 function activityContextOf(params: RunAgentStageParams): ActivityContext {
   return { runId: params.runId, stage: params.stage, role: params.role, cwd: params.cwd };
+}
+
+/** A Claude stage that belongs to a run: it can take notes mid-stage and ask the owner (M59). */
+function isLiveStage(params: RunAgentStageParams): boolean {
+  return (params.engine ?? DEFAULT_TASK_ENGINE) === 'claude' && params.role !== undefined;
+}
+
+/** "[ask] 답: B안" — what a fake stage reports about the question it asked. */
+function fakeAskLine(outcome: AskOutcome): string {
+  switch (outcome.kind) {
+    case 'answered':
+      return `[ask] 답: ${outcome.answer}`;
+    case 'assumed':
+      return `- [가정] ${outcome.question.question} → ${outcome.answer}`;
+    case 'cancelled':
+      return '[ask] 질문을 거뒀어요';
+    case 'refused':
+      return `[ask] 묻지 못했어요 (${outcome.reason})`;
+  }
+}
+
+/**
+ * M59 in the fake engine: the window in which a fake Claude stage "works" is
+ * the same window a real one would take notes and ask in, so the routes, the
+ * events and the pipeline can be checked end to end without tokens.
+ *
+ * - Notes sent while the stage runs go in live (consumed by this stage, live),
+ *   and show up in its report as `[live] ...` lines (and in the prompt log).
+ * - AITEAM_TEST_ASK_STAGE=<stage> makes that stage ask one question through
+ *   the real ask_owner flow (DB, events, phone, wait, default) before working.
+ *
+ * Returns the extra report lines. Non-live stages just wait out the delay.
+ */
+async function fakeLiveWindow(params: RunAgentStageParams): Promise<string[]> {
+  if (!isLiveStage(params)) {
+    await fakeDelay();
+    return [];
+  }
+  const { runId, stage } = params;
+  const lines: string[] = [];
+  const input = new StageInput();
+  const deliver = liveSteerDeliverer({
+    runId,
+    stage,
+    input,
+    emit: params.onEvent,
+    onNotes: (notes: SteerNote[]) => {
+      for (const note of notes) lines.push(`[live] ${note.text}`);
+      if (process.env.AITEAM_TEST_PROMPT_LOG) {
+        appendFileSync(
+          process.env.AITEAM_TEST_PROMPT_LOG,
+          `=== ${stage} (live)\n${notes.map((n) => n.text).join('\n')}\n`,
+        );
+      }
+    },
+  });
+  const closeLive = openLiveSteer(runId, deliver);
+  const ask = askOwnerEnabled() ? createAskSession({ runId, stage, role: params.role!, emit: params.onEvent }) : null;
+  try {
+    deliver();
+    if (ask && process.env.AITEAM_TEST_ASK_STAGE === stage && !isCancelled(runId)) {
+      // A cancel while it waits withdraws the question, as it would on a real session.
+      registerSession(runId, async () => {
+        input.close();
+        ask.dispose();
+      });
+      try {
+        const outcome = await ask.ask({
+          question: '[fake] 목록은 최신순과 이름순 중 어느 쪽으로 정렬할까요?',
+          options: ['최신순', '이름순'],
+          defaultAnswer: '최신순',
+          why: '첫 화면에 무엇이 먼저 보일지가 달라져요',
+        });
+        lines.push(fakeAskLine(outcome));
+      } finally {
+        unregisterSession(runId);
+      }
+    }
+    await fakeDelay();
+  } finally {
+    closeLive();
+    input.close();
+    ask?.dispose();
+  }
+  return lines;
+}
+
+/** The fake result with what happened during its live window appended. */
+function withLiveLines(result: RunAgentStageResult, lines: string[]): RunAgentStageResult {
+  if (lines.length === 0 || result.cancelled || result.isError) return result;
+  const extra = lines.join('\n');
+  return { ...result, text: `${result.text}\n\n${extra}`, report: `${result.report}\n\n${extra}` };
 }
 
 function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
@@ -721,8 +882,8 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
   // zero token spend. Guarded by an env var so it is impossible to trigger
   // outside a test run.
   if (process.env.AITEAM_TEST_FAKE_ENGINE === '1') {
-    await fakeDelay();
-    return fakeRunAgentStage(params);
+    const liveLines = await fakeLiveWindow(params);
+    return withLiveLines(fakeRunAgentStage(params), liveLines);
   }
 
   if ((params.engine ?? DEFAULT_TASK_ENGINE) === 'codex') {
@@ -731,6 +892,61 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
     return runCodexStage(params);
   }
 
+  return runClaudeStage(params);
+}
+
+/** The part of the SDK's Query this file uses — a scripted stand-in replaces it in tests. */
+export interface ClaudeQueryLike extends AsyncIterable<SDKMessage> {
+  interrupt(): Promise<unknown>;
+}
+
+/** What runClaudeStage needs from the outside world. Swapped out in tests, so no token is spent. */
+export interface ClaudeStageDeps {
+  query: (args: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => ClaudeQueryLike;
+  loginStatus: () => Promise<{ ready: boolean; reason: string | null }>;
+  /** Builds the ask_owner MCP server for a stage. A test grabs the session here to play the model's tool call. */
+  askServer?: (session: AskSession, waitMs: number) => McpServerConfig;
+}
+
+const SDK_DEPS: ClaudeStageDeps = {
+  query: (args) => query(args),
+  loginStatus: () => claudeCodeStatus(true),
+  askServer: askOwnerServer,
+};
+
+const ZERO_USAGE: StageUsage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+
+/**
+ * `usage` on a result is per turn in streaming-input mode (M59), so a stage
+ * that took a note as a turn of its own adds them up. One turn — the usual
+ * case — is exactly that turn's usage, as before.
+ */
+function sumUsage(results: readonly SDKResultMsg[]): StageUsage {
+  return results.reduce<StageUsage>(
+    (acc, r) => ({
+      inputTokens: acc.inputTokens + (r.usage.input_tokens ?? 0),
+      outputTokens: acc.outputTokens + (r.usage.output_tokens ?? 0),
+      cacheReadTokens: acc.cacheReadTokens + (r.usage.cache_read_input_tokens ?? 0),
+      cacheWriteTokens: acc.cacheWriteTokens + (r.usage.cache_creation_input_tokens ?? 0),
+    }),
+    ZERO_USAGE,
+  );
+}
+
+/**
+ * The Claude path of runAgentStage.
+ *
+ * M59: the prompt goes in as a stream (StageInput) rather than one string, so
+ * the session stays reachable while it works — a note the owner sends is one
+ * more user message in it, and a stage that is part of a run gets the
+ * ask_owner tool. Everything else is as before: the Fable tripwire, the cancel
+ * registry, the stage time limit (held while a question waits), the overage
+ * interrupt, and how auth/rate-limit/transient failures are told apart.
+ */
+export async function runClaudeStage(
+  params: RunAgentStageParams,
+  deps: ClaudeStageDeps = SDK_DEPS,
+): Promise<RunAgentStageResult> {
   const { stage, systemPrompt, promptText, modelId, cwd, maxTurns, permissionMode, runId } = params;
 
   // Last tripwire on the only Claude call site in the codebase. The router
@@ -760,7 +976,7 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
     };
   }
 
-  const availability = await claudeCodeStatus(true);
+  const availability = await deps.loginStatus();
   if (!availability.ready) {
     return {
       text: '', report: '', usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 },
@@ -777,8 +993,43 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
   /** Set once we interrupt a session to stop it from spending overage credits. */
   let overageInterrupted = false;
 
-  const q = query({
-    prompt: promptText,
+  // M59: the session's input. The stage prompt is its first message; owner
+  // notes follow while it works. Closed as soon as a turn ends with nothing
+  // more queued (see the result handling below) — until then the session
+  // waits for more input instead of ending.
+  const input = new StageInput();
+  input.push(promptText);
+  // A stage that belongs to a run (`role` set) can be talked to; side calls
+  // (assistant, study, scout) stay one-shot and unattended.
+  const live = params.role !== undefined;
+
+  const timeoutMs = params.timeoutMs ?? stageTimeoutMs();
+  let timedOut = false;
+  let session: ClaudeQueryLike | undefined;
+  const timer = startStageTimer(timeoutMs, () => {
+    timedOut = true;
+    console.warn(`[engine] "${stage}" 단계가 ${Math.round(timeoutMs / 60_000)}분 넘게 끝나지 않아 멈춥니다`);
+    input.close();
+    void session?.interrupt().catch(() => {});
+  });
+
+  const askWait = askWaitMs();
+  const ask =
+    live && askOwnerEnabled()
+      ? createAskSession({
+          runId,
+          stage,
+          role: params.role!,
+          emit: params.onEvent,
+          waitMs: askWait,
+          // Waiting for a person is not the stall the time limit is for.
+          onWaitStart: () => timer.hold(),
+          onWaitEnd: () => timer.resume(),
+        })
+      : null;
+
+  const q = deps.query({
+    prompt: input,
     options: {
       model: modelId,
       cwd,
@@ -787,7 +1038,7 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
       // NOTE: deliberately no `allowedTools` — see buildToolGuard(). Deny
       // rules stay, since they win over everything as a final backstop.
       disallowedTools: DISALLOWED_TOOLS,
-      systemPrompt: `${systemPrompt}\n\n${UNATTENDED_NOTE}`,
+      systemPrompt: `${systemPrompt}\n\n${runEnvironmentNote({ liveNotes: live, askWait: ask ? askWait : null })}`,
       // Load NO filesystem settings: the operator's global CLAUDE.md leaked
       // into stages (its ContextOS-first rule burned a planner's entire turn
       // budget retrying unavailable MCP tools) and it costs input tokens on
@@ -795,11 +1046,12 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
       // systemPrompt + promptText.
       settingSources: [],
       title: stage,
-      canUseTool: buildToolGuard(cwd),
+      // Our own in-process server is the only MCP a stage ever gets.
+      ...(ask ? { mcpServers: { [ASK_SERVER_NAME]: (deps.askServer ?? askOwnerServer)(ask, askWait) } } : {}),
+      canUseTool: buildToolGuard(cwd, ask ? [ASK_TOOL_ID] : []),
     },
   });
-
-  let resultMessage: SDKResultMsg | undefined;
+  session = q;
 
   // From here until this function returns, an external POST
   // /api/tasks/:id/cancel can interrupt this exact session (see
@@ -809,20 +1061,26 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
   // own try/catch here, and nesting a second one around ~150 lines just to
   // get automatic cleanup risked a worse mistake than three explicit calls.
   registerSession(runId, async () => {
+    // Nothing more goes in, and a question it waits on is withdrawn so the
+    // tool call returns at once instead of holding the interrupt up.
+    input.close();
+    ask?.dispose();
     await q.interrupt();
   });
 
-  const timeoutMs = params.timeoutMs ?? stageTimeoutMs();
-  let timedOut = false;
-  const timeoutTimer = setTimeout(() => {
-    timedOut = true;
-    console.warn(`[engine] "${stage}" 단계가 ${Math.round(timeoutMs / 60_000)}분 넘게 끝나지 않아 멈춥니다`);
-    void q.interrupt().catch(() => {});
-  }, timeoutMs);
-  timeoutTimer.unref?.();
-  /** Every exit below goes through here, so the timer never outlives the stage. */
+  // Owner notes go straight into this session while it runs. Anything that
+  // arrived after the prompt was built goes in right away.
+  const closeLive = live
+    ? openLiveSteer(runId, liveSteerDeliverer({ runId, stage, input, emit: params.onEvent }))
+    : () => {};
+  if (live) deliverSteerNow(runId);
+
+  /** Every exit below goes through here, so neither the timer nor the live channel outlives the stage. */
   const finish = (r: RunAgentStageResult): RunAgentStageResult => {
-    clearTimeout(timeoutTimer);
+    timer.clear();
+    closeLive();
+    input.close();
+    ask?.dispose();
     if (!timedOut || r.cancelled) return r;
     return {
       ...r,
@@ -834,8 +1092,21 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
     };
   };
 
+  /** One per turn; a stage that took a note as a turn of its own has more than one. */
+  const results: SDKResultMsg[] = [];
+
   try {
     for await (const message of q) {
+      // M59: once the session is about to go onto overage credits (the guard
+      // below interrupts it), nothing more goes in — a queued note must not
+      // start another turn on credits.
+      if (
+        message.type === 'rate_limit_event' &&
+        (message.rate_limit_info as { isUsingOverage?: boolean }).isUsingOverage === true
+      ) {
+        input.close();
+        closeLive();
+      }
       if (message.type === 'assistant') {
         if (message.error) {
           errorDetail = errorDetail ?? `assistant error: ${message.error}`;
@@ -886,7 +1157,16 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
       }
 
       if (message.type === 'result') {
-        resultMessage = message;
+        results.push(message);
+        // M59: in streaming-input mode the session waits for more input after
+        // every turn. A turn that ends with nothing more queued ends the
+        // stage: close the input and the SDK lets the session finish. A note
+        // that slipped in just before still gets its own turn (and result);
+        // a note after this waits for the next stage.
+        if (!((message.queued_turn_count ?? 0) > 0)) {
+          input.close();
+          closeLive();
+        }
       }
     }
   } catch (err) {
@@ -913,8 +1193,9 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
 
     return finish({
       ...assembleStageText(textParts, null),
-      usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 },
-      totalCostUsd: 0,
+      // Turns that finished before the throw still spent what they spent.
+      usage: sumUsage(results),
+      totalCostUsd: results.at(-1)?.total_cost_usd ?? 0,
       rateLimit: isRate ? (rateLimit ?? { status: 'rejected', resetsAt: null }) : rateLimit,
       authError: authError || isAuth,
       isError: true,
@@ -925,6 +1206,8 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
     });
   }
 
+  // The last turn's result decides how the stage ended; earlier ones only add usage.
+  const resultMessage = results.at(-1);
   if (!resultMessage) {
     const cancelled = isCancelled(runId);
     unregisterSession(runId);
@@ -972,12 +1255,8 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
 
   return finish({
     ...assembleStageText(textParts, finalResult),
-    usage: {
-      inputTokens: resultMessage.usage.input_tokens,
-      outputTokens: resultMessage.usage.output_tokens,
-      cacheReadTokens: resultMessage.usage.cache_read_input_tokens,
-      cacheWriteTokens: resultMessage.usage.cache_creation_input_tokens,
-    },
+    usage: sumUsage(results),
+    // Cumulative across turns already — the latest result carries the running total.
     totalCostUsd: resultMessage.total_cost_usd,
     rateLimit,
     authError,

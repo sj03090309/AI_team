@@ -21,6 +21,8 @@ export function folderNameOf(path: string): string {
 /** One line for what the owner has to do, by the kind classifyAll gave the row. */
 export function mineReason(kind: RowKind): string {
   switch (kind) {
+    case 'question':
+      return '팀의 질문에 답해 주세요';
     case 'plan':
       return '계획을 확인해 주세요';
     case 'review':

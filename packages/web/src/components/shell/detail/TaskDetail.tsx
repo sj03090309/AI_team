@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { reasonForDisplay, type Task } from '@aiteam/shared';
-import { getArtifacts, getRun, getRunCaptures, getStages } from '../../../api/client';
+import { getArtifacts, getRun, getRunCaptures, getRunQuestions, getStages } from '../../../api/client';
 import { useJourneyStore } from '../../../store/journeyStore';
 import { useRunStore } from '../../../store/runStore';
 import { openPage } from '../../../store/shellStore';
@@ -16,6 +16,7 @@ import { CodeTab } from './CodeTab';
 import { DetailTabs, panelId, tabId } from './DetailTabs';
 import { PlanTab } from './PlanTab';
 import { ProgressTab } from './ProgressTab';
+import { QuestionCard, RunQuestions } from './QuestionCard';
 import { ReplyBar } from './ReplyBar';
 import { StageStrip } from './StageStrip';
 import { TaskHeader } from './TaskHeader';
@@ -131,6 +132,13 @@ function Loaded({ task }: { task: Task }) {
   const [stages, reloadStages] = useLoad(runId ? () => getStages(runId) : null, runId ?? '', tick);
   const [artifacts, reloadArtifacts] = useLoad(runId ? () => getArtifacts(runId) : null, runId ?? '', tick);
   const [captures] = useLoad(runId ? () => getRunCaptures(runId) : null, runId ?? '', tick);
+  // M59: what the team asked in this run (the 가정 list), and what it is waiting on right now.
+  const [askedSoFar] = useLoad(runId ? () => getRunQuestions(runId) : null, runId ?? '', tick);
+  const allOpenQuestions = useRunStore((s) => s.questions);
+  const openQuestions = useMemo(
+    () => (runId ? allOpenQuestions.filter((q) => q.runId === runId) : []),
+    [allOpenQuestions, runId],
+  );
 
   const runData = run.status === 'ready' ? run.data : undefined;
   const pr = prOf(brief, runData);
@@ -201,6 +209,10 @@ function Loaded({ task }: { task: Task }) {
             </p>
           )}
 
+          {openQuestions.map((q) => (
+            <QuestionCard key={q.id} question={q} />
+          ))}
+
           {banner && (
             <AttentionCard
               kind={banner}
@@ -241,7 +253,12 @@ function Loaded({ task }: { task: Task }) {
                   />
                 )}
                 {t === 'chat' && <RunConversation runId={runId} artifacts={artifacts} reload={reloadArtifacts} />}
-                {t === 'code' && <CodeTab task={task} artifacts={artifacts} reload={reloadArtifacts} files={files} />}
+                {t === 'code' && (
+                  <div className="flex flex-col gap-4">
+                    <RunQuestions load={askedSoFar} />
+                    <CodeTab task={task} artifacts={artifacts} reload={reloadArtifacts} files={files} />
+                  </div>
+                )}
                 {t === 'captures' && runId && <CaptureGrid runId={runId} slots={slots} />}
               </div>
             ) : null,

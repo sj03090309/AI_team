@@ -70,6 +70,8 @@ const GET_ENDPOINTS: Array<{ shape: string; urls: string[] }> = [
   { shape: '/tasks/${taskId}/delete-info', urls: [`/api/tasks/${TASK}/delete-info`] },
   { shape: '/runs/${runId}/activity?limit=${limit}', urls: [`/api/runs/${RUN}/activity?limit=200`] },
   { shape: '/runs/${runId}/steer', urls: [`/api/runs/${RUN}/steer`] },
+  { shape: '/questions', urls: ['/api/questions'] },
+  { shape: '/runs/${runId}/questions', urls: [`/api/runs/${RUN}/questions`] },
   { shape: '/forecast', urls: ['/api/forecast'] },
   { shape: '/runs/${runId}/stages', urls: [`/api/runs/${RUN}/stages`, `/api/runs/${IDS.failedRun}/stages`] },
   { shape: '/phone-notify', urls: ['/api/phone-notify'] },

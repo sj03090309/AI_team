@@ -1,9 +1,10 @@
 import { create } from 'zustand';
 import { friendlyError } from '../format';
-import type { Artifact, QuotaState, Run, RunStatus, Task, WsEvent } from '@aiteam/shared';
+import type { Artifact, OwnerQuestion, QuotaState, Run, RunStatus, Task, WsEvent } from '@aiteam/shared';
 import {
   askAssistant,
   getArtifacts,
+  getOpenQuestions,
   getPresets,
   getQuota,
   getRun,
@@ -83,6 +84,15 @@ interface RunStoreState {
   blockedTaskIds: Set<string>;
   /** Each task's run as the queue needs it — PR and stop reason — keyed by runId (M47). */
   runBriefs: Record<string, RunBrief>;
+  /**
+   * M59 질문 카드: questions a teammate is waiting on the owner for right now,
+   * across every run, oldest first. Loaded on hydrate, then kept by the
+   * question-asked / question-resolved events.
+   */
+  questions: OwnerQuestion[];
+  loadQuestions: () => Promise<void>;
+  /** Drops a question the moment it is settled (an answer went through), ahead of its event. */
+  dropQuestion: (id: string) => void;
   /**
    * The owner's own conversation with the assistant (M19). Kept in the store
    * so it merges into the team chat chronologically — one surface where the
@@ -465,6 +475,7 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
   backlogTick: 0,
   blockedTaskIds: new Set(),
   runBriefs: {},
+  questions: [],
   askLog: loadAskLog(),
   askDraft: null,
 
@@ -544,6 +555,14 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
     set(quotaPatch(await getQuota()));
   },
 
+  loadQuestions: async () => {
+    set({ questions: await getOpenQuestions() });
+  },
+
+  dropQuestion: (id: string) => {
+    if (get().questions.some((q) => q.id === id)) set({ questions: get().questions.filter((q) => q.id !== id) });
+  },
+
   viewedRunId: null,
 
   viewRun: async (runId: string) => {
@@ -595,6 +614,11 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
         hydrated: true,
       });
       firstBatchDone = true;
+      // Apart from the batch above: a server from before M59 has no questions
+      // route, and that must not take the whole dashboard down with it.
+      get()
+        .loadQuestions()
+        .catch(() => {});
 
     // Restore the most relevant run so a refresh doesn't look like a reset.
     // Priority: a run in progress > a napping one > the most recently touched
@@ -700,6 +724,9 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
       }
     } else if (event.type === 'auth-error') {
       notify('로그인이 풀렸어요', '다시 열쇠를 발급받아야 이어서 할 수 있어요');
+    } else if (event.type === 'question-asked') {
+      const task = get().tasks.find((t) => t.runId === event.question.runId);
+      notify(task?.title || task?.prompt.slice(0, 30) || '나의 AI 개발팀', `팀이 질문했어요 — ${event.question.question}`);
     }
 
     switch (event.type) {
@@ -880,6 +907,22 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
 
       case 'steer-consumed': {
         useJourneyStore.getState().markSteerConsumed(event);
+        break;
+      }
+
+      // M59 질문 카드: a teammate asked, or the question was settled (answered,
+      // gone on with the default, withdrawn). The open list is what 내 차례 and
+      // the card read; the bump makes an open task refetch its record.
+      case 'question-asked': {
+        const rest = get().questions.filter((q) => q.id !== event.question.id);
+        set({ questions: [...rest, event.question] });
+        useJourneyStore.getState().bump();
+        break;
+      }
+
+      case 'question-resolved': {
+        get().dropQuestion(event.question.id);
+        useJourneyStore.getState().bump();
         break;
       }
 

@@ -12,6 +12,7 @@ export type GroupKey = 'mine' | 'run' | 'wait' | 'done';
 
 /** What a row is, finer than its group: decides the glyph, the words and the order. */
 export type RowKind =
+  | 'question'
   | 'failed'
   | 'plan'
   | 'review'
@@ -40,6 +41,8 @@ export interface QueueContext {
   blockedIds: ReadonlySet<string>;
   /** Stage n/m per runId — only when the server could say (see stageProgress). */
   progress?: Record<string, StageProgress>;
+  /** M59: runs whose teammate is waiting on the owner's answer to a question right now. */
+  askingRunIds?: ReadonlySet<string>;
 }
 
 export interface QueueRow {
@@ -119,8 +122,13 @@ function groupOf(task: Task, needsMerge: boolean): GroupKey {
   }
 }
 
-/** Order inside a group: 내 차례 by how hard it blocks, 대기 by how it will start. */
+/**
+ * Order inside a group: 내 차례 by how hard it blocks, 대기 by how it will start.
+ * A question goes first: it is the only one on a clock — wait too long and
+ * the team goes on with its own guess.
+ */
 const KIND_ORDER: Record<RowKind, number> = {
+  question: -1,
   failed: 0,
   plan: 1,
   review: 2,
@@ -179,7 +187,9 @@ export function classifyAll(tasks: readonly Task[], ctx: QueueContext): QueueRow
     const run = runOf(task);
     const reason = reasonForDisplay(run?.lastPauseReason) || null;
     const needsMerge = task.status === 'completed' && run?.prNumber != null && run.prMergedAt == null;
-    const group = groupOf(task, needsMerge);
+    // A running task whose teammate asked the owner something is the owner's turn while the question is open.
+    const asking = task.status === 'running' && task.runId !== null && (ctx.askingRunIds?.has(task.runId) ?? false);
+    const group = asking ? 'mine' : groupOf(task, needsMerge);
     const row = (kind: RowKind, glyph: string, tone: Tone, state: string, note: string | null): QueueRow => ({
       task,
       group,
@@ -217,6 +227,15 @@ export function classifyAll(tasks: readonly Task[], ctx: QueueContext): QueueRow
           reason ?? '사용량 한도에 걸려 쉬고 있어요. 풀리면 멈춘 곳부터 이어서 해요.',
         );
       case 'running': {
+        if (asking) {
+          return row(
+            'question',
+            '?',
+            'warn',
+            '질문 있어요',
+            '팀이 질문했어요. 정해진 시간 안에 답이 없으면 팀이 고른 기본값으로 진행해요.',
+          );
+        }
         const stage = run?.currentStage ?? null;
         const p = task.runId ? ctx.progress?.[task.runId] : undefined;
         const role = stage ? roleKo(stage) : null;

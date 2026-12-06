@@ -7,21 +7,27 @@ import { useLoad } from '../../journey/useLoad';
 
 /**
  * The notes the owner has sent to this run's team, and sending a new one.
- * A note is handed to the next stage that starts — never pushed into the stage
- * already running — so each note carries where it ended up (`steerView`).
- * What the bottom input and the 진행 tab both read, fetched once here.
+ * A Claude stage that is working takes a note right away (M59, `consumedLive`);
+ * otherwise it is handed to the next stage that starts — so each note carries
+ * where it ended up (`steerView`). What the bottom input and the 진행 tab both
+ * read, fetched once here.
  */
 export function useSteer(runId: string | null, tick: number) {
   const [fetched, reload] = useLoad(runId ? () => getSteerNotes(runId) : null, runId ?? '', tick);
   /** Live: stage that took a note, by note id, as the socket reported it. */
   const consumed = useJourneyStore((s) => s.steerConsumed);
+  /** Live: notes the socket said went straight into a working stage — ahead of the next fetch. */
+  const live = useJourneyStore((s) => s.steerLive);
   const [sent, setSent] = useState<SteerNote[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const notes = useMemo(
-    () => (fetched.status === 'ready' ? fetched.data : []).reduce(upsertNote, sent),
-    [fetched, sent],
+    () =>
+      (fetched.status === 'ready' ? fetched.data : [])
+        .reduce(upsertNote, sent)
+        .map((n) => (live[n.id] && !n.consumedLive ? { ...n, consumedLive: true } : n)),
+    [fetched, sent, live],
   );
 
   /** True when the note went through (the box can clear itself). */

@@ -320,6 +320,12 @@ const postSteer: Handler = ({ state, params, body, ctx }) => {
   return ok(created, 201);
 };
 
+// M59 질문 카드: the demo team never asks, so there is never a card to answer.
+const getRunQuestions: Handler = ({ state, params }) => {
+  if (!state.runs[params[0]]) return fail(404, `기록「${params[0]}」을 찾지 못했어요.`);
+  return ok({ questions: [] });
+};
+
 const rollback: Handler = ({ state, params, body, ctx }) => {
   const runId = params[0];
   const run = state.runs[runId];
@@ -767,6 +773,9 @@ const routes: Array<[string, RegExp, Handler]> = [
   ['GET', new RegExp(`^/runs/${ID}/stages$`), getStages],
   ['GET', new RegExp(`^/runs/${ID}/steer$`), getSteer],
   ['POST', new RegExp(`^/runs/${ID}/steer$`), postSteer],
+  ['GET', new RegExp(`^/runs/${ID}/questions$`), getRunQuestions],
+  ['GET', /^\/questions$/, () => ok({ questions: [] })],
+  ['POST', new RegExp(`^/questions/${ID}/answer$`), () => fail(404, '그 질문을 찾지 못했어요')],
   ['POST', new RegExp(`^/runs/${ID}/rollback$`), rollback],
   ['POST', new RegExp(`^/runs/${ID}/merge$`), mergePr],
   ['GET', /^\/tasks$/, listTasks],
