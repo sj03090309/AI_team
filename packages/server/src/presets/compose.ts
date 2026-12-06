@@ -89,9 +89,15 @@ export function needsSecurityReview(prompt: string, size: TaskSize): boolean {
   return size === 'large' || SECURITY_HINT.test(stripCodeRefs(prompt));
 }
 
-/** Work that is genuinely architecture-sized regardless of how briefly it's phrased. */
-const LARGE_HINT =
-  /리팩터|리팩토링|아키텍처|재설계|전면|전체 구조|마이그레이션|대규모|처음부터|새로 만들|구축|refactor|architect|redesign|migration|from scratch|rewrite|build a/i;
+/** Wording that changes the structure of what exists — one of the signals of a large job. */
+const ARCHITECTURE_HINT =
+  /리팩터|리팩토링|아키텍처|재설계|전면|전체 구조|마이그레이션|대규모|refactor|architect|redesign|migration|rewrite/i;
+/**
+ * Wording that makes something new from nothing. Counted with the app and
+ * deliverable shapes as ONE signal (M60): "새로 만들어줘" and "사이트를 만들어줘"
+ * say the same thing twice, not two things.
+ */
+const FROM_SCRATCH_HINT = /처음부터|새로 만들|구축|from scratch|build a\b/i;
 /** Unmistakably tiny edits — never worth a four-person pipeline. */
 const SMALL_HINT =
   /오타|typo|색만|이름만|문구|텍스트만|주석|한 줄|살짝|간단히|바꿔만|rename|tweak|small fix/i;
@@ -141,24 +147,62 @@ const MULTIFILE_DELIVERABLE = new RegExp(
   'i',
 );
 
-/** Why a request got its size — turned into the owner-facing reason. */
-type SizeWhy = 'tiny' | 'architecture' | 'deliverable' | 'pinpoint' | 'app' | 'long' | 'short' | 'medium';
+/**
+ * One independent reason to think a job is large (M60):
+ * - 'architecture': it restructures what exists (refactor, redesign, migration)
+ * - 'new-build': it makes a new multi-part thing — a site/app, a plugin or
+ *   library, or "from scratch" wording (one signal, however it is said)
+ * - 'long': the request itself runs long (lots of requirements)
+ */
+type LargeSignal = 'architecture' | 'new-build' | 'long';
 
+/** How many independent signals it takes to bring in the whole team (M60). */
+const LARGE_SIGNALS_NEEDED = 2;
+
+function largeSignals(prompt: string, plain: string): LargeSignal[] {
+  const signals: LargeSignal[] = [];
+  if (ARCHITECTURE_HINT.test(plain)) signals.push('architecture');
+  if (MULTIFILE_DELIVERABLE.test(plain) || APP_HINT.test(plain) || FROM_SCRATCH_HINT.test(plain)) {
+    signals.push('new-build');
+  }
+  if (prompt.length > 600) signals.push('long');
+  return signals;
+}
+
+/** Why a request got its size — turned into the owner-facing reason. */
+type SizeWhy =
+  | { kind: 'tiny' | 'pinpoint' | 'short' | 'medium' }
+  | { kind: 'large'; signals: LargeSignal[] }
+  | { kind: 'one-signal'; signal: LargeSignal };
+
+/**
+ * Sizes a request. 'large' brings in the planner, designer, QA, security, the
+ * tech lead and the CEO, so it takes at least two independent signals (M60):
+ * one word ("구축", "새로 만들", "build a") or one shape (a site, a plugin) used
+ * to be enough, and 96–266 character requests went to the whole team — 6 runs
+ * that were 96% of the ledger. One signal is still at least 'medium' (planner,
+ * engineer, tech lead): a new plugin is never a lone engineer's job.
+ */
 function sizeOf(prompt: string): { size: TaskSize; why: SizeWhy } {
   // Keyword checks read the request with file/function names taken out (M59).
   const plain = stripCodeRefs(prompt);
-  if (SMALL_HINT.test(plain) && prompt.length < 160) return { size: 'small', why: 'tiny' };
-  if (LARGE_HINT.test(plain)) return { size: 'large', why: 'architecture' };
-  // A plugin/library/CLI means manifest + code + commands + tests even when
-  // phrased in one line — it must get the full team, not a lone engineer.
-  if (MULTIFILE_DELIVERABLE.test(plain)) return { size: 'large', why: 'deliverable' };
+  if (SMALL_HINT.test(plain) && prompt.length < 160) return { size: 'small', why: { kind: 'tiny' } };
+  const signals = largeSignals(prompt, plain);
+  if (signals.length >= LARGE_SIGNALS_NEEDED) return { size: 'large', why: { kind: 'large', signals } };
+  const [signal] = signals;
+  // Restructuring, or making a plugin/library or anything "from scratch",
+  // outweighs a named place: "X.ts 전체를 리팩터링" is not a one-line fix however
+  // precisely it is pointed at. An app word alone does not ("대시보드의
+  // Header.tsx 12행" is screen work in an existing app).
+  const outweighsPinpoint =
+    ARCHITECTURE_HINT.test(plain) || MULTIFILE_DELIVERABLE.test(plain) || FROM_SCRATCH_HINT.test(plain);
+  if (signal && outweighsPinpoint) return { size: 'medium', why: { kind: 'one-signal', signal } };
   // The owner named the exact place (a file, a line, a function): one
   // engineer goes straight there, however long the description (M59).
-  if (prompt.length <= 600 && isPinpointRequest(prompt)) return { size: 'small', why: 'pinpoint' };
-  if (APP_HINT.test(plain)) return { size: 'large', why: 'app' };
-  if (prompt.length > 600) return { size: 'large', why: 'long' };
-  if (prompt.length < 120) return { size: 'small', why: 'short' };
-  return { size: 'medium', why: 'medium' };
+  if (prompt.length <= 600 && isPinpointRequest(prompt)) return { size: 'small', why: { kind: 'pinpoint' } };
+  if (signal) return { size: 'medium', why: { kind: 'one-signal', signal } };
+  if (prompt.length < 120) return { size: 'small', why: { kind: 'short' } };
+  return { size: 'medium', why: { kind: 'medium' } };
 }
 
 /** Estimates how much work the prompt implies. */
@@ -361,16 +405,30 @@ export function composeSolo(kind: TaskKind, size: TaskSize, planFirst = false): 
   };
 }
 
-const SIZE_REASON: Record<SizeWhy, string> = {
+const SIZE_REASON = {
   tiny: '오타·문구처럼 아주 작은 손질이라 한 명이 바로 해요.',
   short: '짧고 간단한 일이라 한 명이 바로 해요.',
   pinpoint: '고칠 곳(파일·줄·함수)을 콕 집어 주셔서 한 명이 바로 해요.',
   medium: '보통 크기의 일이라 계획, 만들기, 검토 순서로 해요.',
-  architecture: '구조를 크게 바꾸는 일이라 팀 전체가 붙어요.',
-  deliverable: '플러그인·라이브러리처럼 새로 만드는 일이라 팀 전체가 붙어요.',
-  app: '사이트·앱처럼 화면과 기능이 다 필요한 일이라 팀 전체가 붙어요.',
-  long: '요청이 길고 할 일이 많아서 팀 전체가 붙어요.',
+} as const;
+
+/** Each large-job signal in the owner's words. */
+const SIGNAL_WORDS: Record<LargeSignal, string> = {
+  architecture: '구조를 크게 바꾸는 일',
+  'new-build': '사이트·앱·플러그인처럼 새로 만드는 일',
+  long: '요청이 길고 할 일이 많은 일',
 };
+
+function sizeReason(why: SizeWhy): string {
+  switch (why.kind) {
+    case 'large':
+      return `${why.signals.map((s) => SIGNAL_WORDS[s]).join('이고, ')}이라 팀 전체가 붙어요.`;
+    case 'one-signal':
+      return `${SIGNAL_WORDS[why.signal]}이지만 큰 일의 신호가 하나뿐이라 계획, 만들기, 검토 순서로 해요.`;
+    default:
+      return SIZE_REASON[why.kind];
+  }
+}
 
 export interface PlanOptions {
   /** M55-④ 계획 먼저: stop after the plan for the owner's OK. */
@@ -421,7 +479,7 @@ export function planTask(request: string, opts: PlanOptions = {}): TaskPlan {
     ? '계획 먼저 확인을 켜서 기획자가 먼저 계획을 세우고, 만든 뒤 팀장이 검토해요.'
     : kind === 'build' && size === 'small'
       ? '빌드·설정을 고치는 작은 일이라 환경 담당이 바로 해요.'
-      : SIZE_REASON[why];
+      : sizeReason(why);
   const securityNote = withSecurity && size !== 'large' ? ' 로그인·결제처럼 조심할 내용이 있어 보안 점검도 붙여요.' : '';
   return { kind, size, preset, reason: lead + main + securityNote };
 }

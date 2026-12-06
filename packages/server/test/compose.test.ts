@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { planTask } from '../src/presets/compose.js';
 
-const stagesOf = (prompt: string) => planTask(prompt).preset.stages.map((s) => s.stage);
+const stagesOf = (prompt: string, opts = {}) => planTask(prompt, opts).preset.stages.map((s) => s.stage);
 
 test('캘린더 웹사이트 → 백엔드와 UI가 한 작업에서 모두 처리된다', () => {
   const plan = planTask('캘린더 웹사이트를 만들어줘. 일정 추가/삭제하고 월별로 볼 수 있게.');
@@ -28,10 +28,48 @@ test('작은 작업에는 PM·QA·리뷰가 붙지 않는다 (토큰 낭비 방�
 });
 
 test('큰 작업에는 전체 팀이 붙는다', () => {
-  const stages = stagesOf('인증 시스템 전체를 처음부터 새로 만들어줘. OAuth와 세션 관리 포함.');
+  const stages = stagesOf('인증 시스템을 처음부터 새로 만들고 기존 세션 구조는 전면 재설계해줘. OAuth 포함.');
   for (const expected of ['pm', 'qa', 'techlead']) {
     assert.ok(stages.includes(expected), `${expected} 없음: ${stages}`);
   }
+});
+
+test('큰 일의 신호가 하나뿐이면 전체 팀이 아니라 기획·구현·검토만 (M60)', () => {
+  // 실제로 96~266자 요청이 이런 한 마디로 전체 팀(보안·디자인·QA·CEO)을 불렀다.
+  for (const p of [
+    '인증 시스템 전체를 처음부터 새로 만들어줘. OAuth와 세션 관리 포함.',
+    '사내 공지 게시판을 구축해줘',
+    '캘린더 웹사이트를 만들어줘. 일정 추가/삭제하고 월별로 볼 수 있게.',
+    '클로드 코드 플러그인을 만들어줘',
+    'build a todo app',
+    '결제 모듈 리팩터링해줘',
+  ]) {
+    const plan = planTask(p);
+    assert.equal(plan.size, 'medium', p);
+    const stages = plan.preset.stages.map((s) => s.stage);
+    for (const extra of ['designer', 'qa', 'ceo']) assert.ok(!stages.includes(extra), `${p} → ${stages}`);
+    assert.ok(stages.includes('pm') && stages.includes('techlead'), `${p} → ${stages}`);
+    assert.match(plan.reason, /신호가 하나뿐/);
+  }
+});
+
+test('신호 두 개(구조 변경·새로 만들기·긴 요청 중)면 큰 작업, 이유에 둘 다 나온다 (M60)', () => {
+  const plan = planTask('캘린더 웹사이트를 만들어줘. 기존 일정 저장 구조도 전면 재설계해서.');
+  assert.equal(plan.size, 'large');
+  assert.match(plan.reason, /구조를 크게 바꾸는 일이고, 사이트·앱·플러그인처럼 새로 만드는 일이라 팀 전체가 붙어요/);
+
+  const long = `대시보드를 만들어줘. ${'요구사항이 많아요. '.repeat(60)}`;
+  assert.ok(long.length > 600);
+  assert.equal(planTask(long).size, 'large');
+  // 길기만 한 요청은 신호 하나.
+  assert.equal(planTask(`사용자 API에 필터를 추가해줘. ${'조건이 많아요. '.repeat(60)}`).size, 'medium');
+});
+
+test('주인이 고른 팀 구성은 그대로 — 혼자 빠르게·계획 먼저·이름 있는 구성 (M60)', () => {
+  const big = '캘린더 웹사이트를 만들어줘. 기존 일정 저장 구조도 전면 재설계해서.';
+  assert.ok(stagesOf(big).includes('ceo'));
+  assert.deepEqual(stagesOf(big, { solo: true }), ['backend']);
+  assert.equal(planTask('오타 고쳐줘', { planFirst: true }).size, 'medium');
 });
 
 test('UI 작업은 프론트엔드에게, 백엔드 작업은 백엔드에게', () => {
@@ -52,7 +90,8 @@ test('"만들어줘"는 build 수리가 아니라 실제 개발이다 (실전에
   );
   assert.ok(!plugin.includes('devops'), `플러그인 생성이 devops로 갔음: ${plugin}`);
   assert.ok(plugin.includes('backend'), `백엔드 없음: ${plugin}`);
-  assert.ok(plugin.includes('qa'), `생성 작업엔 QA가 있어야: ${plugin}`);
+  // M60: 신호 하나(새로 만들기)라 QA 없이 기획·구현·검토. 검토는 있어야 한다.
+  assert.ok(plugin.includes('techlead'), `생성 작업엔 검토가 있어야: ${plugin}`);
 });
 
 test('build는 수리 신호가 있을 때만 (빌드 키워드 단독으로는 부족)', () => {
