@@ -346,6 +346,14 @@ describe('the staff feed store', () => {
     assert.deepEqual(Object.keys(store.getState().latestByRun), ['b']);
     assert.equal(updates, 1);
   });
+
+  test('the server’s own test run does not take a teammate’s place on the card', () => {
+    const store = useStaffFeed;
+    store.setState({ latestByRun: {} });
+    store.getState().push(entry({ id: 1, runId: 'solo', role: 'backend', stage: 'backend' }));
+    store.getState().push(entry({ id: 2, runId: 'solo', role: 'qa', stage: 'test-gate' }));
+    assert.equal(store.getState().latestByRun.solo.role, 'backend');
+  });
 });
 
 describe('what counts as the assistant having said something', () => {

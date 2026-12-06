@@ -15,9 +15,16 @@ interface StaffFeedState {
   forgetMany: (runIds: readonly string[]) => void;
 }
 
+/** The stage name the server's test gate logs its runs under. */
+export const TEST_GATE_STAGE = 'test-gate';
+
 export const useStaffFeed = create<StaffFeedState>((set, get) => ({
   latestByRun: {},
   push: (entry) => {
+    // The server's own test run (M59 test gate) is logged under a teammate's
+    // role, but nobody on the team did it: a solo task would otherwise end up
+    // "방금 끝냄" under 테스트 담당. The task's own feed still shows the line.
+    if (entry.stage === TEST_GATE_STAGE) return;
     const prev = get().latestByRun[entry.runId];
     if (prev && prev.id >= entry.id) return;
     set({ latestByRun: { ...get().latestByRun, [entry.runId]: entry } });
