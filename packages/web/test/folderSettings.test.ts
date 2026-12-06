@@ -11,11 +11,16 @@ import {
   isFormDirty,
   normalizeForm,
   rulesCounter,
+  testCommandWarning,
 } from '../src/components/term/folderSettingsModel';
 import { createDemoEngine } from '../src/demo/engine';
 import { createDemoFetch } from '../src/demo/network';
 
-const view = (over: Partial<WorkspaceSettingsView['settings']> = {}, guides = { claudeMd: false, agentsMd: false }): WorkspaceSettingsView => ({
+const view = (
+  over: Partial<WorkspaceSettingsView['settings']> = {},
+  guides = { claudeMd: false, agentsMd: false },
+  testCommandAgentBlocked = false,
+): WorkspaceSettingsView => ({
   settings: {
     workspacePath: '/Users/me/shop',
     setupCommand: 'pnpm install',
@@ -27,6 +32,7 @@ const view = (over: Partial<WorkspaceSettingsView['settings']> = {}, guides = { 
     ...over,
   },
   guides,
+  testCommandAgentBlocked,
 });
 
 describe('폴더 설정 편집기 (M56 ⑨)', () => {
@@ -64,6 +70,29 @@ describe('폴더 설정 편집기 (M56 ⑨)', () => {
     assert.match(guidesNote({ claudeMd: true, agentsMd: false }), /CLAUDE\.md이\(가\) 있어요/);
     assert.match(guidesNote({ claudeMd: true, agentsMd: true }), /CLAUDE\.md · AGENTS\.md/);
     assert.equal(folderTitle('/Users/me/shop/'), 'shop');
+  });
+
+  test('안내 문구는 사실대로: 서버가 앞부분 4,000자를 붙여 주고, 둘 다 있으면 CLAUDE.md만 (M59)', () => {
+    for (const guides of [
+      { claudeMd: true, agentsMd: false },
+      { claudeMd: false, agentsMd: true },
+      { claudeMd: true, agentsMd: true },
+    ]) {
+      const note = guidesNote(guides);
+      assert.ok(!note.includes('따로 읽'), '팀이 알아서 읽는다는 말은 사실이 아니다');
+      assert.match(note, /앞부분 4,000자를 모든 단계에 참고 자료로 붙여 줘요/);
+    }
+    assert.match(guidesNote({ claudeMd: false, agentsMd: true }), /AGENTS\.md의 앞부분/);
+    assert.match(guidesNote({ claudeMd: true, agentsMd: true }), /CLAUDE\.md의 앞부분.*AGENTS\.md는 CLAUDE\.md가 없을 때만/);
+    assert.ok(!guidesNote({ claudeMd: true, agentsMd: false }).includes('없을 때만'));
+  });
+
+  test('팀원이 못 돌리는 테스트 명령: 저장된 뒤에만 알려 준다 (M59)', () => {
+    const blocked = view({ testCommand: 'pnpm test && pnpm lint' }, undefined, true);
+    assert.equal(testCommandWarning(blocked, false), '팀원은 이 명령을 직접 못 돌려요. 대신 작업 끝에 서버가 돌려서 확인해요.');
+    assert.equal(testCommandWarning(blocked, true), '', '고치는 중에는 저장된 값의 검사 결과를 보여 주지 않는다');
+    assert.equal(testCommandWarning(view(), false), '');
+    assert.equal(testCommandWarning(null, false), '');
   });
 });
 

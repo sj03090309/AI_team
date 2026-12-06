@@ -78,8 +78,10 @@ export function listArtifactsByRun(runId: string): Artifact[] {
  * 200 and changes nothing.
  */
 export function clearReworkArtifact(runId: string): boolean {
+  // M59: the test gate's fix pass ('test-fix') is capped the same way, and a
+  // deliberate 다시 시도 lifts that cap the same way.
   return (
-    getDb().prepare("DELETE FROM artifacts WHERE run_id = ? AND type = 'rework'").run(runId)
+    getDb().prepare("DELETE FROM artifacts WHERE run_id = ? AND type IN ('rework', 'test-fix')").run(runId)
       .changes > 0
   );
 }

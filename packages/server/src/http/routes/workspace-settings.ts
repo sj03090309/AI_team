@@ -9,7 +9,9 @@ import {
   type WorkspaceSettingsView,
 } from '@aiteam/shared';
 import { getWorkspaceSettings, saveWorkspaceSettings } from '../../db/workspace-settings.js';
+import { listTestGateRuns } from '../../db/test-gate.js';
 import { capturePath, isSafeRunId, listRunCaptures } from '../../orchestrator/capture.js';
+import { agentCanRunTestCommand } from '../../orchestrator/test-gate.js';
 import { validateWorkspacePath } from './shared.js';
 
 /**
@@ -19,13 +21,18 @@ import { validateWorkspacePath } from './shared.js';
  *   PUT /api/workspace-settings          { path, …fields } → WorkspaceSettingsView
  *   GET /api/runs/:id/captures           → { captures: RunCapture[] }
  *   GET /api/runs/:id/captures/:kind.png → the image (kind ∈ before|after)
+ *   GET /api/runs/:id/test-gate          → { records: TestGateRecord[] } (M59, oldest first)
  */
 
 function viewOf(settings: WorkspaceSettings): WorkspaceSettingsView {
   const dir = settings.workspacePath;
+  const test = settings.testCommand.trim();
   return {
     settings,
     guides: { claudeMd: existsSync(join(dir, 'CLAUDE.md')), agentsMd: existsSync(join(dir, 'AGENTS.md')) },
+    // Saved either way — the server runs it with the owner's shell — but the
+    // owner should know the agents themselves will be refused (M59).
+    testCommandAgentBlocked: test !== '' && !agentCanRunTestCommand(dir, test),
   };
 }
 
@@ -66,6 +73,12 @@ export function registerWorkspaceSettingsRoutes(app: FastifyInstance): void {
     const { id } = request.params as { id: string };
     if (!isSafeRunId(id)) return reply.code(400).send({ error: '잘못된 실행 번호예요' });
     return { captures: listRunCaptures(id) };
+  });
+
+  app.get('/api/runs/:id/test-gate', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    if (!isSafeRunId(id)) return reply.code(400).send({ error: '잘못된 실행 번호예요' });
+    return { records: listTestGateRuns(id) };
   });
 
   app.get('/api/runs/:id/captures/:file', async (request, reply) => {

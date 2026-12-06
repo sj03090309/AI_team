@@ -7,7 +7,7 @@ import type { Artifact, ArtifactType, DiffPayload, ReviewComment } from '@aiteam
  */
 
 /** Artifact types whose payload is a git diff (same set as TeamChat and the server). */
-export const CODE_ARTIFACT_TYPES: ReadonlySet<ArtifactType> = new Set<ArtifactType>(['diff', 'ui-diff', 'rework']);
+export const CODE_ARTIFACT_TYPES: ReadonlySet<ArtifactType> = new Set<ArtifactType>(['diff', 'ui-diff', 'rework', 'test-fix']);
 
 // --- colouring (shared with TeamChat's DiffView) ------------------------------
 

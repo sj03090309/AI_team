@@ -269,3 +269,52 @@ CREATE TABLE IF NOT EXISTS workspace_settings (
   preview_url TEXT NOT NULL DEFAULT '',
   updated_at TEXT NOT NULL
 );
+
+-- M59 테스트 관문: 서버가 작업 폴더에서 직접 돌린 테스트. kind = 'baseline'(팀이
+-- 손대기 전) | 'check'(코드 단계가 끝난 뒤). status = passed | failed | timeout |
+-- error(돌릴 수 없음) | none(테스트 명령 없음). source = settings | package.json |
+-- pytest. 출력은 끝부분 몇천 자만 둔다. head_sha = 테스트가 돈 커밋.
+CREATE TABLE IF NOT EXISTS test_gate_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  command TEXT NOT NULL,
+  source TEXT,
+  status TEXT NOT NULL,
+  exit_code INTEGER,
+  duration_ms INTEGER NOT NULL,
+  output_tail TEXT NOT NULL,
+  head_sha TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_test_gate_runs_run ON test_gate_runs(run_id, id);
+
+-- M59 인수인계: 이번 작업이 시작된 커밋(작업 전 기존 변경을 따로 저장한 바로 뒤).
+-- 리뷰 단계에 "이번 작업 전체 = base..HEAD"를 넘길 때 쓴다 — HEAD~1은 마지막
+-- 단계(예: QA의 테스트 커밋) 하나만 보여 준다. 처음 적힌 값이 계속 간다.
+CREATE TABLE IF NOT EXISTS run_bases (
+  run_id TEXT PRIMARY KEY,
+  base_sha TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+-- M59 끊긴 단계 이어 하기: 단계가 사용량 한도·연결 끊김·오류 등으로 중간에
+-- 멈추면, 그때 남긴 [wip] 커밋(없으면 NULL)·바뀐 파일·보고 끝부분을 적어 두고 같은
+-- 단계가 다시 시작할 때 "여기까지 했어요"로 넘긴다. base_sha = 멈춘 시도가 시작한
+-- 커밋(이어서 끝낸 단계의 변경 기록이 처음부터 잡히게). consumed_at = 이어서 끝낸 시각.
+CREATE TABLE IF NOT EXISTS stage_resume_notes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id TEXT NOT NULL,
+  stage TEXT NOT NULL,
+  produces TEXT NOT NULL,
+  base_sha TEXT NOT NULL,
+  wip_sha TEXT,
+  files_json TEXT NOT NULL,
+  report_tail TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  consumed_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_stage_resume_notes_run ON stage_resume_notes(run_id, stage, produces);

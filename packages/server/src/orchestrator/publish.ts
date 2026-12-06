@@ -12,8 +12,11 @@ import {
   pushBranch,
 } from '../git/github.js';
 
-/** Types whose payload is a git diff — 'ui-diff' is the frontend's own code artifact. */
-export const CODE_ARTIFACTS: ReadonlySet<ArtifactType> = new Set<ArtifactType>(['diff', 'ui-diff', 'rework']);
+/**
+ * Types whose payload is a git diff — 'ui-diff' is the frontend's own code
+ * artifact, 'test-fix' the fix pass after the server's test run failed (M59).
+ */
+export const CODE_ARTIFACTS: ReadonlySet<ArtifactType> = new Set<ArtifactType>(['diff', 'ui-diff', 'rework', 'test-fix']);
 
 /**
  * Pushes an `aiteam/...` branch and opens a PR, when:

@@ -695,7 +695,7 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
           text:
             event.status === 'failed'
               ? `「${shortTask(title)}」가 멈췄어요. 왜 그런지 물어보시면 기록을 보고 알려드릴게요.`
-              : `「${shortTask(title)}」는 다 만들었는데 팀장이 수정을 요구했어요. 뭐라고 했는지 물어보세요.`,
+              : `「${shortTask(title)}」는 다 만들었는데 확인할 게 남았어요 (팀장 수정 요구나 테스트 실패). 무엇이 걸렸는지 물어보세요.`,
         });
       }
     } else if (event.type === 'auth-error') {

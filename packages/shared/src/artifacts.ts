@@ -15,6 +15,10 @@ export const artifactTypeSchema = z.enum([
   'test-result',
   'rework',
   'direction',
+  // M59: the engineer's one fix pass after the server's own test run failed
+  // (see server orchestrator/test-gate.ts) — a git diff, same shape as 'diff'.
+  // Separate from 'rework' so it does not use up the tech lead's fix pass.
+  'test-fix',
 ]);
 export type ArtifactType = z.infer<typeof artifactTypeSchema>;
 
@@ -107,4 +111,6 @@ export const payloadSchemaByType = {
   rework: diffPayloadSchema,
   // CEO's direction verdict — free text, same shape as a review.
   direction: reviewPayloadSchema,
+  // Engineer's fix pass after the server's test run failed — a git diff, same shape as 'diff'.
+  'test-fix': diffPayloadSchema,
 } as const satisfies Record<ArtifactType, z.ZodTypeAny>;

@@ -25,7 +25,15 @@ import {
 } from '../db/runs.js';
 import { runAgentStage } from '../engine/claude-agent.js';
 import { applySteerNotes } from '../engine/steer-prompt.js';
-import { buildAgentInput, summaryCapFor, truncate, type ParentArtifactRef } from './context.js';
+import {
+  buildAgentInput,
+  readRepoGuide,
+  renderResumeNotes,
+  renderRunChanges,
+  summaryCapFor,
+  truncate,
+  type ParentArtifactRef,
+} from './context.js';
 import {
   ensureGitWorkspace,
   gitCheckpoint,
@@ -45,6 +53,26 @@ import { recordUsage } from '../wallet/index.js';
 import { getWorkspaceSettings } from '../db/workspace-settings.js';
 import { appendFolderSettings, prepareFreshRun } from './folder-prep.js';
 import { maybeCaptureRunScreen } from './capture.js';
+import { consumeResumeNotes, listPendingResumeNotes, setRunBaseSha } from '../db/run-stages.js';
+import { checkpointInterruptedStage, collectRunChanges, resolveRunBase, resumeBaseSha } from './handoff.js';
+import {
+  agentCanRunTestCommand,
+  autoSkipSummary,
+  countChangedLines,
+  gateState,
+  isGateBoundary,
+  measureFolderTests,
+  presetWritesCode,
+  recordTestMeasurement,
+  renderTestFixPrompt,
+  renderTestGateForReviewer,
+  securityFlagged,
+  testGateBlockReason,
+  testGateCheckpoint,
+  testGateEnabled,
+  type GateContext,
+  type TestMeasurement,
+} from './test-gate.js';
 
 // Re-exported so callers that import these from pipeline.ts keep working.
 export { publishRun, runChangedFiles } from './publish.js';
@@ -127,6 +155,12 @@ export interface RunPipelineResult {
    */
   verdict?: 'approved' | 'rejected';
   /**
+   * With verdict 'rejected' (M59): the server's own test run ended broken —
+   * tests that passed before the team started fail now. Lets the queue say
+   * "테스트가 통과하지 않아요" instead of blaming the tech lead.
+   */
+  testsFailed?: boolean;
+  /**
    * Set with status 'paused' when the run stopped for the owner rather than for
    * a rate limit (M55-④). The scheduler must park the task on this hold instead
    * of sleeping and retrying — nothing resumes it until the owner approves.
@@ -140,9 +174,6 @@ export interface RunPipelineResult {
  * context.summaryCapFor.
  */
 const CODE_REPORT_MAX_CHARS = 4000;
-
-/** Diffs at or below this many changed lines skip the review session entirely (see the quota-saver block in runPipeline). */
-const SMALL_DIFF_AUTO_APPROVE_LINES = 25;
 
 /**
  * How far past its stated tokenBudget a run may go before that number stops
@@ -247,13 +278,31 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     );
   }
 
+  // M59 test gate: only for work that writes code, and only while switched on.
+  const gateOn = testGateEnabled() && presetWritesCode(preset.stages);
+  const gateCtx: GateContext = {
+    runId,
+    cwd: workspacePath,
+    savedCommand: () => getWorkspaceSettings(projectPath).testCommand,
+  };
+
   // M56 ⑥⑨: a FRESH run (nothing has run yet — not a resume, not a retry past
   // its first stage) gets the folder's setup command and the "before"
   // screenshot. Before the baseline commit, so whatever setup changes in the
   // folder is fenced off with the owner's own work, not blamed on an agent.
-  if (listArtifactsByRun(runId).length === 0 && run.currentStage == null) {
+  const fresh = listArtifactsByRun(runId).length === 0 && run.currentStage == null;
+  let baselineTests: TestMeasurement | null = null;
+  if (fresh) {
     const prep = await prepareFreshRun({ runId, cwd: workspacePath, settings: getWorkspaceSettings(projectPath) });
     if (!prep.ok) return failRun(runId, emit, prep.reason);
+    // M59: the folder's tests as the team found them, so a test that was
+    // already broken is never blamed on the team. Before the baseline commit,
+    // like the setup command: whatever the test run leaves behind is fenced
+    // off with the owner's own work.
+    if (gateOn) {
+      baselineTests = await measureFolderTests(gateCtx);
+      if (baselineTests.result.status === 'cancelled') return cancelBetweenStages(runId, emit, '테스트를 돌리는 중에 취소했어요');
+    }
   }
 
   // The user's own uncommitted work must never be swallowed into an agent's
@@ -267,6 +316,16 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
   } catch (err) {
     return failRun(runId, emit, `작업 전에 폴더에 있던 변경을 따로 저장하지 못했어요 · ${errorMessage(err)}`);
   }
+
+  // M59 인수인계: where this run's own commits begin — what review stages are
+  // shown as "the change" — and the baseline test result, pinned to it.
+  if (fresh) setRunBaseSha(runId, headSha);
+  const runBase = resolveRunBase(runId, workspacePath, headSha);
+  if (baselineTests) recordTestMeasurement(runId, 'baseline', baselineTests, headSha);
+  // The folder's own CLAUDE.md (or AGENTS.md), handed to every stage as
+  // reference text — neither engine loads it by itself (see context.ts).
+  const repoGuide =
+    readRepoGuide(workspacePath) ?? (projectPath !== workspacePath ? readRepoGuide(projectPath) : null);
 
   const difficultyPreset = buildDifficultyPreset(preset);
 
@@ -289,7 +348,30 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
   // Mutable: a rejected review appends one fix stage (see maybeScheduleRework).
   const stages: StageDefinition[] = [...preset.stages];
 
-  for (let stageIndex = 0; stageIndex < stages.length; stageIndex++) {
+  // One step past the last stage on purpose: the end of the line is a test
+  // gate checkpoint too (a small task is one engineer and nothing after it).
+  for (let stageIndex = 0; stageIndex <= stages.length; stageIndex++) {
+    const atEnd = stageIndex === stages.length;
+    // M59 test gate: before anyone reviews finished code, and at the very end.
+    // A test the run broke sends its engineer back once (the spliced-in stage
+    // runs next, and this checkpoint, reached again, re-checks the fix).
+    if (gateOn && (atEnd || isGateBoundary(stages, stageIndex))) {
+      const step = await testGateCheckpoint({
+        ctx: gateCtx,
+        headSha: gitHeadSha(workspacePath),
+        stages,
+        upTo: stageIndex,
+        artifacts: artifactsByType,
+      });
+      if (step.kind === 'cancelled') return cancelBetweenStages(runId, emit, '테스트를 돌리는 중에 취소했어요');
+      if (step.kind === 'fix') {
+        stages.splice(stageIndex, 0, step.stage);
+        stageIndex -= 1;
+        continue;
+      }
+    }
+    if (atEnd) break;
+
     const stageDef = stages[stageIndex];
     const agent = loadAgentDefinition(stageDef.stage);
     if (!agent) {
@@ -386,45 +468,30 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
       ({ type, producedBy, payload }) => ({ type, producedBy, payload }),
     );
 
-    // Quota saver: verification stages (QA, tech-lead review) each cost a
-    // full agentic session (system prompt + tool schemas + exploration
+    // Quota saver: verification stages (QA, security, tech-lead review) each
+    // cost a full agentic session (system prompt + tool schemas + exploration
     // turns) even when the diff they would examine is a handful of lines —
-    // more tokens spent checking than were spent writing. Below the
-    // threshold, auto-approve and skip the session entirely; the git
-    // checkpoint still allows a human look in the morning.
-    if (
-      stageDef.produces === 'review' ||
-      stageDef.produces === 'test-result' ||
-      stageDef.produces === 'security-review'
-    ) {
-      const codeParents = parentEntries.filter((p) => CODE_ARTIFACTS.has(p.type));
-      const changedLines = codeParents
-        .map((p) => ((p.payload as DiffPayload).patch ?? '') as string)
-        .join('\n')
-        .split('\n')
-        .filter((l) => /^\+(?!\+\+)|^-(?!--)/.test(l)).length;
-      const smallDiff = codeParents.length > 0 && changedLines > 0 && changedLines <= SMALL_DIFF_AUTO_APPROVE_LINES;
-      // No code changed at all — the engineer found the work already done, or
-      // decided nothing was needed. A security review of an empty diff has
-      // nothing to attack: one real run spent ~163k tokens on exactly that.
-      // QA and the tech lead still run, because "it was already done" is a
-      // claim someone should check — and in that run the lead did, by reading
-      // the git history.
-      const emptyDiffSecurity =
-        stageDef.produces === 'security-review' && codeParents.length > 0 && changedLines === 0;
-      if (smallDiff || emptyDiffSecurity) {
+    // more tokens spent checking than were spent writing. Small enough, and
+    // the session is skipped with a stand-in summary; the git checkpoint still
+    // allows a human look in the morning. The rules (sizes, the server's test
+    // result, a security flag) live in one place: test-gate.autoSkipSummary.
+    {
+      const codePayloads = [...artifactsByType]
+        .filter(([type]) => CODE_ARTIFACTS.has(type))
+        .map(([, a]) => a.payload as DiffPayload);
+      const gateNow = gateOn ? gateState(runId) : null;
+      const skipSummary = autoSkipSummary({
+        produces: stageDef.produces,
+        hasCode: codePayloads.length > 0,
+        changedLines: countChangedLines(codePayloads.map((p) => p.patch ?? '')),
+        gate: gateNow ? { verdict: gateNow.verdict, command: gateNow.latest?.command ?? '' } : null,
+        securityConcern: securityFlagged(
+          (artifactsByType.get('security-review')?.payload as { summary?: string } | undefined)?.summary,
+        ),
+      });
+      if (skipSummary) {
         const artifactId = randomUUID();
-        const skipped =
-          stageDef.produces === 'review'
-            ? '리뷰'
-            : stageDef.produces === 'security-review'
-              ? '보안 점검'
-              : 'QA';
-        const payload = {
-          summary: emptyDiffSecurity
-            ? `자동 통과: 바뀐 코드가 없어 ${skipped} 세션을 생략했어요 (토큰 절약).`
-            : `자동 승인: 변경이 ${changedLines}줄로 작아 ${skipped} 세션을 생략했어요 (토큰 절약). git 커밋에서 직접 확인 가능.`,
-        };
+        const payload = { summary: skipSummary };
         const artifact = insertArtifact({
           id: artifactId,
           runId,
@@ -476,6 +543,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
       systemPrompt: stageSystemPrompt,
       task,
       parentArtifacts,
+      repoGuide,
     });
     const { systemPrompt } = built;
     // M55-④: the owner's note from approving/revising the plan rides along with
@@ -483,13 +551,42 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     // stage finishes — a stage cut short by a rate limit gets it again.
     const planNote = peekPlanNote(runId);
     // M56 ⑨: the folder's rules (and, for code stages, its test command).
-    const promptText = appendFolderSettings(
+    const folderSettings = getWorkspaceSettings(projectPath);
+    let promptText = appendFolderSettings(
       appendOwnerNote(built.promptText, planNote),
-      getWorkspaceSettings(projectPath),
+      folderSettings,
       stageDef.stage,
+      {
+        testCommandAgentBlocked:
+          folderSettings.testCommand.trim() !== '' && !agentCanRunTestCommand(workspacePath, folderSettings.testCommand),
+      },
     );
 
-    const baseSha = headSha;
+    // M59 인수인계: what this stage gets beyond its parents' summaries.
+    const handoff: string[] = [];
+    if (REVIEWS_RUN_CHANGES.has(stageDef.produces)) {
+      // The run's whole change, not `HEAD~1` (one stage's commit).
+      try {
+        handoff.push(renderRunChanges(collectRunChanges(workspacePath, runBase, gitHeadSha(workspacePath))));
+      } catch (err) {
+        console.warn(`[pipeline] 이번 작업의 변경 범위를 읽지 못했어요 (run ${runId}): ${errorMessage(err)}`);
+      }
+    }
+    if (gateOn && (stageDef.produces === 'review' || stageDef.produces === 'test-result')) {
+      const gateText = renderTestGateForReviewer(gateState(runId), artifactsByType.has('test-fix'));
+      if (gateText) handoff.push(gateText);
+    }
+    if (stageDef.produces === 'test-fix') {
+      const failing = gateState(runId).latest;
+      if (failing) handoff.push(renderTestFixPrompt(failing, agentCanRunTestCommand(workspacePath, failing.command)));
+    }
+    // A stage that was cut off before continues from its [wip] commit, and its
+    // finished diff starts where the first attempt did — not just the last part.
+    const resumeNotes = listPendingResumeNotes(runId, stageDef.stage, stageDef.produces);
+    if (resumeNotes.length > 0) handoff.push(renderResumeNotes(resumeNotes));
+    if (handoff.length > 0) promptText = `${promptText}\n\n${handoff.join('\n\n')}`;
+
+    const baseSha = resumeBaseSha(workspacePath, resumeNotes, headSha);
 
     const result = await runAgentStage({
       stage: stageDef.stage,
@@ -515,6 +612,17 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
       usage: result.usage,
       totalCostUsd: result.totalCostUsd,
     });
+
+    // For every way this stage can stop part-way below: what to hand the
+    // attempt that resumes it (M59 — see handoff.checkpointInterruptedStage).
+    const interrupted = {
+      runId,
+      cwd: workspacePath,
+      stage: stageDef.stage,
+      produces: stageDef.produces,
+      attemptBase: baseSha,
+      report: result.report || result.text,
+    };
 
     const afterUsageRun = getRun(runId);
     if (afterUsageRun) {
@@ -565,7 +673,11 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
       afterUsageRun.tokenBudget > 0 &&
       runawayTokens > afterUsageRun.tokenBudget * RUNAWAY_BUDGET_MULTIPLIER
     ) {
-      stageCheckpoint(runId, workspacePath, stageDef.stage, `[wip] ${stageDef.stage} (stopped: over budget)`);
+      checkpointInterruptedStage({
+        ...interrupted,
+        message: `[wip] ${stageDef.stage} (stopped: over budget)`,
+        reason: 'over-budget',
+      });
       emit({
         type: 'stage-completed',
         runId,
@@ -590,7 +702,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     // stops where it was asked to, not with uncommitted changes sitting in
     // the workspace.
     if (result.cancelled) {
-      stageCheckpoint(runId, workspacePath, stageDef.stage, `[wip] ${stageDef.stage} (cancelled)`);
+      checkpointInterruptedStage({ ...interrupted, message: `[wip] ${stageDef.stage} (cancelled)`, reason: 'cancelled' });
       emit({
         type: 'stage-completed',
         runId,
@@ -609,7 +721,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     // Auth failure: not resolved by waiting, so this is a hard stop (distinct
     // from a rate limit, which pauses and can resume later — see M8).
     if (result.authError) {
-      stageCheckpoint(runId, workspacePath, stageDef.stage, `[wip] ${stageDef.stage} (stopped: auth error)`);
+      checkpointInterruptedStage({ ...interrupted, message: `[wip] ${stageDef.stage} (stopped: auth error)`, reason: 'auth' });
       emit({
         type: 'stage-completed',
         runId,
@@ -630,7 +742,11 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     // Rate limit: pause, resumable later. Still checkpoint whatever partial
     // work exists so nothing sits uncommitted.
     if (result.rateLimit && result.rateLimit.status !== 'allowed') {
-      stageCheckpoint(runId, workspacePath, stageDef.stage, `[wip] ${stageDef.stage} (paused: rate limited)`);
+      checkpointInterruptedStage({
+        ...interrupted,
+        message: `[wip] ${stageDef.stage} (paused: rate limited)`,
+        reason: 'rate-limit',
+      });
       const resetsAt = result.rateLimit.resetsAt ?? undefined;
       emit({
         type: 'stage-completed',
@@ -661,7 +777,11 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     // work that just needed to be retried. Pause with no resetsAt so the
     // scheduler's exponential backoff (1m/5m/15m/30m/60m) picks it back up.
     if (result.isError && result.transientError) {
-      stageCheckpoint(runId, workspacePath, stageDef.stage, `[wip] ${stageDef.stage} (paused: connection lost)`);
+      checkpointInterruptedStage({
+        ...interrupted,
+        message: `[wip] ${stageDef.stage} (paused: connection lost)`,
+        reason: 'connection',
+      });
       emit({
         type: 'stage-completed',
         runId,
@@ -688,7 +808,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
 
     // Any other failure (execution error, etc).
     if (result.isError && !softStop) {
-      stageCheckpoint(runId, workspacePath, stageDef.stage, `[wip] ${stageDef.stage} (stopped: error)`);
+      checkpointInterruptedStage({ ...interrupted, message: `[wip] ${stageDef.stage} (stopped: error)`, reason: 'error' });
       emit({
         type: 'stage-completed',
         runId,
@@ -709,7 +829,10 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     // Clean success: make the official stage-completion checkpoint.
     const { committed } = stageCheckpoint(runId, workspacePath, stageDef.stage, `[${stageDef.stage}] ${task}`);
     const afterSha = gitHeadSha(workspacePath);
-    const { filesChanged, patch } = committed ? gitDiff(workspacePath, baseSha, afterSha) : { filesChanged: [] as string[], patch: '' };
+    // From where this stage began — its first attempt, when it was resumed — so
+    // a [wip] commit an interruption left is part of the stage's change.
+    const { filesChanged, patch } =
+      afterSha !== baseSha ? gitDiff(workspacePath, baseSha, afterSha) : { filesChanged: [] as string[], patch: '' };
     headSha = afterSha;
 
     const softNote = softStop ? '\n\n(턴 제한에 도달해 여기까지 진행했어요)' : '';
@@ -802,6 +925,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     maybeScheduleRework(stages, artifactsByType, stageDef, payload);
 
     if (planNote) consumePlanNote(runId);
+    if (resumeNotes.length > 0) consumeResumeNotes(runId, stageDef.stage, stageDef.produces);
 
     // 계획 먼저 (M55-④): the planner just finished and there is more to do — stop
     // here and let the owner read the spec before any code is written. The run
@@ -822,14 +946,24 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
   // describes the run's current state.
   updateRunLastPauseReason(runId, null);
 
+  // M59: tests that passed before the team started and fail now. The one fix
+  // pass already had its turn (see testGateCheckpoint), so this is final: the
+  // task is not done, whatever the review said.
+  const gateFinal = gateOn ? gateState(runId) : null;
+  const testsFailed = gateFinal?.verdict === 'regressed';
+
   // Publish the result as a branch + PR — never straight to the default
-  // branch, and only when the tech lead actually approved. A failure here must
-  // not fail the run: the work is already committed locally, and pushing is a
-  // convenience on top.
-  try {
-    await publishIfApproved({ runId, task, workspacePath, artifactsByType });
-  } catch (err) {
-    console.error(`[pipeline] PR 생성 실패 (작업 결과는 로컬에 그대로 있어요): ${errorMessage(err)}`);
+  // branch, and only when the tech lead actually approved (and, M59, the
+  // tests did not end broken). A failure here must not fail the run: the work
+  // is already committed locally, and pushing is a convenience on top.
+  if (testsFailed) {
+    console.log('[pipeline] 서버가 돌린 테스트가 실패해서 PR을 만들지 않았어요');
+  } else {
+    try {
+      await publishIfApproved({ runId, task, workspacePath, artifactsByType });
+    } catch (err) {
+      console.error(`[pipeline] PR 생성 실패 (작업 결과는 로컬에 그대로 있어요): ${errorMessage(err)}`);
+    }
   }
 
   updateRunStatus(runId, 'completed');
@@ -842,9 +976,16 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
   // hide exactly the tasks that need a human. See RunPipelineResult.verdict.
   const finalReview =
     (artifactsByType.get('review')?.payload as { summary?: string } | undefined)?.summary ?? '';
-  const verdict: RunPipelineResult['verdict'] =
-    finalReview && verdictNeedsRework(finalReview) ? 'rejected' : 'approved';
-  if (verdict === 'rejected') {
+  const reviewRejected = Boolean(finalReview) && verdictNeedsRework(finalReview);
+  const verdict: RunPipelineResult['verdict'] = reviewRejected || testsFailed ? 'rejected' : 'approved';
+  if (testsFailed && gateFinal) {
+    // Tests first: they are the fact; the review is an opinion about the code.
+    updateRunLastPauseReason(
+      runId,
+      testGateBlockReason(gateFinal, artifactsByType.has('test-fix')) +
+        (reviewRejected ? ` · 팀장도 수정을 요구했어요 — ${verdictGist(finalReview) || truncate(finalReview, 120)}` : ''),
+    );
+  } else if (reviewRejected) {
     // The complaint, not the review: the whole thing used to be pasted in and
     // the actual problem sat past the cut-off (see shared/text.verdictGist).
     updateRunLastPauseReason(runId, `팀장이 수정을 요구했어요 — ${verdictGist(finalReview) || truncate(finalReview, 180)}`);
@@ -853,7 +994,26 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
   // M56 ⑥: the "after" screenshot (approved or not). Bounded and never fails the run.
   await maybeCaptureRunScreen({ runId, kind: 'after', cwd: workspacePath, settings: getWorkspaceSettings(projectPath) });
 
-  return { runId, status: 'completed', verdict };
+  return { runId, status: 'completed', verdict, ...(testsFailed ? { testsFailed: true } : {}) };
+}
+
+/**
+ * Stages shown the run's whole change (base..HEAD) instead of only their
+ * parents' summaries — everyone who judges the work (M59).
+ */
+const REVIEWS_RUN_CHANGES: ReadonlySet<ArtifactType> = new Set<ArtifactType>([
+  'test-result',
+  'security-review',
+  'review',
+  'direction',
+]);
+
+/** Stops the run as cancelled between stages (the M59 test gate's own cancel point). */
+function cancelBetweenStages(runId: string, emit: (event: WsEvent) => void, reason: string): RunPipelineResult {
+  updateRunStatus(runId, 'cancelled');
+  updateRunLastPauseReason(runId, reason);
+  emit({ type: 'run-completed', runId, status: 'cancelled', completedAt: new Date().toISOString() });
+  return { runId, status: 'cancelled', reason };
 }
 
 function errorMessage(err: unknown): string {

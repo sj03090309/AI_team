@@ -15,7 +15,7 @@ export type PhoneNotifyEvent = (typeof PHONE_NOTIFY_EVENTS)[number];
 
 export const PHONE_NOTIFY_EVENT_LABELS: Record<PhoneNotifyEvent, string> = {
   done: '일을 다 끝냈을 때',
-  'needs-review': '팀장이 수정을 요구했을 때',
+  'needs-review': '팀장이 수정을 요구했거나 테스트가 통과하지 않을 때',
   failed: '일이 실패했을 때',
   'plan-approval': '계획 승인이 필요할 때',
   'auth-problem': '로그인이 풀렸을 때',

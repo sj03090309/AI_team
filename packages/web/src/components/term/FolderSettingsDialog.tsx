@@ -10,6 +10,7 @@ import {
   isFormDirty,
   normalizeForm,
   rulesCounter,
+  testCommandWarning,
   type FolderSettingsForm,
 } from './folderSettingsModel';
 
@@ -96,8 +97,10 @@ function SettingsDialog({ path }: { path: string }) {
 
   const errors = formErrors(form);
   const hasErrors = Object.keys(errors).length > 0;
-  const dirty = isFormDirty(form, formFromView(view));
+  const savedForm = formFromView(view);
+  const dirty = isFormDirty(form, savedForm);
   const counter = rulesCounter(form.rules);
+  const testWarning = testCommandWarning(view, normalizeForm(form).testCommand !== savedForm.testCommand);
 
   function set<K extends keyof FolderSettingsForm>(key: K, value: string) {
     setForm((f) => ({ ...f, [key]: value }));
@@ -188,8 +191,9 @@ function SettingsDialog({ path }: { path: string }) {
             <Field
               id="fs-test"
               label="테스트 명령"
-              help="개발자·QA·팀장에게 알려 줘요. 끝내기 전에 이 명령을 돌려서 통과시키라고 해요."
+              help="작업 전과 코드 작업이 끝난 뒤에 서버가 이 폴더에서 직접 돌려 확인해요. 개발자·QA·팀장에게도 알려 줘요. 비워 두면 package.json이나 pytest 설정을 보고 알아서 찾아요."
               error={errors.testCommand}
+              warning={testWarning}
             >
               <input
                 id="fs-test"
@@ -291,6 +295,7 @@ function Field({
   label,
   help,
   error,
+  warning,
   aside,
   children,
 }: {
@@ -298,6 +303,8 @@ function Field({
   label: string;
   help?: string;
   error?: string;
+  /** Not an error — saving still works — but worth knowing (shown above the help). */
+  warning?: string;
   aside?: ReactNode;
   children: ReactNode;
 }) {
@@ -310,6 +317,11 @@ function Field({
         {aside && <span className="ml-auto">{aside}</span>}
       </div>
       {children}
+      {!error && warning && (
+        <p className="text-[12.5px] leading-relaxed" style={{ color: 'var(--warn)' }} role="status">
+          {warning}
+        </p>
+      )}
       {error ? (
         <p className="text-[12.5px]" style={{ color: 'var(--danger)' }} role="alert">
           {error}

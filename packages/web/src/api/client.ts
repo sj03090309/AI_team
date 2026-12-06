@@ -19,6 +19,7 @@ import type {
   CaptureKind,
   PutWorkspaceSettingsBody,
   RunCapture,
+  TestGateRecord,
   WorkspaceSettingsView,
 } from '@aiteam/shared';
 import type { CreateScheduleInput, Schedule, UpdateScheduleInput } from '@aiteam/shared';
@@ -694,6 +695,13 @@ export async function getRunCaptures(runId: string): Promise<RunCapture[]> {
   const res = await fetch(`${API_BASE}/runs/${encodeURIComponent(runId)}/captures`);
   if (!res.ok) return [];
   return ((await res.json()) as { captures: RunCapture[] }).captures;
+}
+
+/** GET /api/runs/:id/test-gate — the server's own test runs for a run (M59), oldest first. [] when unavailable. */
+export async function getTestGate(runId: string): Promise<TestGateRecord[]> {
+  const res = await fetch(`${API_BASE}/runs/${encodeURIComponent(runId)}/test-gate`);
+  if (!res.ok) return [];
+  return ((await res.json()) as { records: TestGateRecord[] }).records;
 }
 
 /** The image address of one capture; `v` busts the browser cache when it is retaken. */

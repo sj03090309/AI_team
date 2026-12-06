@@ -70,3 +70,126 @@ export function listRunCommits(runId: string): RunCommit[] {
     kind: r.kind === 'wip' ? 'wip' : 'stage',
   }));
 }
+
+// --- M59 인수인계 ---------------------------------------------------------------
+
+/** Writes down where a run started (the first value wins — a resume never moves it). */
+export function setRunBaseSha(runId: string, sha: string): void {
+  getDb()
+    .prepare('INSERT OR IGNORE INTO run_bases (run_id, base_sha, created_at) VALUES (?, ?, ?)')
+    .run(runId, sha, new Date().toISOString());
+}
+
+/** The commit a run started from, if it was written down. */
+export function getRunBaseSha(runId: string): string | null {
+  const row = getDb().prepare('SELECT base_sha FROM run_bases WHERE run_id = ?').get(runId) as
+    | { base_sha: string }
+    | undefined;
+  return row?.base_sha ?? null;
+}
+
+/** Why a stage stopped part-way — said back to it when it starts again. */
+export type InterruptReason = 'rate-limit' | 'connection' | 'cancelled' | 'error' | 'over-budget' | 'auth';
+
+export interface StageResumeNote {
+  id: number;
+  stage: string;
+  produces: string;
+  /** HEAD when the interrupted attempt started. */
+  baseSha: string;
+  /** The [wip] commit it left, null when it had changed nothing. */
+  wipSha: string | null;
+  files: string[];
+  reportTail: string;
+  reason: InterruptReason;
+  createdAt: string;
+}
+
+export function insertStageResumeNote(runId: string, note: Omit<StageResumeNote, 'id' | 'createdAt'>): void {
+  getDb()
+    .prepare(
+      `INSERT INTO stage_resume_notes
+         (run_id, stage, produces, base_sha, wip_sha, files_json, report_tail, reason, created_at, consumed_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+    )
+    .run(
+      runId,
+      note.stage,
+      note.produces,
+      note.baseSha,
+      note.wipSha,
+      JSON.stringify(note.files),
+      note.reportTail,
+      note.reason,
+      new Date().toISOString(),
+    );
+}
+
+const REASONS: ReadonlySet<string> = new Set<InterruptReason>([
+  'rate-limit',
+  'connection',
+  'cancelled',
+  'error',
+  'over-budget',
+  'auth',
+]);
+
+interface ResumeNoteRow {
+  id: number;
+  stage: string;
+  produces: string;
+  base_sha: string;
+  wip_sha: string | null;
+  files_json: string;
+  report_tail: string;
+  reason: string;
+  created_at: string;
+}
+
+/** Interruptions of this stage that no later attempt has finished yet, oldest first. */
+export function listPendingResumeNotes(runId: string, stage: string, produces: string): StageResumeNote[] {
+  const rows = getDb()
+    .prepare(
+      `SELECT * FROM stage_resume_notes
+        WHERE run_id = ? AND stage = ? AND produces = ? AND consumed_at IS NULL
+        ORDER BY id ASC`,
+    )
+    .all(runId, stage, produces) as ResumeNoteRow[];
+  return rows.map((r) => {
+    let files: string[] = [];
+    try {
+      const parsed: unknown = JSON.parse(r.files_json);
+      if (Array.isArray(parsed)) files = parsed.filter((f): f is string => typeof f === 'string');
+    } catch {
+      // A damaged list is just an empty one — the commit itself is still there.
+    }
+    return {
+      id: r.id,
+      stage: r.stage,
+      produces: r.produces,
+      baseSha: r.base_sha,
+      wipSha: r.wip_sha,
+      files,
+      reportTail: r.report_tail,
+      reason: REASONS.has(r.reason) ? (r.reason as InterruptReason) : 'error',
+      createdAt: r.created_at,
+    };
+  });
+}
+
+/** The stage finished, so its interruptions are history. */
+export function consumeResumeNotes(runId: string, stage: string, produces: string): void {
+  getDb()
+    .prepare(
+      `UPDATE stage_resume_notes SET consumed_at = ?
+        WHERE run_id = ? AND stage = ? AND produces = ? AND consumed_at IS NULL`,
+    )
+    .run(new Date().toISOString(), runId, stage, produces);
+}
+
+/** A rollback reverted the work these notes point at — none of them is worth resuming from. */
+export function discardResumeNotes(runId: string): void {
+  getDb()
+    .prepare('UPDATE stage_resume_notes SET consumed_at = ? WHERE run_id = ? AND consumed_at IS NULL')
+    .run(new Date().toISOString(), runId);
+}

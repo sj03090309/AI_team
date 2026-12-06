@@ -117,6 +117,7 @@ const DEFAULT_SUMMARY: Record<ArtifactType, (s: HistorySpec) => string> = {
   'test-result': () => '## 결과\n- 새로 만든 테스트가 모두 통과했어요.',
   rework: (s) => `지적받은 부분을 고쳤어요. (${s.files.length}개 파일)`,
   direction: () => '## 방향 확인\n원하던 방향과 맞아요.',
+  'test-fix': (s) => `서버가 돌린 테스트가 통과하도록 고쳤어요. (${s.files.length}개 파일)`,
 };
 
 function stageActivity(stage: string, s: HistorySpec): Array<[ActivityKind, string]> {

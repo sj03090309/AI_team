@@ -6,7 +6,8 @@ import { outputTail, realProcDeps, type ProcDeps } from './owner-commands.js';
 /**
  * M56 ⑨ 폴더별 준비 설정: what the owner saved for a folder, put to work —
  * the setup command before a fresh run, the test command and the rules in the
- * stage prompts. (The settings themselves live in db/workspace-settings.ts.)
+ * stage prompts. (The settings themselves live in db/workspace-settings.ts; the
+ * server's own run of the test command is orchestrator/test-gate.ts.)
  */
 
 /** How long the setup command (`pnpm install` in a fresh worktree…) may take. */
@@ -24,19 +25,34 @@ const REVIEW_STAGES = new Set(['techlead']);
  * say. Rules go to every stage; the test command only to the stages that
  * build, test or judge code.
  */
+export interface FolderPromptOptions {
+  /**
+   * The saved test command is one the agents' Bash guard refuses (`a && b`,
+   * `bun test`, `./scripts/test.sh`…). Telling them to run it would only burn
+   * turns on denied calls; the server runs it for them instead (M59).
+   */
+  testCommandAgentBlocked?: boolean;
+}
+
 export function renderFolderSettingsForPrompt(
   settings: Pick<WorkspaceSettingsFields, 'rules' | 'testCommand'>,
   stage: string,
+  options: FolderPromptOptions = {},
 ): string {
   const parts: string[] = [];
   const rules = settings.rules.trim();
   if (rules) parts.push(`${RULES_HEADING}\n${rules}`);
   const test = settings.testCommand.trim();
   if (test && ENGINEER_STAGES.has(stage)) {
-    parts.push(`${TEST_HEADING}\n이 폴더의 테스트 명령: \`${test}\` — 끝내기 전에 돌려서 통과시키세요.`);
+    parts.push(
+      options.testCommandAgentBlocked
+        ? `${TEST_HEADING}\n이 폴더의 테스트 명령: \`${test}\` — 이 명령은 팀원이 직접 돌릴 수 없는 형태예요(한 번에 단순한 명령 하나만 허용). ` +
+            '관련 테스트를 허용된 단순한 명령으로 돌려 확인하세요. 작업이 끝나면 서버가 이 명령을 그대로 돌려 확인해요.'
+        : `${TEST_HEADING}\n이 폴더의 테스트 명령: \`${test}\` — 끝내기 전에 돌려서 통과시키세요. 작업이 끝나면 서버도 이 명령을 직접 돌려 확인해요.`,
+    );
   } else if (test && REVIEW_STAGES.has(stage)) {
     parts.push(
-      `${TEST_HEADING}\n이 폴더의 테스트 명령: \`${test}\` — 엔지니어와 QA가 이 명령으로 통과를 확인했는지 보고 판단하세요.`,
+      `${TEST_HEADING}\n이 폴더의 테스트 명령: \`${test}\` — 서버가 직접 돌린 결과가 함께 있으면 그걸 근거로 판단하세요.`,
     );
   }
   return parts.join('\n\n');
@@ -46,8 +62,9 @@ export function appendFolderSettings(
   promptText: string,
   settings: Pick<WorkspaceSettingsFields, 'rules' | 'testCommand'>,
   stage: string,
+  options: FolderPromptOptions = {},
 ): string {
-  const section = renderFolderSettingsForPrompt(settings, stage);
+  const section = renderFolderSettingsForPrompt(settings, stage, options);
   return section ? `${promptText}\n\n${section}` : promptText;
 }
 

@@ -15,7 +15,11 @@ export const WORKSPACE_URL_MAX = 300;
 export const workspaceSettingsFieldsSchema = z.object({
   /** Run in the task's working folder before the first stage of a fresh run (e.g. `pnpm install`). */
   setupCommand: z.string().max(WORKSPACE_COMMAND_MAX),
-  /** Told to the engineers, QA and the tech lead (e.g. `pnpm test`). */
+  /**
+   * Told to the engineers, QA and the tech lead (e.g. `pnpm test`), and run by
+   * the server itself before and after the code stages (M59 test gate). Empty =
+   * found in the folder (package.json / pytest), if there is one.
+   */
   testCommand: z.string().max(WORKSPACE_COMMAND_MAX),
   /** Appended to every stage prompt under "이 폴더의 규칙". */
   rules: z.string().max(WORKSPACE_RULES_MAX),
@@ -41,8 +45,19 @@ export interface WorkspaceSettings extends WorkspaceSettingsFields {
 /** GET /api/workspace-settings?path=… and PUT /api/workspace-settings both answer with this. */
 export interface WorkspaceSettingsView {
   settings: WorkspaceSettings;
-  /** Read-only: guide files the engines already read on their own. */
+  /**
+   * Read-only: the folder's guide files. The engines do not load them on their
+   * own; the server hands CLAUDE.md (or, without it, AGENTS.md) to every stage
+   * as reference text (M59, server orchestrator/context.ts).
+   */
   guides: { claudeMd: boolean; agentsMd: boolean };
+  /**
+   * M59: the saved test command is one the team's agents are not allowed to
+   * run themselves (`a && b`, `bun test`, `./scripts/test.sh`…). It is still
+   * saved and the server still runs it at the end of a task — the owner is
+   * just told the agents cannot.
+   */
+  testCommandAgentBlocked: boolean;
 }
 
 export const EMPTY_WORKSPACE_SETTINGS: WorkspaceSettingsFields = {

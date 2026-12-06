@@ -61,14 +61,39 @@ export function rulesCounter(rules: string): { text: string; over: boolean } {
   return { text: `${rules.length.toLocaleString()} / ${WORKSPACE_RULES_MAX.toLocaleString()}`, over: rules.length > WORKSPACE_RULES_MAX };
 }
 
-/** The read-only note about the guide files the engines read on their own. */
+/** How much of the guide file the server hands each stage (server orchestrator/context.ts REPO_GUIDE_MAX_CHARS). */
+export const GUIDE_MAX_CHARS = 4000;
+
+/**
+ * The read-only note about the folder's guide files. The engines do not load
+ * them by themselves; the server attaches CLAUDE.md — or AGENTS.md when there
+ * is no CLAUDE.md — to every stage as reference text, up to 4,000 characters.
+ */
 export function guidesNote(guides: WorkspaceSettingsView['guides'] | undefined): string {
   if (!guides) return '';
   const have = [guides.claudeMd && 'CLAUDE.md', guides.agentsMd && 'AGENTS.md'].filter(Boolean) as string[];
   if (have.length === 0) {
     return '이 폴더에는 CLAUDE.md · AGENTS.md가 없어요. 위 규칙만 팀에게 전달돼요.';
   }
-  return `이 폴더에 ${have.join(' · ')}이(가) 있어요. 팀이 따로 읽으니, 여기 규칙과 겹치지 않게 적으면 돼요.`;
+  const used = guides.claudeMd ? 'CLAUDE.md' : 'AGENTS.md';
+  const limit = GUIDE_MAX_CHARS.toLocaleString();
+  return (
+    `이 폴더에 ${have.join(' · ')}이(가) 있어요. ${used}의 앞부분 ${limit}자를 모든 단계에 참고 자료로 붙여 줘요` +
+    (guides.claudeMd && guides.agentsMd ? ' (AGENTS.md는 CLAUDE.md가 없을 때만 써요)' : '') +
+    '. 여기 규칙과 겹치지 않게 적으면 돼요.'
+  );
+}
+
+/**
+ * Under the test command, once it is saved: the agents' command guard refuses
+ * it (chained commands, a runner or script it does not know), so only the
+ * server can run it. '' when there is nothing to say — including while the
+ * field has unsaved edits, since the check is the server's and ran on the
+ * saved value.
+ */
+export function testCommandWarning(view: WorkspaceSettingsView | null | undefined, dirty: boolean): string {
+  if (!view || dirty || !view.testCommandAgentBlocked) return '';
+  return '팀원은 이 명령을 직접 못 돌려요. 대신 작업 끝에 서버가 돌려서 확인해요.';
 }
 
 /** The last folder segment, for the dialog title. */

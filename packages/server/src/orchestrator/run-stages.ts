@@ -12,7 +12,7 @@ import {
 } from '@aiteam/shared';
 import { deleteArtifactsByTypes, listArtifactsByRun } from '../db/artifacts.js';
 import { getRun, updateRunLastPauseReason } from '../db/runs.js';
-import { listRunCommits, listStageTimes, type RunCommit } from '../db/run-stages.js';
+import { discardResumeNotes, listRunCommits, listStageTimes, type RunCommit } from '../db/run-stages.js';
 import { getTaskByRunId, listTasksByWorkspace, updateTask } from '../db/tasks.js';
 import { planTask } from '../presets/compose.js';
 import { resolvePreset } from '../presets/index.js';
@@ -287,8 +287,11 @@ export function rollbackRunToStage(runId: string, toStage: string): RollbackOutc
   // and handing back the same, now-empty, result.
   deleteArtifactsByTypes(
     runId,
-    [...planned.slice(index + 1).flatMap((p) => (p.produces ? [p.produces] : [])), 'rework'],
+    [...planned.slice(index + 1).flatMap((p) => (p.produces ? [p.produces] : [])), 'rework', 'test-fix'],
   );
+  // M59: a stage cut short after this point left [wip] notes that now point at
+  // reverted work; the redo starts clean instead of "continuing" from them.
+  discardResumeNotes(runId);
   const updated = markNeedsReview(
     runId,
     task,

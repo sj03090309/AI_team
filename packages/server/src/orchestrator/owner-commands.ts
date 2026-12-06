@@ -33,9 +33,17 @@ export interface BackgroundProc {
   stop(): Promise<void>;
 }
 
+/** Extras for runShell (M59 test gate): stop on request, and a trimmed environment. */
+export interface RunShellOptions {
+  /** Aborting kills the whole process group, like a timeout does. */
+  signal?: AbortSignal;
+  /** Environment for the command; process.env when omitted. */
+  env?: NodeJS.ProcessEnv;
+}
+
 export interface ProcDeps {
   /** Runs a command line in the owner's shell. Never rejects. */
-  runShell(command: string, cwd: string, timeoutMs: number): Promise<ProcResult>;
+  runShell(command: string, cwd: string, timeoutMs: number, options?: RunShellOptions): Promise<ProcResult>;
   /** Starts a long-running command line in the owner's shell. */
   startShell(command: string, cwd: string): BackgroundProc;
   /** Runs a program directly (no shell). Never rejects. */
@@ -82,12 +90,12 @@ function track(child: ChildProcess): void {
   });
 }
 
-function spawnGroup(file: string, args: string[], cwd: string | undefined) {
+function spawnGroup(file: string, args: string[], cwd: string | undefined, env: NodeJS.ProcessEnv = process.env) {
   const child = spawn(file, args, {
     cwd,
     detached: true,
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: process.env,
+    env,
   });
   let output = '';
   const append = (chunk: Buffer) => {
@@ -99,13 +107,19 @@ function spawnGroup(file: string, args: string[], cwd: string | undefined) {
   return { child, output: () => output.slice(-OUTPUT_KEEP_CHARS) };
 }
 
-function runToEnd(file: string, args: string[], cwd: string | undefined, timeoutMs: number): Promise<ProcResult> {
+function runToEnd(
+  file: string,
+  args: string[],
+  cwd: string | undefined,
+  timeoutMs: number,
+  options: RunShellOptions = {},
+): Promise<ProcResult> {
   return new Promise((resolvePromise) => {
     let settled = false;
     let timedOut = false;
     let spawned: ReturnType<typeof spawnGroup>;
     try {
-      spawned = spawnGroup(file, args, cwd);
+      spawned = spawnGroup(file, args, cwd, options.env);
     } catch (err) {
       resolvePromise({ code: null, timedOut: false, output: '', error: err instanceof Error ? err.message : String(err) });
       return;
@@ -113,10 +127,17 @@ function runToEnd(file: string, args: string[], cwd: string | undefined, timeout
     const { child, output } = spawned;
     track(child);
     const timers: NodeJS.Timeout[] = [];
+    const { signal } = options;
+    const onAbort = () => {
+      killGroup(child, 'SIGTERM');
+      timers.push(setTimeout(() => killGroup(child, 'SIGKILL'), KILL_GRACE_MS));
+      timers.push(setTimeout(() => finish({ code: null, timedOut, output: output() }), KILL_GRACE_MS + 2_000));
+    };
     const finish = (result: ProcResult) => {
       if (settled) return;
       settled = true;
       for (const t of timers) clearTimeout(t);
+      signal?.removeEventListener('abort', onAbort);
       liveGroups.delete(child);
       // Anything the command left running in its group goes with it.
       killGroup(child, 'SIGKILL');
@@ -137,13 +158,15 @@ function runToEnd(file: string, args: string[], cwd: string | undefined, timeout
         timers.push(setTimeout(() => finish({ code: null, timedOut: true, output: output() }), KILL_GRACE_MS + 2_000));
       }, timeoutMs),
     );
+    if (signal?.aborted) onAbort();
+    else signal?.addEventListener('abort', onAbort, { once: true });
   });
 }
 
 export const realProcDeps: ProcDeps = {
-  runShell(command, cwd, timeoutMs) {
+  runShell(command, cwd, timeoutMs, options) {
     const shell = ownerShell();
-    return runToEnd(shell.file, shell.args(command), cwd, timeoutMs);
+    return runToEnd(shell.file, shell.args(command), cwd, timeoutMs, options);
   },
 
   startShell(command, cwd) {

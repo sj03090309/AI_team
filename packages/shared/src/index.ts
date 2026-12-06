@@ -10,3 +10,4 @@ export * from './phone-notify.js';
 export * from './schedules.js';
 export * from './workspace-settings.js';
 export * from './review.js';
+export * from './test-gate.js';

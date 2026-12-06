@@ -54,7 +54,7 @@ interface RunBrief {
 }
 
 /** Artifact types whose payload is a git diff, newest last within a run. */
-const CODE_ARTIFACT_TYPES: ReadonlySet<ArtifactType> = new Set<ArtifactType>(['diff', 'ui-diff', 'rework']);
+const CODE_ARTIFACT_TYPES: ReadonlySet<ArtifactType> = new Set<ArtifactType>(['diff', 'ui-diff', 'rework', 'test-fix']);
 
 /**
  * Statuses a task can be put back in the queue from (M40).
