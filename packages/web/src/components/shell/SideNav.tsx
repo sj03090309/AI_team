@@ -66,7 +66,7 @@ export function SideNav() {
 
       <nav
         aria-label="메뉴"
-        className="-mx-3 flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-3 py-1 max-lg:mx-0 max-lg:min-w-[200px] max-lg:overflow-visible max-lg:p-0"
+        className="-mx-3 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-3 py-1 max-lg:mx-0 max-lg:min-w-[200px] max-lg:overflow-visible max-lg:p-0"
       >
         <StatusFilters value={statusFilter} counts={counts} known={known} onChange={setStatusFilter} />
         <FolderNav />

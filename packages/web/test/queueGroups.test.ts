@@ -262,6 +262,7 @@ describe('times', () => {
 
   test('elapsedLabel and the time column: running counts up, waiting is blank, the rest say when', () => {
     assert.equal(elapsedLabel(18), '18분째');
+    assert.equal(elapsedLabel(0), '방금 시작');
     assert.equal(elapsedLabel(125), '2시간째');
     const now = at(2026, 12, 6, 15, 0);
     const iso = new Date(now - 18 * 60_000).toISOString();

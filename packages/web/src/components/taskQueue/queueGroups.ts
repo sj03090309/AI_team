@@ -328,9 +328,10 @@ export function retryableIds(group: GroupView): string[] {
   return group.rows.filter((r) => r.kind === 'failed' || r.kind === 'review').map((r) => r.task.id);
 }
 
-/** "18분째" — minutes, or hours once it passes the hour. */
+/** "방금 시작" / "18분째" — minutes, or hours once it passes the hour. "0분째" reads like a stall. */
 export function elapsedLabel(minutes: number): string {
-  return minutes < 60 ? `${Math.max(0, minutes)}분째` : `${Math.floor(minutes / 60)}시간째`;
+  if (minutes < 1) return '방금 시작';
+  return minutes < 60 ? `${minutes}분째` : `${Math.floor(minutes / 60)}시간째`;
 }
 
 function sameDay(a: Date, b: Date): boolean {

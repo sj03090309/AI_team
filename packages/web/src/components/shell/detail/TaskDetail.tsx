@@ -249,16 +249,20 @@ function Loaded({ task }: { task: Task }) {
         </div>
       </div>
 
-      <ReplyBar
-        key={view.mode}
-        view={view}
-        onSend={view.mode === 'steer' ? steer.send : followUp.send}
-        busy={view.mode === 'steer' ? steer.busy : followUp.busy}
-        error={view.mode === 'steer' ? steer.error : followUp.error}
-        lastNote={lastNote}
-        stages={stageList}
-        consumed={steer.consumed}
-      />
+      {/* While the plan waits, the plan tab's own note box is where words for the team go —
+          a second "팀에게 한마디" box here would be the same thing twice. */}
+      {!waitingForPlan && (
+        <ReplyBar
+          key={view.mode}
+          view={view}
+          onSend={view.mode === 'steer' ? steer.send : followUp.send}
+          busy={view.mode === 'steer' ? steer.busy : followUp.busy}
+          error={view.mode === 'steer' ? steer.error : followUp.error}
+          lastNote={lastNote}
+          stages={stageList}
+          consumed={steer.consumed}
+        />
+      )}
 
       {deleteOpen && (
         <Suspense fallback={null}>

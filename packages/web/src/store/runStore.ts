@@ -894,6 +894,13 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
         getQuota()
           .then((quota) => set(quotaPatch(quota)))
           .catch(() => {});
+        // A resume (after rest, or after the owner approved the plan) flips the task
+        // back to running without a task-updated event: without this refetch the
+        // list and the detail keep saying "쉬는 중" until the next stage ends.
+        useJourneyStore.getState().bump();
+        getTasks()
+          .then((tasks) => setTasksIfChanged(set, tasks))
+          .catch(() => {});
         break;
       }
 

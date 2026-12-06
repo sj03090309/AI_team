@@ -119,7 +119,7 @@ export function StaffSection({
   return (
     <section
       aria-labelledby="side-staff-title"
-      className="flex max-h-[45%] min-h-[96px] shrink flex-col"
+      className="flex max-h-[55%] min-h-[96px] shrink flex-col"
       style={{ borderBottom: '1px solid var(--line)' }}
     >
       <div className="flex items-center justify-between gap-2 px-4 pb-1 pt-3">
@@ -136,7 +136,11 @@ export function StaffSection({
         </button>
       </div>
 
-      <div className="flex min-h-0 flex-col gap-2 overflow-y-auto px-4 pb-3 pt-1">
+      {/* The last 16px fade so a cut-off row reads as "more below"; most of it falls on the padding. */}
+      <div
+        className="flex min-h-0 flex-col gap-2 overflow-y-auto px-4 pb-3 pt-1"
+        style={{ maskImage: 'linear-gradient(to bottom, #000 calc(100% - 16px), transparent)' }}
+      >
         {!hydrated ? (
           <div className="flex flex-col gap-2" aria-busy="true" aria-label="직원 현황을 불러오는 중">
             <div className="skeleton h-16" />

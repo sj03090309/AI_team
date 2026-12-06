@@ -190,6 +190,20 @@ describe('applyEvent', () => {
     await flush();
   });
 
+  test('a resume refetches the list, so a task approved or rested back to work stops reading "쉬는 중"', async () => {
+    let status = 'paused';
+    const calls = stubFetch((url) =>
+      url === '/api/tasks' ? json({ tasks: [makeTask({ id: 'r1', status: status as 'paused' })], blockedTaskIds: [], runs: {} }) : json({}),
+    );
+    await store().loadTasks();
+    assert.equal(store().tasks[0].status, 'paused');
+    status = 'running';
+    apply({ type: 'resumed', taskId: 'r1', runId: 'run-1', resumedAt: '' } as WsEvent);
+    await flush();
+    assert.equal(store().tasks[0].status, 'running');
+    assert.ok(calls.filter((c) => c.url === '/api/tasks').length >= 2);
+  });
+
   test('task events refetch the list, keeping the old array when nothing visible changed', async () => {
     const rows = [makeTask({ id: 'k1', status: 'running' }), makeTask({ id: 'k2' })];
     const same = rows.map((r) => ({ ...r, prompt: 'prompt edits are not compared' }));
