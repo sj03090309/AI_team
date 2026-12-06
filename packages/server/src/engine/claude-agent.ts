@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import {
@@ -9,7 +9,8 @@ import {
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk';
 import { isCancelled, registerSession, unregisterSession } from './cancellation.js';
-import { DEFAULT_TASK_ENGINE, type SteerNote, type TaskEngine, type WsEvent } from '@aiteam/shared';
+import { DEFAULT_TASK_ENGINE, detectImageType, type SteerNote, type TaskEngine, type WsEvent } from '@aiteam/shared';
+import type { StageImage } from '../attachments/index.js';
 import { looksLikeSecretPath } from '../security/secret-paths.js';
 import { recordActivity, recordToolUse, type ActivityContext } from './activity.js';
 import {
@@ -26,7 +27,7 @@ import {
 } from './ask-owner.js';
 import { claudeCodeStatus } from './login-status.js';
 import { noteRateLimitInfo } from '../scheduler/usage-gate.js';
-import { deliverSteerNow, liveSteerDeliverer, openLiveSteer, StageInput } from './stage-input.js';
+import { deliverSteerNow, liveSteerDeliverer, openLiveSteer, StageInput, stageImageBlocks } from './stage-input.js';
 import { startStageTimer } from './stage-timer.js';
 
 export type PermissionMode = Options['permissionMode'];
@@ -77,6 +78,12 @@ export interface RunAgentStageParams {
    * questions it asks the owner (`question-asked` / `question-resolved`).
    */
   onEvent?: (event: WsEvent) => void;
+  /**
+   * Pictures the owner attached to the task (M59), for the stages that are
+   * shown them (see attachments/index.ts stageSeesImages). Claude gets them as
+   * image blocks in the first message; Codex as local_image inputs.
+   */
+  images?: readonly StageImage[];
 }
 
 export interface StageUsage {
@@ -537,6 +544,28 @@ async function fakeLiveWindow(params: RunAgentStageParams): Promise<string[]> {
   return lines;
 }
 
+/**
+ * The fake engine's trace of attached pictures (M59): it reads each file the
+ * way a real stage would and says what it found, in the report (`[images] …`)
+ * and the prompt log — so a test can tell which stages were shown pictures.
+ */
+function fakeImageLines(params: RunAgentStageParams): string[] {
+  if (!params.images?.length || isCancelled(params.runId)) return [];
+  const seen = params.images.map((img) => {
+    try {
+      const bytes = readFileSync(img.path);
+      return `${detectImageType(bytes) ?? 'unknown'}:${bytes.length}`;
+    } catch {
+      return 'missing';
+    }
+  });
+  const line = `[images] ${params.images.length}장 받음 (${seen.join(', ')})`;
+  if (process.env.AITEAM_TEST_PROMPT_LOG) {
+    appendFileSync(process.env.AITEAM_TEST_PROMPT_LOG, `=== ${params.stage} (images)\n${line}\n`);
+  }
+  return [line];
+}
+
 /** The fake result with what happened during its live window appended. */
 function withLiveLines(result: RunAgentStageResult, lines: string[]): RunAgentStageResult {
   if (lines.length === 0 || result.cancelled || result.isError) return result;
@@ -884,7 +913,7 @@ export async function runAgentStage(params: RunAgentStageParams): Promise<RunAge
   // outside a test run.
   if (process.env.AITEAM_TEST_FAKE_ENGINE === '1') {
     const liveLines = await fakeLiveWindow(params);
-    return withLiveLines(fakeRunAgentStage(params), liveLines);
+    return withLiveLines(fakeRunAgentStage(params), [...fakeImageLines(params), ...liveLines]);
   }
 
   if ((params.engine ?? DEFAULT_TASK_ENGINE) === 'codex') {
@@ -999,7 +1028,9 @@ export async function runClaudeStage(
   // more queued (see the result handling below) — until then the session
   // waits for more input instead of ending.
   const input = new StageInput();
-  input.push(promptText);
+  // M59: the attached pictures ride on the first message, ahead of the prompt.
+  const { blocks: imageBlocks } = stageImageBlocks(params.images);
+  input.push(promptText, { images: imageBlocks });
   // A stage that belongs to a run (`role` set) can be talked to; side calls
   // (assistant, study, scout) stay one-shot and unattended.
   const live = params.role !== undefined;

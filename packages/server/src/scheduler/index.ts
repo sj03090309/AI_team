@@ -1,4 +1,5 @@
 import { TASK_ENGINES, type Task, type TaskEngine, type TaskStatus, type WsEvent } from '@aiteam/shared';
+import { stageImagesOf } from '../attachments/index.js';
 import { config } from '../config.js';
 import { getQuotaState, rolloverWindowIfElapsed, updateQuotaState } from '../db/quota.js';
 import { listRuns, updateRunLastPauseReason, updateRunStatus } from '../db/runs.js';
@@ -499,6 +500,8 @@ async function runTask(task: Task, cwd?: string, note?: string): Promise<void> {
     onEvent: broadcast,
     engine: task.engine,
     holdAfterPlan: task.planFirst === true,
+    // M59: the pictures the owner attached to this task.
+    images: stageImagesOf(task.id),
   });
 
   // Stopped for the owner, not for a rate limit (M55-④): no sleep, no backoff,

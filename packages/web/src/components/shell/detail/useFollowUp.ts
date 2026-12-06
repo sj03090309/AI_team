@@ -5,6 +5,7 @@ import { useRunStore } from '../../../store/runStore';
 import { openTask } from '../../../store/shellStore';
 import { plainError } from '../../journey/journeyModel';
 import { canFollowUp } from '../../taskQueue/taskQueueModel';
+import type { SendExtras } from './ReplyBar';
 
 /** The reply box's one line when the team can't do part of a follow-up (M59). */
 export function followUpWarning(warnings: readonly PrecheckWarning[]): string {
@@ -25,7 +26,7 @@ export function useFollowUp(task: Task) {
   const askedAbout = useRef<string | null>(null);
 
   /** True when the follow-up was queued (the box can clear itself). */
-  async function send(text: string): Promise<boolean> {
+  async function send(text: string, extras: SendExtras = {}): Promise<boolean> {
     const prompt = text.trim();
     if (inFlight.current || !prompt) return false;
     if (!canFollowUp(useRunStore.getState().tasks, task.id)) {
@@ -49,7 +50,10 @@ export function useFollowUp(task: Task) {
           return false;
         }
       }
-      const created = await createFollowUp(task.id, prompt);
+      const created = await createFollowUp(task.id, prompt, {
+        images: extras.images,
+        inheritImages: extras.inheritImages,
+      });
       // Wait for the list to know the new task, or the pane would open onto "찾지 못했어요".
       await useRunStore.getState().loadTasks();
       openTask(created.id);

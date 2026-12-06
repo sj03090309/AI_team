@@ -373,6 +373,11 @@ const mergePr: Handler = ({ engine, state, params, ctx }) => {
 
 // --- tasks -------------------------------------------------------------------
 
+/**
+ * Pictures (M59 사진 첨부) sent with a demo task or follow-up are not kept:
+ * nothing leaves the page, and there is no server to hand them back — the task
+ * is made as if none were attached, so no thumbnail can point at nothing.
+ */
 const createTask: Handler = (call) => {
   const prompt = text(call.body.prompt);
   const workspacePath = text(call.body.workspacePath);

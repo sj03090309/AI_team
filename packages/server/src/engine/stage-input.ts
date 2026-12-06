@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import type { SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
-import type { SteerNote, WsEvent } from '@aiteam/shared';
+import type { ImageMediaType, SteerNote, WsEvent } from '@aiteam/shared';
+import type { StageImage } from '../attachments/index.js';
 import { consumeSteerNotes } from '../db/steer.js';
 import { renderSteerSection } from './steer-prompt.js';
 
@@ -31,11 +33,12 @@ export class StageInput implements AsyncIterable<SDKUserMessage> {
    * delivered as written (no `@file` expansion or slash commands from the
    * owner's text) and folded into the running turn. False once closed.
    */
-  push(text: string, opts: { live?: boolean } = {}): boolean {
+  push(text: string, opts: { live?: boolean; images?: readonly StageImageBlock[] } = {}): boolean {
     if (this.done) return false;
     this.queue.push({
       type: 'user',
-      message: { role: 'user', content: [{ type: 'text', text }] },
+      // Pictures first, then the words that talk about them (M59 사진 첨부).
+      message: { role: 'user', content: [...(opts.images ?? []), { type: 'text', text }] },
       parent_tool_use_id: null,
       ...(opts.live ? { priority: 'next' as const, client_composed: true as const, uuid: randomUUID() } : {}),
     });
@@ -69,6 +72,31 @@ export class StageInput implements AsyncIterable<SDKUserMessage> {
       });
     }
   }
+}
+
+/** One attached picture as a content block of the stage's first message. */
+export interface StageImageBlock {
+  type: 'image';
+  source: { type: 'base64'; media_type: ImageMediaType; data: string };
+}
+
+/**
+ * Reads a stage's pictures into content blocks (M59). A file that has gone
+ * missing is left out and counted — the stage still runs on the words.
+ */
+export function stageImageBlocks(images: readonly StageImage[] | undefined): { blocks: StageImageBlock[]; missing: number } {
+  const blocks: StageImageBlock[] = [];
+  let missing = 0;
+  for (const image of images ?? []) {
+    try {
+      const data = readFileSync(image.path).toString('base64');
+      blocks.push({ type: 'image', source: { type: 'base64', media_type: image.mediaType, data } });
+    } catch (err) {
+      missing += 1;
+      console.warn(`[engine] 첨부 사진을 읽지 못해 빼고 보내요 (${image.path}): ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  return { blocks, missing };
 }
 
 /** What a stage that is already working reads when the owner adds a note. */

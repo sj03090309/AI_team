@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import {
+  ATTACHMENT_BODY_LIMIT,
   DEFAULT_TASK_ENGINE,
   computeNextRunAt,
   createScheduleSchema,
@@ -42,7 +43,17 @@ function nextIso(rule: Pick<Schedule, 'repeat' | 'timeOfDay' | 'weekday'>, now =
 export function registerScheduleRoutes(app: FastifyInstance): void {
   app.get('/api/schedules', async () => ({ schedules: listSchedules() }));
 
-  app.post('/api/schedules', async (request, reply) => {
+  // The pictures' body limit only so the refusal below can be said plainly
+  // instead of a bare "body too large" (M59).
+  app.post('/api/schedules', { bodyLimit: ATTACHMENT_BODY_LIMIT }, async (request, reply) => {
+    // Pictures on a schedule are not supported yet (M59 사진 첨부): the
+    // schedule would have to keep them and hand a copy to every run.
+    const sent = (request.body as { images?: unknown } | null)?.images;
+    if (Array.isArray(sent) && sent.length > 0) {
+      return reply.code(400).send({
+        error: '예약 작업에는 아직 사진을 붙일 수 없어요. 사진을 빼고 예약하거나, “지금 맡기기”로 보내 주세요.',
+      });
+    }
     const parsed = createScheduleSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: firstIssue(parsed.error), issues: parsed.error.issues });
     const body = parsed.data;

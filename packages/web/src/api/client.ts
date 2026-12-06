@@ -26,7 +26,7 @@ import type {
   TestGateRecord,
   WorkspaceSettingsView,
 } from '@aiteam/shared';
-import type { CreateScheduleInput, Schedule, UpdateScheduleInput } from '@aiteam/shared';
+import type { CreateScheduleInput, ImageUpload, Schedule, UpdateScheduleInput } from '@aiteam/shared';
 
 const API_BASE = '/api';
 
@@ -119,6 +119,8 @@ export interface CreateTaskInput {
   isolated?: boolean;
   /** 혼자 빠르게 — one engineer, nothing else (M59). */
   solo?: boolean;
+  /** 사진 첨부 (M59): up to five pictures, already shrunk in the browser. */
+  images?: ImageUpload[];
 }
 
 async function parseErrorMessage(res: Response, fallback: string): Promise<string> {
@@ -455,11 +457,16 @@ export async function dismissAllBacklog(source?: string): Promise<number> {
  * produced, and the last review verdict, so the team extends the existing
  * work instead of starting over.
  */
-export async function createFollowUp(taskId: string, prompt: string): Promise<Task> {
+export async function createFollowUp(
+  taskId: string,
+  prompt: string,
+  /** M59: new pictures, and whether the earlier task's go along (the server's default: yes). */
+  opts: { images?: ImageUpload[]; inheritImages?: boolean } = {},
+): Promise<Task> {
   const res = await fetch(`${API_BASE}/tasks/${taskId}/follow-up`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ prompt }),
+    body: JSON.stringify({ prompt, ...opts }),
   });
   if (!res.ok) {
     throw new Error(await parseErrorMessage(res, `Failed to create follow-up (HTTP ${res.status})`));
@@ -761,4 +768,9 @@ export async function getTestGate(runId: string): Promise<TestGateRecord[]> {
 export function runCaptureUrl(runId: string, kind: CaptureKind, v?: string): string {
   const base = `${API_BASE}/runs/${encodeURIComponent(runId)}/captures/${kind}.png`;
   return v ? `${base}?v=${encodeURIComponent(v)}` : base;
+}
+
+/** The address of one picture attached to a task (M59). */
+export function attachmentUrl(taskId: string, index: number): string {
+  return `${API_BASE}/tasks/${encodeURIComponent(taskId)}/attachments/${index}`;
 }

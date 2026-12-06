@@ -1,8 +1,11 @@
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
+  ATTACHMENT_BODY_LIMIT,
   DEFAULT_TASK_ENGINE,
+  imageUploadsSchema,
   TASK_ENGINES,
   taskPrecheckRequestSchema,
   taskStatusSchema,
@@ -14,6 +17,15 @@ import {
   type TaskStatus,
   type WsEvent,
 } from '@aiteam/shared';
+import {
+  attachmentFile,
+  attachmentsLandInRepo,
+  decodeImageUploads,
+  listAttachmentsByTask,
+  saveTaskAttachments,
+  withAttachments,
+  type DecodedImage,
+} from '../../attachments/index.js';
 import { config } from '../../config.js';
 import { clearReworkArtifact, listArtifactsByRun } from '../../db/artifacts.js';
 import {
@@ -89,7 +101,33 @@ const createTaskBodySchema = z.object({
   planFirst: z.boolean().optional(),
   /** M59 혼자 빠르게: one engineer, nothing else. */
   solo: z.boolean().optional(),
+  /** M59 사진 첨부: up to five pictures, base64. */
+  images: imageUploadsSchema.optional(),
 });
+
+/**
+ * Checks the pictures of a request that brings some (M59 사진 첨부), or says
+ * in plain words why they can't go: not a picture, too big, too many, or the
+ * server's picture folder would sit where git commits it.
+ */
+function checkImages(
+  uploads: z.infer<typeof imageUploadsSchema> | undefined,
+  workspacePath: string,
+): { ok: true; images: DecodedImage[] } | { ok: false; error: string } {
+  if (!uploads || uploads.length === 0) return { ok: true, images: [] };
+  const decoded = decodeImageUploads(uploads);
+  if (!decoded.ok) return decoded;
+  if (attachmentsLandInRepo(workspacePath)) {
+    return {
+      ok: false,
+      error: '사진을 둘 서버 폴더가 이 작업 폴더(저장소) 안에 있어서 붙일 수 없어요. DB_PATH를 저장소 밖으로 옮긴 뒤 다시 시도해 주세요.',
+    };
+  }
+  return decoded;
+}
+
+/** The words the owner reads when a request brought pictures where they don't go yet. */
+const IMAGES_ONE_TASK_ONLY = '사진은 한 번에 하나씩 맡길 때만 붙일 수 있어요. “한 줄에 하나씩”을 끄고 다시 보내 주세요.';
 
 /**
  * Refuses Codex work while Codex can't take it (not installed, not signed in,
@@ -105,6 +143,10 @@ async function engineError(engine: TaskEngine | undefined): Promise<string | nul
 const followUpBodySchema = z.object({
   prompt: z.string().min(1, '추가할 내용을 입력하세요'),
   title: z.string().optional(),
+  /** M59 사진 첨부: new pictures for this follow-up. */
+  images: imageUploadsSchema.optional(),
+  /** M59: carry the earlier task's pictures over (default) — false leaves them behind. */
+  inheritImages: z.boolean().optional(),
 });
 
 const updateTaskBodySchema = z.object({
@@ -171,7 +213,14 @@ export function queueFollowUpTask(
   parent: Task,
   request: string,
   title: string,
-  opts: { solo?: boolean; precheck?: PrecheckWarning[] } = {},
+  opts: {
+    solo?: boolean;
+    precheck?: PrecheckWarning[];
+    /** M59: pictures sent with the follow-up (already checked). */
+    images?: DecodedImage[];
+    /** M59: carry the parent's pictures over — on unless said otherwise, since the work continues. */
+    inheritImages?: boolean;
+  } = {},
 ): Task {
   const task = insertTask({
     id: randomUUID(),
@@ -186,6 +235,17 @@ export function queueFollowUpTask(
     solo: opts.solo,
     precheck: opts.precheck ?? precheckRequest(request, { engine: parent.engine, workspacePath: parent.workspacePath }),
   });
+  // Synchronous with the insert, so the scheduler never sees the task without
+  // its pictures; a failed write takes the task back out.
+  try {
+    saveTaskAttachments(task.id, {
+      images: opts.images,
+      inheritFrom: opts.inheritImages === false ? null : parent.id,
+    });
+  } catch (err) {
+    deleteTask(task.id);
+    throw err;
+  }
 
   broadcast({
     type: 'task-queued',
@@ -194,7 +254,7 @@ export function queueFollowUpTask(
     status: task.status,
     createdAt: task.createdAt,
   });
-  return task;
+  return withAttachments(task);
 }
 
 /**
@@ -240,7 +300,8 @@ export async function acceptAsIs(task: Task): Promise<{ prUrl: string | null; pu
 export function registerTaskRoutes(app: FastifyInstance): void {
   // --- M7 task queue (pure CRUD — the scheduler drains it independently) ---
 
-  app.post('/api/tasks', async (request, reply) => {
+  // Pictures make this body far bigger than anything else the API takes (M59).
+  app.post('/api/tasks', { bodyLimit: ATTACHMENT_BODY_LIMIT }, async (request, reply) => {
     const parsed = createTaskBodySchema.safeParse(request.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: 'Invalid request body', issues: parsed.error.issues });
@@ -261,6 +322,8 @@ export function registerTaskRoutes(app: FastifyInstance): void {
     }
     const unready = await engineError(parsed.data.engine);
     if (unready) return reply.code(400).send({ error: unready });
+    const images = checkImages(parsed.data.images, parsed.data.workspacePath);
+    if (!images.ok) return reply.code(400).send({ error: images.error });
 
     const task = insertTask({
       id: randomUUID(),
@@ -280,6 +343,16 @@ export function registerTaskRoutes(app: FastifyInstance): void {
         workspacePath: parsed.data.workspacePath,
       }),
     });
+    // Written in the same tick as the insert: the scheduler can't pick the
+    // task up between the two, and a failed write takes the task back out.
+    let attachments: Task['attachments'];
+    try {
+      attachments = saveTaskAttachments(task.id, { images: images.images });
+    } catch (err) {
+      deleteTask(task.id);
+      request.log.error(err, 'saving task attachments failed');
+      return reply.code(500).send({ error: '사진을 저장하지 못해 작업을 맡기지 않았어요. 잠시 뒤 다시 시도해 주세요.' });
+    }
 
     const event: WsEvent = {
       type: 'task-queued',
@@ -290,7 +363,7 @@ export function registerTaskRoutes(app: FastifyInstance): void {
     };
     broadcast(event);
 
-    return reply.code(201).send(task);
+    return reply.code(201).send(attachments.length > 0 ? { ...task, attachments } : task);
   });
 
   /**
@@ -305,6 +378,10 @@ export function registerTaskRoutes(app: FastifyInstance): void {
    * some lines landed and some didn't, is worse than a clean rejection.
    */
   app.post('/api/tasks/batch', async (request, reply) => {
+    // One picture set can't be split across lines (M59).
+    if (Array.isArray((request.body as { images?: unknown } | null)?.images)) {
+      return reply.code(400).send({ error: IMAGES_ONE_TASK_ONLY });
+    }
     const parsed = batchTaskBodySchema.safeParse(request.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: 'Invalid request body', issues: parsed.error.issues });
@@ -358,7 +435,9 @@ export function registerTaskRoutes(app: FastifyInstance): void {
     // removed. Storing it would mean keeping a second copy of the truth in
     // sync with the first. See db/tasks.listBlockedTaskIds.
     const blocked = listBlockedTaskIds();
-    const tasks = listTasks();
+    // With each task's pictures (M59), read in one query for the whole list.
+    const byTask = listAttachmentsByTask();
+    const tasks = listTasks().map((t) => withAttachments(t, byTask));
     // What the queue shows about each task's run — its PR and why it stopped —
     // in the same response (M47). The dashboard used to ask for every run
     // separately, one request per finished task on every load.
@@ -397,7 +476,7 @@ export function registerTaskRoutes(app: FastifyInstance): void {
    * produced, and the last review verdict are prepended as context. Runs in
    * the same workspace, and links back via parentTaskId.
    */
-  app.post('/api/tasks/:id/follow-up', async (request, reply) => {
+  app.post('/api/tasks/:id/follow-up', { bodyLimit: ATTACHMENT_BODY_LIMIT }, async (request, reply) => {
     const { id } = request.params as { id: string };
     const parsed = followUpBodySchema.safeParse(request.body);
     if (!parsed.success) {
@@ -416,8 +495,37 @@ export function registerTaskRoutes(app: FastifyInstance): void {
     const workspaceError = validateWorkspacePath(parent.workspacePath);
     if (workspaceError) return reply.code(400).send({ error: workspaceError });
 
-    const task = queueFollowUpTask(parent, parsed.data.prompt, parsed.data.title?.trim() || `${followUpTitleBase(parent)} — 이어서`);
+    const images = checkImages(parsed.data.images, parent.workspacePath);
+    if (!images.ok) return reply.code(400).send({ error: images.error });
+
+    let task: Task;
+    try {
+      task = queueFollowUpTask(parent, parsed.data.prompt, parsed.data.title?.trim() || `${followUpTitleBase(parent)} — 이어서`, {
+        images: images.images,
+        inheritImages: parsed.data.inheritImages,
+      });
+    } catch (err) {
+      request.log.error(err, 'queueing follow-up failed');
+      return reply.code(500).send({ error: '사진을 저장하지 못해 이어서 맡기지 않았어요. 잠시 뒤 다시 시도해 주세요.' });
+    }
     return reply.code(201).send(task);
+  });
+
+  /**
+   * One attached picture (M59), with the type the server read from its bytes.
+   * Behind the same loopback/origin guards as every /api route.
+   */
+  app.get('/api/tasks/:id/attachments/:index', async (request, reply) => {
+    const { id, index } = request.params as { id: string; index: string };
+    const file = /^\d{1,2}$/.test(index) ? attachmentFile(id, Number(index)) : null;
+    if (!file) return reply.code(404).send({ error: '그런 사진은 없어요' });
+    let bytes: Buffer;
+    try {
+      bytes = readFileSync(file.path);
+    } catch {
+      return reply.code(404).send({ error: '사진 파일을 찾지 못했어요' });
+    }
+    return reply.type(file.mediaType).header('content-disposition', 'inline').send(bytes);
   });
 
   /**

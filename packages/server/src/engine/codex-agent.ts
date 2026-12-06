@@ -37,9 +37,12 @@ import {
  *   tasks only — Claude's keep going.
  */
 
+/** One turn's input as the SDK takes it: text, plus pictures by path (M59 사진 첨부). */
+export type CodexTurnInput = string | Array<{ type: 'text'; text: string } | { type: 'local_image'; path: string }>;
+
 /** Minimal surface of the SDK's Thread this adapter uses — swapped out in tests. */
 export interface CodexThreadLike {
-  runStreamed(input: string, options?: { signal?: AbortSignal }): Promise<{ events: AsyncGenerator<CodexEvent> }>;
+  runStreamed(input: CodexTurnInput, options?: { signal?: AbortSignal }): Promise<{ events: AsyncGenerator<CodexEvent> }>;
 }
 
 /** The subset of ThreadEvent fields read here. */
@@ -299,8 +302,14 @@ export async function runCodexStage(
     promptText,
   ].join('\n');
 
+  // M59: attached pictures go in as files Codex opens itself — the paths are
+  // in the server's data folder, read by the CLI when the turn starts.
+  const turnInput: CodexTurnInput = params.images?.length
+    ? [{ type: 'text', text: input }, ...params.images.map((img) => ({ type: 'local_image' as const, path: img.path }))]
+    : input;
+
   try {
-    const { events } = await thread.runStreamed(input, { signal: ac.signal });
+    const { events } = await thread.runStreamed(turnInput, { signal: ac.signal });
     for await (const ev of events) {
       // A command and a search are fully described the moment they start, so
       // they show up live; a file change is only known once it is applied.
