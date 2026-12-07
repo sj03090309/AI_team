@@ -159,6 +159,9 @@ function fakeResumes(params: RunAgentStageParams): boolean {
   return (params.engine ?? DEFAULT_TASK_ENGINE) === 'claude' && params.resume !== undefined;
 }
 
+/** Calls that wrote a pass file so far (AITEAM_TEST_PASS_FILES) — numbers them apart. */
+let fakePassCount = 0;
+
 function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
   const zeroUsage: StageUsage = {
     inputTokens: 0,
@@ -337,6 +340,13 @@ function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
   // "already done" case, where an engineer finds the work in place.
   if (process.env.AITEAM_TEST_NOOP_STAGE !== params.stage) {
     writeFileSync(join(params.cwd, `${params.stage}.txt`), `${body}\n`);
+    // M61: AITEAM_TEST_PASS_FILES=1 has every call also leave a file of its
+    // own, so the same engineer's second pass (a rework) has a diff of its own
+    // instead of rewriting identical bytes.
+    if (process.env.AITEAM_TEST_PASS_FILES === '1') {
+      fakePassCount += 1;
+      writeFileSync(join(params.cwd, `${params.stage}-pass${fakePassCount}.txt`), `${body}\n`);
+    }
   }
 
   // M12: AITEAM_TEST_HUGE_USAGE_STAGE reports a large token count on the

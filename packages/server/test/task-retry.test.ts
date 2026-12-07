@@ -142,12 +142,26 @@ test('반려된 작업을 다시 시도하면 재작업 기회를 새로 받는�
     parentIds: [],
     payload: { summary: '이미 한 번 고쳤음' },
   });
+  // …그리고 고친 뒤 다시 본 팀장이 아직 수정을 요구했다.
+  await new Promise((r) => setTimeout(r, 5));
+  insertArtifact({
+    id: randomUUID(),
+    runId: run.id,
+    type: 'review',
+    producedBy: 'techlead',
+    parentIds: [],
+    payload: { summary: '조건부 승인 — 아직 한 군데 남았어요' },
+  });
 
   const res = await app.inject({ method: 'POST', url: `/api/tasks/${task.id}/retry` });
   assert.equal(res.statusCode, 200);
 
+  // M61: 기회는 지난 재작업을 지워서가 아니라 "한 번 더"를 적어서 준다 — 지우면
+  // 그 재작업을 처음부터 다시 하느라 돈을 또 낸다(retry-continue.test.ts).
   const left = listArtifactsByRun(run.id).filter((a) => a.type === 'rework');
-  assert.equal(left.length, 0, '재작업 기록이 남아 있으면 재개해도 또 아무 일이 없다');
+  assert.equal(left.length, 1, '지난 재작업 결과물은 남는다');
+  const { hasRetryPass } = await import('../src/db/run-stages.js');
+  assert.equal(hasRetryPass(run.id, 'rework'), true, '재작업을 한 번 더 할 기회가 열렸다');
 });
 
 test('멈춘 작업의 재시도는 재작업 기록을 건드리지 않는다', async () => {

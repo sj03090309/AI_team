@@ -198,3 +198,48 @@ export function discardResumeNotes(runId: string): void {
     .prepare('UPDATE stage_resume_notes SET consumed_at = ? WHERE run_id = ? AND consumed_at IS NULL')
     .run(new Date().toISOString(), runId);
 }
+
+// --- M61 다시 시도는 이어서 -------------------------------------------------------
+
+/** The fix passes a run is capped at one of, and an owner's retry can grant one more of. */
+export type RetryPassKind = 'rework' | 'test-fix';
+
+/**
+ * The owner clicked 다시 시도 on rejected work: one more pass of this kind.
+ * At most one is open at a time — a second click before it was used grants
+ * nothing extra. Returns whether a new one was written.
+ */
+export function grantRetryPass(runId: string, produces: RetryPassKind): boolean {
+  if (hasRetryPass(runId, produces)) return false;
+  getDb()
+    .prepare('INSERT INTO run_retry_passes (run_id, produces, granted_at, used_at) VALUES (?, ?, ?, NULL)')
+    .run(runId, produces, new Date().toISOString());
+  return true;
+}
+
+/** Whether an extra pass of this kind is granted and not used yet. */
+export function hasRetryPass(runId: string, produces: RetryPassKind): boolean {
+  return (
+    getDb()
+      .prepare('SELECT 1 FROM run_retry_passes WHERE run_id = ? AND produces = ? AND used_at IS NULL LIMIT 1')
+      .get(runId, produces) !== undefined
+  );
+}
+
+/**
+ * A pass of this kind finished, so whatever was granted for it is spent. Called
+ * on every finished pass, not only the granted one, so a grant can never linger
+ * and hand out an unasked-for pass later.
+ */
+export function useRetryPasses(runId: string, produces: RetryPassKind): void {
+  getDb()
+    .prepare('UPDATE run_retry_passes SET used_at = ? WHERE run_id = ? AND produces = ? AND used_at IS NULL')
+    .run(new Date().toISOString(), runId, produces);
+}
+
+/** A rollback took the work back — passes granted for the reverted work are void. */
+export function discardRetryPasses(runId: string): void {
+  getDb()
+    .prepare('UPDATE run_retry_passes SET used_at = ? WHERE run_id = ? AND used_at IS NULL')
+    .run(new Date().toISOString(), runId);
+}

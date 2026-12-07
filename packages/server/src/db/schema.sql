@@ -389,3 +389,20 @@ CREATE TABLE IF NOT EXISTS study_usage (
   cost_usd REAL NOT NULL,
   created_at TEXT NOT NULL
 );
+
+-- M61 다시 시도는 이어서: 반려된 작업(봐주세요)에서 오너가 다시 시도를 누르면, 실행당
+-- 1회로 묶인 재작업(rework)·테스트 고치기(test-fix)를 한 번 더 허락한다. 예전에는 이전
+-- 재작업 결과물을 지워서 상한을 풀었다 — 그러면 그 재작업을 처음부터 다시 했고, 화면의
+-- 바뀐 코드에서도 사라졌다. 이제 결과물은 그대로 두고 여기에 "한 번 더"를 적는다.
+-- produces = 'rework' | 'test-fix'. used_at = 그 기회로 돈 단계가 끝난 시각(끝나기 전에
+-- 멈추면 열린 채로 남아 다음 재개가 이어서 쓴다). 되돌리기는 열린 것을 닫는다.
+-- 새 표라 CREATE TABLE IF NOT EXISTS만으로 기존 DB에도 생긴다.
+CREATE TABLE IF NOT EXISTS run_retry_passes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id TEXT NOT NULL,
+  produces TEXT NOT NULL,
+  granted_at TEXT NOT NULL,
+  used_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_run_retry_passes_run ON run_retry_passes(run_id, produces);

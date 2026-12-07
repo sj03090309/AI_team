@@ -51,14 +51,26 @@ import { addLessons, extractLessons, renderLessonsForPrompt } from '../owner/les
 import { renderTrendsForPrompt } from '../owner/trends.js';
 import { appendOwnerNote, consumePlanNote, peekPlanNote, PLAN_PAUSE_REASON } from './plan-gate.js';
 import { CODE_ARTIFACTS, publishIfApproved } from './publish.js';
-import { maybeScheduleRework, verdictNeedsRework } from './rework.js';
+import {
+  maybeScheduleRework,
+  renderPriorRework,
+  reworkAwaitsReview,
+  verdictNeedsRework,
+  type ReworkLoopState,
+} from './rework.js';
 import { stageCheckpoint, stageCommitMessage, withStageLog } from './stage-log.js';
 import { recordUsage } from '../wallet/index.js';
 import { getWorkspaceSettings } from '../db/workspace-settings.js';
 import { appendFolderSettings, prepareFreshRun } from './folder-prep.js';
 import { maybeCaptureRunScreen } from './capture.js';
 import { usageGateBeforeStage } from '../scheduler/usage-gate.js';
-import { consumeResumeNotes, listPendingResumeNotes, setRunBaseSha } from '../db/run-stages.js';
+import {
+  consumeResumeNotes,
+  hasRetryPass,
+  listPendingResumeNotes,
+  setRunBaseSha,
+  useRetryPasses,
+} from '../db/run-stages.js';
 import {
   checkpointInterruptedStage,
   collectRunChanges,
@@ -363,13 +375,32 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
   // commits) for the stages it finished before the rate limit hit. Reload
   // them so this (re-)invocation skips those stages and continues from the
   // first one that hasn't produced its artifact yet.
-  for (const existing of listArtifactsByRun(runId)) {
+  const existingArtifacts = listArtifactsByRun(runId);
+  for (const existing of existingArtifacts) {
     artifactsByType.set(existing.type, {
       id: existing.id,
       producedBy: existing.producedBy,
       payload: existing.payload,
     });
   }
+
+  // M61: where the review↔fix loop stood when this invocation began, kept
+  // current as stages finish below. A rework the last invocation finished but
+  // nobody reviewed is owed its review — not a second fix.
+  let reworkPendingReview = reworkAwaitsReview(existingArtifacts);
+  const reworkLoop = (): ReworkLoopState => ({
+    awaitsReview: reworkPendingReview,
+    extraPass: hasRetryPass(runId, 'rework'),
+  });
+  // A new artifact moves the loop: a finished fix pass waits for its review
+  // (and spends whatever 다시 시도 granted for it); a review answers it.
+  const noteProduced = (produces: ArtifactType): void => {
+    if (produces === 'review') reworkPendingReview = false;
+    if (produces === 'rework' || produces === 'test-fix') {
+      if (produces === 'rework') reworkPendingReview = true;
+      useRetryPasses(runId, produces);
+    }
+  };
 
   // Mutable: a rejected review appends one fix stage (see maybeScheduleRework).
   const stages: StageDefinition[] = [...preset.stages];
@@ -423,7 +454,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
       // to the same 반려 it started with. Every 다시 시도 on a rejected task
       // therefore finished in about two seconds having changed nothing, which
       // from the outside is indistinguishable from the button being dead.
-      maybeScheduleRework(stages, artifactsByType, stageDef, artifactsByType.get(stageDef.produces)?.payload);
+      maybeScheduleRework(stages, artifactsByType, stageDef, artifactsByType.get(stageDef.produces)?.payload, reworkLoop());
       continue;
     }
 
@@ -538,6 +569,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
           payload,
         });
         artifactsByType.set(stageDef.produces, { id: artifactId, producedBy: agent.name, payload });
+        noteProduced(stageDef.produces);
         emit({
           type: 'artifact-created',
           runId,
@@ -616,6 +648,10 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     if (stageDef.produces === 'test-fix') {
       const failing = gateState(runId).latest;
       if (failing) handoff.push(renderTestFixPrompt(failing, agentCanRunTestCommand(workspacePath, failing.command)));
+    }
+    // M61: a second fix pass the owner's 다시 시도 granted builds on the first.
+    if (stageDef.produces === 'rework' && artifactsByType.has('rework')) {
+      handoff.push(renderPriorRework(artifactsByType.get('rework')?.payload as Partial<DiffPayload> | undefined));
     }
     // A stage that was cut off before continues from its [wip] commit, and its
     // finished diff starts where the first attempt did — not just the last part.
@@ -944,6 +980,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     });
 
     artifactsByType.set(stageDef.produces, { id: artifactId, producedBy: agent.name, payload });
+    noteProduced(stageDef.produces);
     // What this session's spend bought (M60) — see setLedgerArtifactId.
     setLedgerArtifactId(ledgerEntry.id, artifactId);
 
@@ -994,7 +1031,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
       );
     }
 
-    maybeScheduleRework(stages, artifactsByType, stageDef, payload);
+    maybeScheduleRework(stages, artifactsByType, stageDef, payload, reworkLoop());
 
     if (planNote) consumePlanNote(runId);
     if (resumeNotes.length > 0) consumeResumeNotes(runId, stageDef.stage, stageDef.produces);
