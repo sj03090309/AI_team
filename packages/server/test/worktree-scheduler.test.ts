@@ -22,7 +22,7 @@ const dir = mkdtempSync(join(tmpdir(), 'aiteam-wt-sched-'));
 process.env.DB_PATH = join(dir, 'db.sqlite');
 process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
 process.env.AITEAM_TEST_FAKE_ENGINE = '1';
-process.env.AITEAM_TEST_STAGE_DELAY_MS = '250';
+process.env.AITEAM_TEST_STAGE_DELAY_MS = '100';
 process.env.AITEAM_MIN_FREE_MB = '0';
 process.env.AITEAM_KEEP_AWAKE = '0';
 
