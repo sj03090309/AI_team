@@ -66,27 +66,6 @@ export function listArtifactsByRun(runId: string): Artifact[] {
 }
 
 /**
- * Removes a run's rework artifact so the engineer can have another pass (M44).
- *
- * The one-rework-per-run cap exists to stop the pipeline ping-ponging between
- * reviewer and engineer unattended — that is how a night's quota disappears.
- * It was never meant to bind a human who deliberately clicks 다시 시도 on a
- * rejected task: that click is a decision to spend more, exactly like the
- * fresh token headroom the retry route already grants. Without this, the
- * second retry of a rejected task found every artifact present, skipped every
- * stage, and returned to 봐주세요 in about two seconds — a button that answers
- * 200 and changes nothing.
- */
-export function clearReworkArtifact(runId: string): boolean {
-  // M59: the test gate's fix pass ('test-fix') is capped the same way, and a
-  // deliberate 다시 시도 lifts that cap the same way.
-  return (
-    getDb().prepare("DELETE FROM artifacts WHERE run_id = ? AND type IN ('rework', 'test-fix')").run(runId)
-      .changes > 0
-  );
-}
-
-/**
  * Removes a run's artifacts of the given types (M55-⑦ rollback). A stage counts
  * as done while its artifact exists, so dropping these is what makes the
  * stages that were rolled back run again on 다시 시도.

@@ -1,5 +1,8 @@
-import type { ArtifactType } from '@aiteam/shared';
+import type { ArtifactType, DiffPayload } from '@aiteam/shared';
+import { listArtifactsByRun } from '../db/artifacts.js';
+import { grantRetryPass, type RetryPassKind } from '../db/run-stages.js';
 import type { StageDefinition } from '../presets/feature-dev.js';
+import { gateState } from './test-gate.js';
 
 /**
  * Detects a tech-lead verdict that asks for changes. A run used to just STOP
@@ -25,18 +28,26 @@ export function verdictNeedsRework(reviewText: string): boolean {
  *
  * Still capped at one pass: `rework` in artifactsByType means the engineer
  * already had their turn on this run, and an unbounded review↔fix loop is
- * how a night's quota disappears.
+ * how a night's quota disappears. The owner's 다시 시도 on rejected work is
+ * what grants one more (M61, `loop.extraPass`) — and that pass continues from
+ * the previous one instead of replacing it.
+ *
+ * The other thing a resume can find (M61): the fix is done but the re-review
+ * never finished (a rate limit, a crash, a failed stage). Then the re-review
+ * alone is what is owed. It used to be dropped — the rework artifact existed,
+ * so nothing was scheduled, the run ended on the verdict written *before* the
+ * fix, and the owner's next 다시 시도 threw the fix away and paid for it again.
  */
 export function maybeScheduleRework(
   stages: StageDefinition[],
   artifactsByType: ReadonlyMap<ArtifactType, unknown>,
   stageDef: StageDefinition,
   payload: unknown,
+  loop: ReworkLoopState,
 ): void {
   if (stageDef.produces !== 'review') return;
-  if (artifactsByType.has('rework')) return;
+  // At most one fix pass per invocation, whatever was granted.
   if (stages.some((s) => s.produces === 'rework')) return;
-  if (!verdictNeedsRework((payload as { summary?: string } | null)?.summary ?? '')) return;
 
   const codeStage =
     stages.find((s) => s.produces === 'diff') ?? stages.find((s) => s.produces === 'ui-diff');
@@ -45,16 +56,32 @@ export function maybeScheduleRework(
   // land with nobody confirming it.
   const reviewStage = stages.find((s) => s.produces === 'review');
   if (!reviewStage) return;
+  const at = stages.indexOf(stageDef);
+  const hadRework = artifactsByType.has('rework');
+
+  if (hadRework && loop.awaitsReview) {
+    if (stages.some((s, i) => i > at && s.produces === 'review')) return;
+    stages.push(reReviewStage(reviewStage));
+    keepDirectionLast(stages, at);
+    console.log('[pipeline] 재작업은 끝났는데 재검토가 없어요 — 재검토부터 이어서 해요');
+    return;
+  }
+  if (hadRework && !loop.extraPass) return;
+  if (!verdictNeedsRework((payload as { summary?: string } | null)?.summary ?? '')) return;
 
   const consumes: ArtifactType[] = ['review'];
   if (artifactsByType.has('diff')) consumes.push('diff');
   if (artifactsByType.has('ui-diff')) consumes.push('ui-diff');
+  // A granted second pass sees the first one's report, and is not skipped as
+  // already produced: its artifact is a new one, next to the first.
+  if (hadRework) consumes.push('rework');
   stages.push({
     stage: codeStage.stage,
     consumes,
     produces: 'rework',
     permissionMode: 'acceptEdits',
     maxTurns: 24,
+    ...(hadRework ? { rerun: true } : {}),
   });
 
   // And have the lead look again (M44). Without this the run ends on the
@@ -64,23 +91,91 @@ export function maybeScheduleRework(
   // longer there. The re-check is what turns "we handed your complaint back"
   // into "we fixed it and confirmed".
   //
-  // Bounded by construction: rework runs at most once per run, so this
-  // appends at most one extra review. The stale verdict is dropped so the
-  // stage actually runs instead of being skipped as already-produced.
-  stages.push({
+  // Bounded by construction: one rework per invocation, so this appends at
+  // most one extra review. The stale verdict is dropped so the stage actually
+  // runs instead of being skipped as already-produced.
+  stages.push(reReviewStage(reviewStage));
+
+  keepDirectionLast(stages, at);
+
+  console.log(
+    hadRework
+      ? `[pipeline] 다시 시도 — "${codeStage.stage}"가 지난 재작업에 이어서 한 번 더 고친 뒤 재검토`
+      : `[pipeline] 리뷰가 수정을 요구 — "${codeStage.stage}"에게 재작업 1회 배정 후 재검토`,
+  );
+}
+
+/** The tech lead looking again, at the fix this time. */
+function reReviewStage(reviewStage: StageDefinition): StageDefinition {
+  return {
     stage: reviewStage.stage,
     rerun: true,
     consumes: [...new Set<ArtifactType>([...reviewStage.consumes, 'rework'])],
     produces: 'review',
     permissionMode: reviewStage.permissionMode,
     maxTurns: reviewStage.maxTurns,
+  };
+}
+
+// --- M61 다시 시도는 이어서 ---------------------------------------------------------
+
+/** Where the run's review↔fix loop stands, as the pipeline tracks it while it goes. */
+export interface ReworkLoopState {
+  /** A rework pass finished and no review has been written since — the re-review is owed. */
+  awaitsReview: boolean;
+  /** The owner granted one more rework pass (다시 시도 on rejected work) that is not used yet. */
+  extraPass: boolean;
+}
+
+type TypedArtifact = { type: ArtifactType; payload?: unknown };
+
+/** The latest rework is newer than the latest review. `artifacts` in the order they were made. */
+export function reworkAwaitsReview(artifacts: readonly TypedArtifact[]): boolean {
+  let rework = -1;
+  let review = -1;
+  artifacts.forEach((a, i) => {
+    if (a.type === 'rework') rework = i;
+    else if (a.type === 'review') review = i;
   });
+  return rework > review;
+}
 
-  keepDirectionLast(stages, stages.indexOf(stageDef));
+/**
+ * Whether the owner's 다시 시도 on this run should grant one more rework pass:
+ * the engineer already had theirs, and the review written after it still asks
+ * for changes. Before any rework the first pass is not capped yet, and a fix
+ * nobody reviewed gets its review without being asked — neither needs a grant.
+ */
+export function reworkPassWanted(artifacts: readonly TypedArtifact[]): boolean {
+  if (!artifacts.some((a) => a.type === 'rework')) return false;
+  if (reworkAwaitsReview(artifacts)) return false;
+  const review = [...artifacts].reverse().find((a) => a.type === 'review');
+  return verdictNeedsRework((review?.payload as { summary?: string } | null)?.summary ?? '');
+}
 
-  console.log(
-    `[pipeline] 리뷰가 수정을 요구 — "${codeStage.stage}"에게 재작업 1회 배정 후 재검토`,
-  );
+export const PRIOR_REWORK_HEADING = '## 지난 재작업에 이어서 하는 차례예요';
+
+/**
+ * What a granted second pass is told about the first (M61): it is already in
+ * the code, where, and that the job is what the newest review still asks for —
+ * not the whole fix again. The first pass's own report is a parent artifact
+ * already; this is only the part a summary cannot say.
+ */
+export function renderPriorRework(previous: Partial<DiffPayload> | null | undefined): string {
+  const files = previous?.filesChanged ?? [];
+  const shown = files.slice(0, 20);
+  const more = files.length - shown.length;
+  const where =
+    previous?.commitSha && previous.commitSha !== previous.baseSha
+      ? `커밋 \`${previous.commitSha.slice(0, 10)}\`` +
+        (shown.length ? ` (바뀐 파일: ${shown.join(', ')}${more > 0 ? ` 외 ${more}개` : ''})` : '')
+      : '지금 폴더';
+  return [
+    PRIOR_REWORK_HEADING,
+    `지난번 재작업은 이미 코드에 들어가 있어요 — ${where}. 그 뒤 팀장이 다시 봤고, 위의 최신 리뷰가 아직 남았다고 한 점이에요. 오너가 한 번 더 고치라고 다시 시도를 눌렀어요.`,
+    '- 처음부터 다시 하지 마세요. 지난 재작업은 그대로 두고, 최신 리뷰가 아직 지적하는 것만 고치세요.',
+    '- 지난 재작업을 되돌리거나 같은 변경을 다시 넣지 마세요. 먼저 지금 폴더 상태를 확인하세요.',
+  ].join('\n');
 }
 
 /**
@@ -100,4 +195,22 @@ function keepDirectionLast(stages: StageDefinition[], reviewAt: number): void {
   if (at === -1 || at === stages.length - 1) return;
   const [direction] = stages.splice(at, 1);
   stages.push(direction);
+}
+
+/**
+ * The owner clicked 다시 시도 on a rejected (봐주세요) run (M61): open one more
+ * pass of each capped fix loop that is actually what stands in the way — the
+ * rework when the newest review still rejects the fixed code, the test fix
+ * when the server's tests still end broken. Nothing is deleted: the previous
+ * pass stays as an artifact and in git, and the new pass continues from it.
+ * Returns the kinds granted.
+ */
+export function grantOwnerRetry(runId: string): RetryPassKind[] {
+  const artifacts = listArtifactsByRun(runId);
+  const granted: RetryPassKind[] = [];
+  if (reworkPassWanted(artifacts) && grantRetryPass(runId, 'rework')) granted.push('rework');
+  if (artifacts.some((a) => a.type === 'test-fix') && gateState(runId).verdict === 'regressed') {
+    if (grantRetryPass(runId, 'test-fix')) granted.push('test-fix');
+  }
+  return granted;
 }

@@ -11,6 +11,7 @@ import {
   type TestGateStatus,
   type TestGateVerdict,
 } from '@aiteam/shared';
+import { hasRetryPass } from '../db/run-stages.js';
 import { insertTestGateRun, listTestGateRuns } from '../db/test-gate.js';
 import { recordActivity } from '../engine/activity.js';
 import { guardBashCommand } from '../engine/claude-agent.js';
@@ -402,9 +403,16 @@ export function isGateBoundary(stages: readonly StageDefinition[], index: number
 
 type ArtifactMap = ReadonlyMap<ArtifactType, { payload: unknown }>;
 
-/** The one fix pass has been used (or is already queued) for this run. */
-export function testFixUsed(stages: readonly StageDefinition[], artifacts: ArtifactMap): boolean {
-  return artifacts.has('test-fix') || stages.some((s) => s.produces === 'test-fix');
+/**
+ * The one fix pass has been used (or is already queued) for this run. `extraPass`
+ * = the owner's 다시 시도 granted one more (M61) — still one per invocation.
+ */
+export function testFixUsed(
+  stages: readonly StageDefinition[],
+  artifacts: ArtifactMap,
+  extraPass = false,
+): boolean {
+  return stages.some((s) => s.produces === 'test-fix') || (artifacts.has('test-fix') && !extraPass);
 }
 
 /**
@@ -424,13 +432,15 @@ export function buildTestFixStage(
     [...before].reverse().find((s) => FIXABLE_CODE.has(s.produces) && changedFiles(s)) ??
     stages.find((s) => PLANNED_CODE.has(s.produces));
   if (!engineer) return null;
-  const consumes = (['diff', 'ui-diff', 'rework', 'test-result'] as const).filter((t) => artifacts.has(t));
+  const consumes = (['diff', 'ui-diff', 'rework', 'test-fix', 'test-result'] as const).filter((t) => artifacts.has(t));
   return {
     stage: engineer.stage,
     consumes: [...consumes],
     produces: 'test-fix',
     permissionMode: 'acceptEdits',
     maxTurns: 24,
+    // A second pass (M61) is a new artifact next to the first, not a skip.
+    ...(artifacts.has('test-fix') ? { rerun: true } : {}),
   };
 }
 
@@ -459,7 +469,7 @@ export async function testGateCheckpoint(p: {
   }
   const { baseline } = gateState(ctx.runId);
   if (testGateVerdict(record, baseline) !== 'regressed') return { kind: 'continue' };
-  if (testFixUsed(p.stages, p.artifacts)) return { kind: 'continue' };
+  if (testFixUsed(p.stages, p.artifacts, hasRetryPass(ctx.runId, 'test-fix'))) return { kind: 'continue' };
   const fix = buildTestFixStage(p.stages, p.upTo, p.artifacts);
   if (!fix) return { kind: 'continue' };
   console.log(`[test-gate] 테스트가 깨졌어요 — "${fix.stage}"에게 고칠 기회 1회 (${record.command})`);

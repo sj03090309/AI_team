@@ -27,7 +27,7 @@ import {
   type DecodedImage,
 } from '../../attachments/index.js';
 import { config } from '../../config.js';
-import { clearReworkArtifact, listArtifactsByRun } from '../../db/artifacts.js';
+import { listArtifactsByRun } from '../../db/artifacts.js';
 import {
   getRun,
   getRunsByIds,
@@ -51,6 +51,7 @@ import {
 import { cancelRun } from '../../engine/cancellation.js';
 import { buildFollowUpPrompt, followUpRequestOf } from '../../orchestrator/followup.js';
 import { publishRun } from '../../orchestrator/pipeline.js';
+import { grantOwnerRetry } from '../../orchestrator/rework.js';
 import { cleanupWorktreePath } from '../../orchestrator/worktree.js';
 import { resolvePreset } from '../../presets/index.js';
 import { precheckRequest, previewTask } from '../../presets/precheck.js';
@@ -650,8 +651,14 @@ export function registerTaskRoutes(app: FastifyInstance): void {
       // to stop the pipeline ping-ponging on its own overnight; a person
       // clicking 다시 시도 is not that loop, it is someone deciding to spend
       // more. Give the engineer another turn at the reviewer's findings.
+      //
+      // M61: as one more pass on top of the last one, not a replacement. This
+      // used to delete the previous rework, so every retry redid the fix from
+      // zero (and the 바뀐 코드 view lost it). Now the rework and every finished
+      // stage stay; the run resumes at the first thing not done — the review a
+      // finished fix never got, or the extra pass granted here.
       if (task.status === 'needs-review') {
-        clearReworkArtifact(run.id);
+        grantOwnerRetry(run.id);
       }
 
       updateRunLastPauseReason(run.id, null);

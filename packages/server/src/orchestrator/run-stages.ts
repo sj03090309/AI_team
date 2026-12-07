@@ -12,7 +12,13 @@ import {
 } from '@aiteam/shared';
 import { deleteArtifactsByTypes, listArtifactsByRun } from '../db/artifacts.js';
 import { getRun, updateRunLastPauseReason } from '../db/runs.js';
-import { discardResumeNotes, listRunCommits, listStageTimes, type RunCommit } from '../db/run-stages.js';
+import {
+  discardResumeNotes,
+  discardRetryPasses,
+  listRunCommits,
+  listStageTimes,
+  type RunCommit,
+} from '../db/run-stages.js';
 import { getTaskByRunId, getTaskWorktreePath, listTasksByWorkspace, setTaskWorkHead, updateTask } from '../db/tasks.js';
 import { presetForTask } from '../presets/compose.js';
 import { resolvePreset } from '../presets/index.js';
@@ -292,6 +298,8 @@ export function rollbackRunToStage(runId: string, toStage: string): RollbackOutc
   // M59: a stage cut short after this point left [wip] notes that now point at
   // reverted work; the redo starts clean instead of "continuing" from them.
   discardResumeNotes(runId);
+  // M61: an extra fix pass granted for the reverted work is void with it.
+  discardRetryPasses(runId);
   const updated = markNeedsReview(
     runId,
     task,
