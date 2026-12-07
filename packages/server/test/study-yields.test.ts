@@ -20,7 +20,7 @@ process.env.AITEAM_TEST_TREND_TEXT = '1';
 process.env.AITEAM_STUDY = '1';
 // Long enough per stage that the queue is demonstrably still busy while the
 // assertions below run.
-process.env.AITEAM_TEST_STAGE_DELAY_MS = '300';
+process.env.AITEAM_TEST_STAGE_DELAY_MS = '100';
 process.env.STUDY_INTERVAL_HOURS = '0';
 
 const { insertTask, listTasks } = await import('../src/db/tasks.js');

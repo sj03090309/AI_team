@@ -15,7 +15,7 @@ import { initWorkspace, useTestDb } from './helpers.js';
  */
 
 useTestDb('aiteam-concurrency-', { fakeEngine: true });
-process.env.AITEAM_TEST_STAGE_DELAY_MS = '250';
+process.env.AITEAM_TEST_STAGE_DELAY_MS = '100';
 
 const { insertTask, listTasks } = await import('../src/db/tasks.js');
 const { startScheduler, stopSchedulerForTests } = await import('../src/scheduler/index.js');

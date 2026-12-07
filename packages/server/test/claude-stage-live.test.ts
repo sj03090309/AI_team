@@ -399,7 +399,8 @@ test('크레딧으로 넘어가려 하면 바로 멈추고 한도 걸림으로 �
   // The input closes before the interrupted turn even reports back.
   await Promise.race([
     s.waitInputEnd(),
-    new Promise((_, reject) => setTimeout(() => reject(new Error('입력이 닫히지 않았어요')), 2000)),
+    // unref: once the input closes, this timer must not hold the file open for its full 2s.
+    new Promise((_, reject) => setTimeout(() => reject(new Error('입력이 닫히지 않았어요')), 2000).unref()),
   ]);
   assert.equal(s.interrupts, 1);
   const note = insertSteerNote(params.runId, '크레딧으로 넘어간 뒤의 메모');
