@@ -20,6 +20,7 @@ process.env.AITEAM_TEST_PROMPT_LOG = promptLog;
 
 const shared = await import('@aiteam/shared');
 const gate = await import('../src/orchestrator/test-gate.js');
+const { isServerSkipText } = await import('../src/orchestrator/verdicts.js');
 const { createRun, runPipeline } = await import('../src/orchestrator/pipeline.js');
 const { getRun } = await import('../src/db/runs.js');
 const { listArtifactsByRun } = await import('../src/db/artifacts.js');
@@ -245,10 +246,19 @@ test('작은 변경 자동 승인: 서버 테스트 통과면 팀장은 40줄까
 });
 
 test('보안 지적 알아보기, 바뀐 줄 세기', () => {
-  assert.equal(gate.securityFlagged('보완 필요\n위협 모델: …'), true);
-  assert.equal(gate.securityFlagged('치명적 결함 — 토큰이 로그에 남아요'), true);
-  assert.equal(gate.securityFlagged('보안 이상 없음'), false);
-  assert.equal(gate.securityFlagged('자동 승인: 변경이 3줄로 작아 보안 점검 세션을 생략했어요'), false);
+  const flagged = (summary: string) => gate.securityFlagged({ summary });
+  assert.equal(flagged('보완 필요\n위협 모델: …'), true);
+  assert.equal(flagged('치명적 결함 — 토큰이 로그에 남아요'), true);
+  assert.equal(flagged('보안 이상 없음'), false);
+  assert.equal(flagged('**보안 이상 없음** (치명·중요 지적 없음)'), false);
+  // "자동"으로 시작해도 보고는 보고다. 400자 뒤의 요약도 읽는다.
+  assert.equal(flagged('자동 로그인 점검을 했어요\n치명적 결함 — 비밀번호 없이 들어가져요'), true);
+  assert.equal(flagged(`${'살펴본 것을 적어요. '.repeat(60)}\n보완 필요`), true);
+  // 세 라벨을 하나도 안 썼으면 앞부분의 심각도 표시를 본다.
+  assert.equal(flagged('1. auth.js:3 — 토큰이 로그에 남아요 — 치명'), true);
+  assert.equal(flagged('살펴봤어요'), false);
+  assert.equal(flagged('자동 승인: 변경이 3줄로 작아 보안 점검 세션을 생략했어요 (토큰 절약). git 커밋에서 직접 확인 가능.'), false);
+  assert.equal(gate.securityFlagged({ summary: '치명적 결함', autoSkipped: true }), false, '생략은 표시로 안다');
   assert.equal(gate.securityFlagged(undefined), false);
   const patch = 'diff --git a/x b/x\n--- a/x\n+++ b/x\n@@\n-old\n+new\n+more\n context';
   assert.equal(gate.countChangedLines([patch, '+one']), 4);
@@ -376,6 +386,55 @@ test('M62 리뷰 자동 생략: 테스트가 증명하지 못하거나, 재검�
   assert.ok(gate.autoSkipSummary(input({ gate: { verdict: 'none', command: '' } })), '테스트가 없는 폴더의 작은 변경은 그대로 생략');
   assert.equal(gate.autoSkipSummary(input({ produces: 'test-result', typecheckBroke: true })), null, '타입 검사가 깨지면 QA도 본다');
   assert.ok(gate.autoSkipSummary(input({ produces: 'test-result', gate: { verdict: 'already-broken', command: 'x' } })));
+});
+
+test('M62 리뷰 자동 생략: 턴 제한에 끊겼거나 변경 검사를 못 했으면 팀장이 본다', () => {
+  type Input = import('../src/orchestrator/test-gate.js').AutoSkipInput;
+  const input = (over: Partial<Input>): Input => ({
+    produces: 'review',
+    hasCode: true,
+    changedLines: 3,
+    gate: null,
+    securityConcern: false,
+    ...over,
+  });
+  assert.ok(gate.autoSkipSummary(input({ turnLimit: false, changesUnchecked: false })));
+  assert.equal(gate.autoSkipSummary(input({ turnLimit: true })), null);
+  assert.equal(gate.autoSkipSummary(input({ changesUnchecked: true })), null);
+  assert.equal(gate.autoSkipSummary(input({ turnLimit: true, gate: { verdict: 'passed', command: 'x' } })), null);
+});
+
+test('M62 서버의 생략 문구는 모두 서버의 것으로 알아본다', () => {
+  const base = { hasCode: true, securityConcern: false, gate: null };
+  const summaries = [
+    gate.autoSkipSummary({ ...base, produces: 'review', changedLines: 3 }),
+    gate.autoSkipSummary({ ...base, produces: 'security-review', changedLines: 3 }),
+    gate.autoSkipSummary({ ...base, produces: 'test-result', changedLines: 3 }),
+    gate.autoSkipSummary({ ...base, produces: 'security-review', changedLines: 0 }),
+    gate.autoSkipSummary({ ...base, produces: 'review', changedLines: 30, gate: { verdict: 'passed', command: 'npm test -- `x`' } }),
+  ];
+  for (const summary of summaries) {
+    assert.ok(summary);
+    assert.equal(isServerSkipText(summary), true, summary);
+  }
+});
+
+test('M62 의존성이 있는데 설치가 안 된 폴더를 알아본다', () => {
+  const folder = (files: Record<string, string>) => {
+    const dir = tmpFolder();
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
+    return dir;
+  };
+  const deps = JSON.stringify({ devDependencies: { vitest: '^1' } });
+  assert.equal(gate.dependenciesNotInstalled(folder({ 'package.json': deps })), true);
+  assert.equal(gate.dependenciesNotInstalled(folder({ 'package.json': deps, '.pnp.cjs': '' })), false);
+  const installed = folder({ 'package.json': deps });
+  mkdirSync(join(installed, 'node_modules'));
+  assert.equal(gate.dependenciesNotInstalled(installed), false);
+  for (const text of ['{"scripts":{"test":"node --test"}}', '{"dependencies":{}}', 'null', '{ broken']) {
+    assert.equal(gate.dependenciesNotInstalled(folder({ 'package.json': text })), false, text);
+  }
+  assert.equal(gate.dependenciesNotInstalled(folder({})), false);
 });
 
 // --- routes -------------------------------------------------------------------------
@@ -508,6 +567,7 @@ test('서버 테스트가 통과했고 40줄 이하면 팀장 리뷰를 건너�
     const passing = await runWith('true', withLead);
     const review = passing.artifacts.find((a) => a.type === 'review');
     assert.match((review?.payload as { summary: string }).summary, /^자동 승인: 서버가 돌린 테스트\(`true`\)가 통과했고 변경이 40줄로 작아/);
+    assert.equal((review?.payload as { autoSkipped?: boolean }).autoSkipped, true, '서버의 문구라고 표시해 둔다');
     assert.equal(promptsOf('techlead').length, 0, '팀장 세션은 열리지 않았다');
     assert.equal(passing.result.verdict, 'approved');
 

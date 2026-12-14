@@ -16,6 +16,7 @@ import { hasIntegrityConcern, inspectRunChanges, secretsInCommits, type ChangeRe
 import { truncate } from './context.js';
 import { CODE_ARTIFACTS } from './publish.js';
 import {
+  dependenciesNotInstalled,
   gateState,
   presetWritesCode,
   securityFlagged,
@@ -23,7 +24,7 @@ import {
   typecheckState,
   type GateState,
 } from './test-gate.js';
-import { isAutoSkipped, parseBlocked, parseQaVerdict, parseReviewVerdict } from './verdicts.js';
+import { isAutoSkipped, parseBlocked, parseQaVerdict, parseReviewVerdict, type SummaryPayload } from './verdicts.js';
 import { gitHeadSha } from './workspace-git.js';
 
 /**
@@ -47,8 +48,12 @@ export type ProblemKind =
 
 export interface Verification {
   record: RunVerification;
-  /** Why it needs the owner, most important first. Empty unless the level is needs-review. */
-  problems: Array<{ kind: ProblemKind; reason: string }>;
+  /**
+   * Why it needs the owner, most important first. Empty unless the level is
+   * needs-review. `ownerHint` is about the buttons on screen, so the engineer a
+   * retry sends is not told it.
+   */
+  problems: Array<{ kind: ProblemKind; reason: string; ownerHint?: string }>;
   /** The problems as one stop reason ('' when there are none). */
   reason: string;
   /** The notification for a needs-review run, null otherwise. */
@@ -69,8 +74,8 @@ export interface VerificationInput {
   changes: ChangeReport;
   /** A commit that would be pushed holds a secret the run's files no longer show. */
   secretInHistory: boolean;
-  /** The work ran in its own worktree, where nothing is installed unless a setup command does it. */
-  isolated: boolean;
+  /** package.json has dependencies and the working folder has none installed. */
+  missingInstall: boolean;
   createdAt?: string;
 }
 
@@ -101,6 +106,8 @@ const DONE_BUT: ReadonlySet<ProblemKind> = new Set<ProblemKind>([
 ]);
 
 export const INSTALL_HINT = "폴더 설정의 '준비 명령'에 npm ci 같은 설치 명령을 넣으면 다음부터 확인해요.";
+/** A retry does not undo a change the owner asked for — accepting it is the way out. */
+export const INTENDED_CHANGE_HINT = "의도한 변경이면 '다시 시도' 말고 '받아들이기'를 누르세요.";
 
 const BLOCKED_REASON_MAX = 150;
 
@@ -111,9 +118,11 @@ function firstOf(details: string[]): string {
   return details.length > 1 ? `${details[0]} (외 ${details.length - 1}건)` : details[0];
 }
 
-function testsItem(gate: VerificationInput['gate'], isolated: boolean): Item {
+function testsItem(gate: VerificationInput['gate'], missingInstall: boolean): Item {
   if (!gate) return ['skipped', '테스트 확인이 꺼져 있어서 돌리지 않았어요.'];
   const { verdict, latest, baseline, flaky } = gate.tests;
+  // Tests that did not pass with nothing installed: that is the first thing to fix.
+  const install = missingInstall ? ` ${INSTALL_HINT}` : '';
   switch (verdict) {
     case 'passed':
       return flaky
@@ -121,17 +130,14 @@ function testsItem(gate: VerificationInput['gate'], isolated: boolean): Item {
         : ['ok', '서버가 테스트를 직접 돌려서 통과했어요.'];
     case 'regressed':
       return latest && gateDisappeared(latest, baseline)
-        ? ['fail', '작업 전에 통과하던 테스트가 이제 실행되지 않아요.']
-        : ['fail', '작업 전에는 통과하던 테스트가 지금은 실패해요.'];
+        ? ['fail', `작업 전에 통과하던 테스트가 이제 실행되지 않아요.${install}`]
+        : ['fail', `작업 전에는 통과하던 테스트가 지금은 실패해요.${install}`];
     case 'already-broken':
-      return ['warn', '작업 전부터 테스트가 실패하고 있어서, 이번 결과는 테스트로 확인하지 못했어요.'];
+      return ['warn', `작업 전부터 테스트가 실패하고 있어서, 이번 결과는 테스트로 확인하지 못했어요.${install}`];
     case 'unknown-baseline':
-      return ['warn', '테스트가 실패했는데 작업 전 결과가 없어, 이번 변경 때문인지 알 수 없어요.'];
+      return ['warn', `테스트가 실패했는데 작업 전 결과가 없어, 이번 변경 때문인지 알 수 없어요.${install}`];
     case 'not-run':
-      return [
-        'warn',
-        `테스트를 돌리지 못했어요.${isolated && latest?.status === 'error' ? ` ${INSTALL_HINT}` : ''}`,
-      ];
+      return ['warn', `테스트를 돌리지 못했어요.${install}`];
     case 'none':
       return ['skipped', '이 폴더에서 테스트 명령을 찾지 못해 돌리지 못했어요.'];
     case null:
@@ -157,50 +163,63 @@ function typecheckItem(state: GateState | undefined): Item | null {
 export function buildVerification(input: VerificationInput): Verification | null {
   if (!presetWritesCode(input.stages)) return null;
   const { artifacts, gate, changes } = input;
-  const textOf = (i: number) => (artifacts[i]?.payload as { summary?: string } | null)?.summary ?? '';
+  const payloadOf = (i: number) => artifacts[i]?.payload as SummaryPayload;
+  const textOf = (i: number) => payloadOf(i)?.summary ?? '';
   const diffOf = (i: number) => artifacts[i].payload as (Partial<DiffPayload> & { turnLimit?: boolean }) | null;
   const lastIndexOf = (type: ArtifactType) => artifacts.map((a) => a.type).lastIndexOf(type);
 
   const codeAt = artifacts.map((_, i) => i).filter((i) => CODE_ARTIFACTS.has(artifacts[i].type));
   const files = new Set(codeAt.flatMap((i) => diffOf(i)?.filesChanged ?? []));
-  const lastCode = codeAt.at(-1) ?? -1;
   const lastChange = codeAt.filter((i) => (diffOf(i)?.filesChanged?.length ?? 0) > 0).at(-1) ?? -1;
 
   // --- the lead -------------------------------------------------------------
   const reviewAt = lastIndexOf('review');
   const review = textOf(reviewAt);
-  const reviewSkipped = reviewAt >= 0 && isAutoSkipped(review);
-  const verdict = reviewAt >= 0 ? parseReviewVerdict(review) : null;
+  const skipped = (i: number) => isAutoSkipped(payloadOf(i));
+  const reviewSkipped = reviewAt >= 0 && skipped(reviewAt);
+  const verdict = reviewAt < 0 ? null : reviewSkipped ? 'approved' : parseReviewVerdict(review);
   /** A lead who really looked, approved, and did so after artifact `i`. */
   const approvedAfter = (i: number) => verdict === 'approved' && !reviewSkipped && reviewAt > i;
 
   // --- the other judges -------------------------------------------------------
   const qaAt = lastIndexOf('test-result');
-  const qaSkipped = qaAt >= 0 && isAutoSkipped(textOf(qaAt));
+  const qaSkipped = qaAt >= 0 && skipped(qaAt);
   const qa = qaAt >= 0 && !qaSkipped ? parseQaVerdict(textOf(qaAt)) : null;
   const securityAt = lastIndexOf('security-review');
-  const securityConcern = securityAt >= 0 && securityFlagged(textOf(securityAt));
+  const securityConcern = securityAt >= 0 && securityFlagged(payloadOf(securityAt));
 
-  // Each engineer's latest report: a later pass by the same one replaces what it said.
-  const latestByEngineer = new Map(codeAt.map((i) => [artifacts[i].producedBy, i]));
+  // The reports that still stand: a later pass by the same engineer replaces
+  // what it said — except a test fix, which only answers the failing test and so
+  // replaces nothing but an earlier test fix.
+  const standing = new Map<string, number>();
+  for (const i of codeAt) {
+    const who = artifacts[i].producedBy;
+    const testFix = `${who} test-fix`;
+    if (artifacts[i].type === 'test-fix') standing.set(testFix, i);
+    else {
+      standing.delete(testFix);
+      standing.set(who, i);
+    }
+  }
   let blocked: { at: number; why: string } | null = null;
-  for (const at of latestByEngineer.values()) {
+  for (const at of standing.values()) {
     const why = parseBlocked(textOf(at));
     if (why && (!blocked || at > blocked.at)) blocked = { at, why: truncate(why, BLOCKED_REASON_MAX) };
   }
 
   const noReview = reviewAt < 0;
-  const turnLimit = lastCode >= 0 && diffOf(lastCode)?.turnLimit === true;
+  const turnLimit = [...standing.values()].some((i) => diffOf(i)?.turnLimit === true);
   const noChange = codeAt.length > 0 && files.size === 0;
 
   const findings = (test: (kind: string) => boolean) => changes.findings.filter((f) => test(f.kind));
   const secrets = findings((k) => k === 'secret');
   const weakened = findings((k) => k.startsWith('test-'));
   const libraries = findings((k) => k === 'new-dependency');
+  const publicKeys = findings((k) => k === 'public-key');
 
   // --- what needs the owner, most important first ----------------------------
   const problems: Verification['problems'] = [];
-  const add = (kind: ProblemKind, reason: string) => problems.push({ kind, reason });
+  const add = (kind: ProblemKind, reason: string, ownerHint?: string) => problems.push({ kind, reason, ownerHint });
 
   if (secrets.length > 0) {
     add('secret', `비밀값으로 보이는 내용이 들어갔어요 (${secrets.map((f) => f.file).join(', ')}) — 코드에서 지우고 그 키는 새로 발급받아 주세요.`);
@@ -212,7 +231,12 @@ export function buildVerification(input: VerificationInput): Verification | null
     add(testsBroke ? 'tests' : 'typecheck', testGateBlockReason(gate.tests, fixTried, gate.typecheck).trim());
   }
   if (hasIntegrityConcern(changes) && !approvedAfter(lastChange)) {
-    add('integrity', `테스트를 지우거나 약하게 만든 변경이 있는데 팀장 승인이 없어요 — ${firstOf(weakened.map((f) => f.detail))}`);
+    add(
+      'integrity',
+      `테스트를 지우거나 약하게 만든 변경이 있는데 팀장 승인이 없어요 — ${firstOf(weakened.map((f) => f.detail))}`,
+      // Not beside a secret or a broken check: accepting would take those in too.
+      secrets.length > 0 || testsBroke || typesBroke ? undefined : INTENDED_CHANGE_HINT,
+    );
   }
   if (verdict === 'needs-changes') {
     // The complaint, not the review: the whole thing used to be pasted in and
@@ -237,7 +261,7 @@ export function buildVerification(input: VerificationInput): Verification | null
     if (entry) items.push({ key, status: entry[0], text: entry[1] });
   };
 
-  item('tests', testsItem(gate, input.isolated));
+  item('tests', testsItem(gate, input.missingInstall));
   item('typecheck', typecheckItem(gate?.typecheck));
   item(
     'review',
@@ -250,7 +274,8 @@ export function buildVerification(input: VerificationInput): Verification | null
           : verdict === 'unknown'
             ? ['fail', '팀장 판정을 읽지 못했어요.']
             : reviewAt < lastChange
-              ? ['warn', '팀장이 승인한 뒤에 코드가 더 바뀌었어요.']
+              ? // A retry's test fix, mostly. No extra session for it — the owner is told.
+                ['warn', '팀장이 마지막 수정은 다시 보지 않았어요.']
               : ['ok', '팀장이 확인하고 승인했어요.'],
   );
   if (qaAt >= 0) {
@@ -270,7 +295,7 @@ export function buildVerification(input: VerificationInput): Verification | null
   if (securityAt >= 0) {
     item(
       'security',
-      isAutoSkipped(textOf(securityAt))
+      skipped(securityAt)
         ? ['skipped', '바뀐 것이 없거나 작아 보안 점검은 건너뛰었어요.']
         : !securityConcern
           ? ['ok', '보안 점검에서 걸린 것이 없어요.']
@@ -302,6 +327,7 @@ export function buildVerification(input: VerificationInput): Verification | null
           : ['fail', firstOf(weakened.map((f) => f.detail))],
   );
   if (libraries.length > 0) item('dependencies', ['warn', firstOf(libraries.map((f) => f.detail))]);
+  if (publicKeys.length > 0) item('secrets', ['warn', firstOf(publicKeys.map((f) => f.detail))]);
   if (secrets.length > 0) item('secrets', ['fail', firstOf(secrets.map((f) => f.detail))]);
   else if (input.secretInHistory) {
     item('secrets', [
@@ -322,7 +348,7 @@ export function buildVerification(input: VerificationInput): Verification | null
   return {
     record: { runId: input.runId, level, headline, items, createdAt: input.createdAt ?? new Date().toISOString() },
     problems,
-    reason: problems.map((p) => p.reason).join(' · '),
+    reason: problems.map((p) => (p.ownerHint ? `${p.reason} ${p.ownerHint}` : p.reason)).join(' · '),
     notice: top ? `${DONE_BUT.has(top) ? '다 했지만 ' : ''}${HEADLINE[top]} — 확인해 주세요 👀` : null,
     retry: retryPlan(
       problems.map((p) => p.kind),
@@ -360,7 +386,6 @@ export function judgeRun(p: {
   runBase: string;
   stages: readonly StageDefinition[];
   gateOn: boolean;
-  isolated: boolean;
 }): Verification | null {
   if (!presetWritesCode(p.stages)) return null;
   const headSha = gitHeadSha(p.cwd);
@@ -373,6 +398,6 @@ export function judgeRun(p: {
     changes,
     secretInHistory:
       !changes.findings.some((f) => f.kind === 'secret') && secretsInCommits(p.cwd, p.runBase, headSha) === 'found',
-    isolated: p.isolated,
+    missingInstall: dependenciesNotInstalled(p.cwd),
   });
 }

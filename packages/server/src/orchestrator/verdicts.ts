@@ -27,10 +27,35 @@ function plainLine(line: string): string {
   return text.slice(0, end);
 }
 
-/** The lines `read` understands, in the order they were written. */
-function matches<T>(text: string, read: (plain: string) => T | null): Found<T>[] {
-  const found: Found<T>[] = [];
+/**
+ * The lines an agent said in its own words: not inside a code block and not a
+ * quoted (`>`) line. A verdict shown from a file or a document is not theirs.
+ */
+function ownLines(text: string): string[] {
+  const own: string[] = [];
+  let fence: string | null = null;
   for (const line of text.split(/\r?\n/)) {
+    if (fence) {
+      const t = line.trim();
+      if (t.startsWith(fence) && [...t].every((c) => c === t[0])) fence = null;
+      continue;
+    }
+    const open = /^\s*(`{3,}|~{3,})[^`]*$/.exec(line);
+    if (open) fence = open[1];
+    else if (!/^\s*>/.test(line)) own.push(line);
+  }
+  return own;
+}
+
+/** The first non-blank line, when the agent itself said it — where the personas put the verdict. */
+function firstOwnLine(text: string): string | undefined {
+  return ownLines(text.split(/\r?\n/).find((l) => l.trim() !== '') ?? '')[0];
+}
+
+/** The lines `read` understands, in the order they were written. */
+function matches<T>(lines: readonly string[], read: (plain: string) => T | null): Found<T>[] {
+  const found: Found<T>[] = [];
+  for (const line of lines) {
     const value = read(plainLine(line));
     if (value !== null) found.push({ value, line: line.trim() });
   }
@@ -51,12 +76,21 @@ const CHANGE_WORD = String.raw`(?:조건부\s*승인|반려|승인\s*(?:불가�
 const ENDS = String.raw`(?=\s*(?:(?:입니다|합니다|함|됨)\s*)?(?:$|[.,!:;()\[\]*_\-–—]))`;
 
 /** "판정: …", "## 최종 판정 — …" (the markdown is already gone). */
-const REVIEW_LABEL = /^(?:(?:최종|종합)\s*)?판정(?:\s*결과)?\s*[:：\-–—]\s*[\[(「'"“‘]*/;
+const REVIEW_LABEL = /^(?:(?:최종|종합)\s*)?판정(?:\s*결과)?\s*([:：\-–—])\s*[\[(「'"“‘]*/;
 const LABELLED_CHANGES = new RegExp(`^(?:${CHANGE_WORD}|${REFUSAL})`);
+/** "반려였던", "반려 사유였던 …: 해결" — about an earlier verdict, not one. */
+const PAST_VERDICT = /^(?:조건부\s*승인|반려)\s*[가-힣]{0,4}?(?:였|이었|했|됐|되었)던/;
+/** After a dash these make a heading about a verdict ("판정 — 반려 사유 정리"). */
+const VERDICT_TOPIC = /^(?:조건부\s*승인|반려)\s*(?:사유|이유|지적|항목)/;
 const BARE_CHANGES = new RegExp(`^(?:${CHANGE_WORD}${ENDS}|${REFUSAL})`);
 const APPROVE = new RegExp(`^승인${ENDS}`);
-/** The server's own stand-in for a session it skipped (test-gate.autoSkipSummary). */
-const AUTO_APPROVED = /^\s*자동\s*(?:승인|통과)/;
+/**
+ * The exact wording of test-gate.autoSkipSummary — how stand-ins saved before
+ * they carried `autoSkipped` are still known. A report that merely opens with
+ * "자동 승인" ("자동 승인 로직을 확인했어요 …") is a report.
+ */
+const SERVER_SKIP =
+  /^(?:자동 통과: 바뀐 코드가 없어 (?:리뷰|보안 점검|QA) 세션을 생략했어요 \(토큰 절약\)\.|자동 승인: (?:서버가 돌린 테스트\(`[^]*?`\)가 통과했고 )?변경이 \d+줄로 작아 (?:리뷰|보안 점검|QA) 세션을 생략했어요 \(토큰 절약\)\. git 커밋에서 직접 확인 가능\.)$/;
 /** No verdict line at all: a complaint near the top still counts as one. */
 const PROSE_CHANGES = /반려|조건부\s*승인|승인\s*(?:불가|보류|거절|거부)/;
 const PROSE_HEAD_CHARS = 600;
@@ -65,7 +99,10 @@ function labelledReview(plain: string): ReviewVerdict | null {
   const label = REVIEW_LABEL.exec(plain);
   if (!label) return null;
   const rest = plain.slice(label[0].length);
-  if (LABELLED_CHANGES.test(rest)) return 'needs-changes';
+  const dashed = label[1] !== ':' && label[1] !== '：';
+  if (LABELLED_CHANGES.test(rest) && !PAST_VERDICT.test(rest) && !(dashed && VERDICT_TOPIC.test(rest))) {
+    return 'needs-changes';
+  }
   return APPROVE.test(rest) ? 'approved' : null;
 }
 
@@ -74,24 +111,49 @@ function bareReview(plain: string): ReviewVerdict | null {
   return APPROVE.test(plain) ? 'approved' : null;
 }
 
-/** A "판정:" line beats a bare word, the last one winning; among bare words the strictest does. */
-function reviewLine(text: string): Found<ReviewVerdict> | null {
-  const labelled = matches(text, labelledReview).at(-1);
-  if (labelled) return labelled;
-  const bare = matches(text, bareReview);
-  return bare.find((f) => f.value === 'needs-changes') ?? bare[0] ?? null;
+/** The strictest of what was found: `worst` when any line says it, else the first. */
+function strictest<T>(found: Found<T>[], worst: T): Found<T> | null {
+  return found.find((f) => f.value === worst) ?? found[0] ?? null;
 }
 
-/** A summary the server wrote for a session it skipped — nobody actually looked. */
-export function isAutoSkipped(text: string): boolean {
-  return AUTO_APPROVED.test(text);
+/** A first line that decides by itself: any "판정:" line, or a bare refusal. */
+function leadingReview(plain: string): ReviewVerdict | null {
+  return labelledReview(plain) ?? (BARE_CHANGES.test(plain) ? 'needs-changes' : null);
+}
+
+/**
+ * The first line decides. Otherwise a "판정:" line beats a bare word, and among
+ * several the strictest wins — "last one wins" let a quoted `판정: 승인` under a
+ * refusal turn it into an approval.
+ */
+function reviewLine(text: string): Found<ReviewVerdict> | null {
+  const first = firstOwnLine(text);
+  const lead = first === undefined ? null : matches([first], leadingReview)[0];
+  if (lead) return lead;
+  const own = ownLines(text);
+  return (
+    strictest(matches(own, labelledReview), 'needs-changes') ?? strictest(matches(own, bareReview), 'needs-changes')
+  );
+}
+
+/** Whether `text` is, word for word, a stand-in the server writes for a skipped session. */
+export function isServerSkipText(text: string): boolean {
+  return SERVER_SKIP.test(text.trim());
+}
+
+/** What a read-only stage's artifact holds, as far as these readers care. */
+export type SummaryPayload = { summary?: string; autoSkipped?: boolean } | null | undefined;
+
+/** An artifact the server wrote for a session it skipped — nobody actually looked. */
+export function isAutoSkipped(payload: SummaryPayload): boolean {
+  return payload?.autoSkipped === true || isServerSkipText(payload?.summary ?? '');
 }
 
 export function parseReviewVerdict(text: string): ReviewVerdict {
-  if (AUTO_APPROVED.test(text)) return 'approved';
+  if (isServerSkipText(text)) return 'approved';
   const found = reviewLine(text);
   if (found) return found.value;
-  const head = text.slice(0, PROSE_HEAD_CHARS).replace(/\*\*|`/g, '');
+  const head = ownLines(text).join('\n').slice(0, PROSE_HEAD_CHARS).replace(/\*\*|`/g, '');
   return PROSE_CHANGES.test(head) ? 'needs-changes' : 'unknown';
 }
 
@@ -127,9 +189,16 @@ function oldQa(plain: string): QaVerdict | null {
   return label?.[1] || OLD_QA_BARE.test(rest) ? qaOutcome(rest) : null;
 }
 
-/** The last "QA 판정:" line; failing that, the last line in the old format. */
+/**
+ * A "QA 판정:" first line decides. Otherwise the strictest "QA 판정:" line;
+ * failing that, the strictest line in the old format.
+ */
 function qaLine(text: string): Found<QaVerdict> | null {
-  return matches(text, labelledQa).at(-1) ?? matches(text, oldQa).at(-1) ?? null;
+  const first = firstOwnLine(text);
+  const lead = first === undefined ? null : matches([first], labelledQa)[0];
+  if (lead) return lead;
+  const own = ownLines(text);
+  return strictest(matches(own, labelledQa), 'failed') ?? strictest(matches(own, oldQa), 'failed');
 }
 
 export function parseQaVerdict(text: string): QaVerdict {
@@ -138,13 +207,16 @@ export function parseQaVerdict(text: string): QaVerdict {
 
 /* ---------------------------------- blocked ---------------------------------- */
 
+/** "없음", also when something follows the punctuation: "없음 — 전부 완료", "없음 (모두 처리)". */
+const NOTHING_BLOCKED = /^(?:없음|없었음|없어요|없었어요|없습니다|해당\s*없음)(?=\s*(?:$|[.,!;:~·/()\[\]\-–—]))/;
+
 function blockedReason(plain: string): string | null {
   const reason = /^막힘\s*[:：]\s*(\S.*)$/.exec(plain)?.[1];
-  return !reason || /^(?:없음|없어요|없습니다|해당\s*없음)\.?$/.test(reason) ? null : reason;
+  return !reason || NOTHING_BLOCKED.test(reason) ? null : reason;
 }
 
 function blockedLine(text: string): Found<string> | null {
-  return matches(text, blockedReason).at(-1) ?? null;
+  return matches(ownLines(text), blockedReason).at(-1) ?? null;
 }
 
 /** The reason on the last "막힘: …" line — the agent saying it could not do what was asked. */
@@ -152,17 +224,44 @@ export function parseBlocked(text: string): string | null {
   return blockedLine(text)?.value ?? null;
 }
 
+/* --------------------------------- security --------------------------------- */
+
+export type SecurityLabel = 'clean' | 'flagged';
+
+/** The security engineer's three one-line summaries (.claude/agents/security.md). */
+const SECURITY_LABEL = /보안\s*이상\s*(?:은\s*)?없|보완\s*필요|치명적\s*결함/;
+/** "보안 이상 없음" opening that line, after a "한 줄 요약:" style lead-in if any. */
+const SECURITY_CLEAN =
+  /^(?:(?:(?:한\s*줄\s*)?요약|(?:점검|검토)\s*결과|결론|판정|결과)\s*[:：\-–—]\s*)?[\[(「'"“‘]*보안\s*이상\s*(?:은\s*)?없/;
+
+function securityLabel(plain: string): SecurityLabel | null {
+  if (!SECURITY_LABEL.test(plain)) return null;
+  return SECURITY_CLEAN.test(plain) ? 'clean' : 'flagged';
+}
+
+/** The first line with one of the labels, anywhere in the report. */
+function securityLine(text: string): Found<SecurityLabel> | null {
+  return matches(text.split(/\r?\n/), securityLabel)[0] ?? null;
+}
+
+/** What that line says; null = the report used none of the labels. */
+export function parseSecurityLabel(text: string): SecurityLabel | null {
+  return securityLine(text)?.value ?? null;
+}
+
 /* -------------------------------- truncation -------------------------------- */
 
 /**
  * A cut summary that still says what the full report said: whichever deciding
- * line (review verdict, QA verdict, 막힘) the cut lost is put back in front.
- * Lines left in the body that would now outvote it are dropped.
+ * line (review verdict, QA verdict, 막힘 — and, for a security report, its
+ * summary line) the cut lost is put back in front. Lines left in the body that
+ * would now outvote it are dropped.
  */
-export function keepVerdictLines(full: string, truncated: string): string {
+export function keepVerdictLines(full: string, truncated: string, security = false): string {
   const kept: string[] = [];
   let body = truncated.split(/\r?\n/);
   const finders: Array<(text: string) => Found<string> | null> = [reviewLine, qaLine, blockedLine];
+  if (security) finders.push(securityLine);
   for (const find of finders) {
     const want = find(full);
     if (!want) continue;
@@ -171,5 +270,17 @@ export function keepVerdictLines(full: string, truncated: string): string {
     if (!agrees) body = body.filter((l) => find(l) === null);
     kept.push(want.line);
   }
-  return kept.length === 0 ? truncated : [...kept, ...body].join('\n');
+  if (kept.length === 0) return truncated;
+  // A verdict on the report's first line decides it, so it has to stay first.
+  const first = firstOwnLine(full)?.trim();
+  if (first !== undefined && (matches([first], leadingReview).length > 0 || matches([first], labelledQa).length > 0)) {
+    const drop = (lines: string[]) => {
+      const at = lines.findIndex((l) => l.trim() === first);
+      if (at >= 0) lines.splice(at, 1);
+    };
+    drop(kept);
+    drop(body);
+    kept.unshift(first);
+  }
+  return [...kept, ...body].join('\n');
 }

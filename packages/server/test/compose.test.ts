@@ -209,6 +209,30 @@ test('문구·간단히 같은 말이 있어도 기능을 더하면 아주 작�
   }
 });
 
+test('검색창·댓글창·입력창처럼 "…창"을 더하는 것도 기능 추가다 (M62)', () => {
+  for (const p of [
+    '헤더 문구 바꾸고 검색창 넣어줘',
+    '제목 오타 고치고 댓글창도 추가해줘',
+    '안내 문구 바꾸고 입력창 하나 만들어줘',
+    '간단히 채팅 창 붙여줘',
+    '색만 바꾸지 말고 로그인 창을 새로 넣어줘',
+  ]) {
+    const plan = planTask(p);
+    assert.equal(plan.size, 'medium', p);
+    assert.ok(plan.preset.stages.some((s) => s.produces === 'review'), p);
+  }
+  for (const p of [
+    '검색창 문구 바꿔줘',
+    '댓글창 오타 고쳐줘',
+    '검색창 색만 바꿔줘',
+    '검색창에 안내 문구를 넣어줘',
+    '창고 페이지 오타 고쳐줘',
+    '검색창은 넣지 말고 문구만 바꿔줘',
+  ]) {
+    assert.equal(planTask(p).size, 'small', p);
+  }
+});
+
 test('기획 단계가 있는 팀에서는 팀장이 계획(수용 기준)을 받아 대조한다 (M62)', () => {
   const presets = [
     ...[

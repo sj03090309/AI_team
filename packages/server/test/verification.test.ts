@@ -32,7 +32,8 @@ const { buildVerification, INSTALL_HINT } = await import('../src/orchestrator/ve
 const { createRun, runPipeline, publishRun } = await import('../src/orchestrator/pipeline.js');
 const { grantOwnerRetry, OWNER_FIX_HEADING } = await import('../src/orchestrator/rework.js');
 const { rollbackRunToStage } = await import('../src/orchestrator/run-stages.js');
-const { getRun } = await import('../src/db/runs.js');
+const { getRun, updateRunCurrentStage } = await import('../src/db/runs.js');
+const { setRunBaseSha } = await import('../src/db/run-stages.js');
 const { getTask, insertTask, updateTask } = await import('../src/db/tasks.js');
 const { startScheduler, stopSchedulerForTests } = await import('../src/scheduler/index.js');
 const { listArtifactsByRun } = await import('../src/db/artifacts.js');
@@ -92,6 +93,8 @@ const code = (summary = '만들었어요', extra: object = {}) => ({
 });
 const made = (type: ArtifactType, summary: string) => ({ type, producedBy: type, payload: { summary } });
 const approve = () => made('review', '판정: 승인\n좋아요');
+/** A stand-in the server wrote for a session it skipped. */
+const auto = (type: ArtifactType) => ({ type, producedBy: type, payload: { summary: '자동 승인: 작아서 생략', autoSkipped: true } });
 
 function judge(over: Partial<Input>): NonNullable<ReturnType<typeof buildVerification>> {
   const out = buildVerification({
@@ -101,7 +104,7 @@ function judge(over: Partial<Input>): NonNullable<ReturnType<typeof buildVerific
     gate: passed(),
     changes: { checked: true, filesChanged: ['a.js'], findings: [] },
     secretInHistory: false,
-    isolated: false,
+    missingInstall: false,
     ...over,
   });
   assert.ok(out);
@@ -119,7 +122,7 @@ const finding = (kind: 'secret' | 'test-removed' | 'new-dependency', file: strin
 test('코드를 만들지 않는 작업에는 검증 기록이 없다', () => {
   const stages = led.stages.filter((s) => s.produces === 'plan');
   assert.equal(
-    buildVerification({ runId: 'r', stages, artifacts: [], gate: null, changes: { checked: true, filesChanged: [], findings: [] }, secretInHistory: false, isolated: false }),
+    buildVerification({ runId: 'r', stages, artifacts: [], gate: null, changes: { checked: true, filesChanged: [], findings: [] }, secretInHistory: false, missingInstall: false }),
     null,
   );
 });
@@ -146,10 +149,17 @@ test('테스트로 확인하지 못했으면 unverified — 막지는 않는다'
   }
 });
 
-test('따로 작업 공간에서 테스트를 못 돌리면 준비 명령을 안내한다', () => {
-  const gate = { tests: gateState('not-run', 'error'), typecheck: gateState(null) };
-  assert.ok(itemOf(judge({ gate, isolated: true }).record, 'tests')!.text.includes(INSTALL_HINT));
-  assert.ok(!itemOf(judge({ gate, isolated: false }).record, 'tests')!.text.includes(INSTALL_HINT));
+test('설치가 안 된 채 테스트가 통과하지 못했으면 준비 명령을 안내한다', () => {
+  const text = (verdict: TestGateVerdict, missingInstall: boolean) => {
+    const gate = { tests: gateState(verdict, verdict === 'passed' ? 'passed' : 'failed'), typecheck: gateState(null) };
+    return itemOf(judge({ gate, missingInstall }).record, 'tests')!.text;
+  };
+  for (const verdict of ['regressed', 'already-broken', 'unknown-baseline', 'not-run'] as const) {
+    assert.ok(text(verdict, true).includes(INSTALL_HINT), verdict);
+    assert.ok(!text(verdict, false).includes(INSTALL_HINT), verdict);
+  }
+  assert.ok(!text('passed', true).includes(INSTALL_HINT));
+  assert.ok(!text('none', true).includes(INSTALL_HINT), '테스트 명령이 없는 것은 설치와 무관');
 });
 
 test('테스트·타입 검사가 깨지면 needs-review, 문구는 실제로 깨진 것을 말한다', () => {
@@ -177,7 +187,7 @@ test('팀장 판정: 수정 요구와 읽지 못함은 둘 다 needs-review', ()
 
 test('QA 실패는 그 뒤 팀장이 실제로 승인해야 넘어간다', () => {
   const failed = made('test-result', 'QA 판정: 실패\n버튼이 안 눌려요');
-  const autoReview = made('review', '자동 승인 — 바뀐 줄이 적어요');
+  const autoReview = auto('review');
 
   const skipped = judge({ artifacts: [code(), failed, autoReview] });
   assert.deepEqual(kinds(skipped), ['qa']);
@@ -193,8 +203,8 @@ test('QA 실패는 그 뒤 팀장이 실제로 승인해야 넘어간다', () =>
   assert.equal(unread.record.level, 'verified');
   assert.equal(itemOf(unread.record, 'qa')?.status, 'warn');
 
-  const auto = judge({ artifacts: [code(), made('test-result', '자동 통과 — 작아요'), approve()] });
-  assert.equal(itemOf(auto.record, 'qa')?.status, 'skipped');
+  const skippedQa = judge({ artifacts: [code(), auto('test-result'), approve()] });
+  assert.equal(itemOf(skippedQa.record, 'qa')?.status, 'skipped');
 });
 
 test('보안 담당의 지적은 팀장 승인이 없으면 막고, "이상 없음"은 막지 않는다', () => {
@@ -238,8 +248,19 @@ test('막힘은 같은 담당의 최신 보고로 따진다', () => {
 
 test('테스트 약화는 실제 팀장 승인이 있어야 하고, 비밀값은 무조건 막는다', () => {
   const weak = finding('test-removed', 'a.test.js');
-  const auto = made('review', '자동 승인 — 작아요');
-  assert.deepEqual(kinds(judge({ changes: weak, artifacts: [code(), auto] })), ['integrity']);
+  const blocked = judge({ changes: weak, artifacts: [code(), auto('review')] });
+  assert.deepEqual(kinds(blocked), ['integrity']);
+  // 의도한 삭제라면 빠져나갈 길을 알려 준다 — 다시 시도한 담당에게 하는 말은 아니다.
+  assert.match(blocked.reason, /'다시 시도' 말고 '받아들이기'를 누르세요/);
+  assert.doesNotMatch(blocked.problems[0].reason, /받아들이기/);
+  // 비밀값이나 깨진 테스트가 같이 있으면 받아들이라고 하지 않는다.
+  const alsoBroken = judge({
+    changes: weak,
+    artifacts: [code(), auto('review')],
+    gate: { tests: gateState('regressed', 'failed'), typecheck: gateState(null) },
+  });
+  assert.deepEqual(kinds(alsoBroken), ['tests', 'integrity']);
+  assert.doesNotMatch(alsoBroken.reason, /받아들이기/);
   const approved = judge({ changes: weak });
   assert.equal(approved.record.level, 'verified');
   assert.equal(itemOf(approved.record, 'integrity')?.status, 'warn');
@@ -265,6 +286,48 @@ test('경고만 남기는 것: 새 라이브러리, 검사 못 함, 기록에만
   const history = judge({ secretInHistory: true });
   assert.equal(history.record.level, 'verified');
   assert.equal(itemOf(history.record, 'secrets')?.status, 'warn');
+
+  // change-checks가 알려 주는 공개 키는 막지 않고 알려만 준다.
+  const publicKey = judge({
+    changes: {
+      checked: true,
+      filesChanged: ['config.js'],
+      findings: [{ kind: 'public-key' as never, file: 'config.js', detail: 'config.js에 공개 키가 있어요.' }],
+    },
+  });
+  assert.equal(publicKey.record.level, 'verified');
+  assert.deepEqual(publicKey.record.items.filter((i) => i.key === 'secrets'), [
+    { key: 'secrets', status: 'warn', text: 'config.js에 공개 키가 있어요.' },
+  ]);
+});
+
+test('테스트를 고친 패스는 앞 코드 단계의 막힘·턴 제한을 지우지 않는다', () => {
+  const testFix = (summary = '테스트를 고쳤어요', extra: object = {}) => ({
+    ...code(summary, extra),
+    type: 'test-fix' as ArtifactType,
+  });
+  const rework = (summary = '마저 했어요') => ({ ...code(summary), type: 'rework' as ArtifactType });
+  const run = (artifacts: Input['artifacts']) => kinds(judge({ stages: solo.stages, artifacts }));
+
+  assert.deepEqual(run([code('만들다 말았어요\n막힘: 키가 없어요'), testFix()]), ['blocked']);
+  assert.deepEqual(run([code('하다 말았어요', { turnLimit: true }), testFix()]), ['turn-limit']);
+  // 다시 시도한 담당의 보고(rework)는 앞의 것들을 대신한다 — 헛돌지 않는다.
+  assert.deepEqual(run([code('막힘: 키가 없어요', { turnLimit: true }), testFix('막힘: 여전히'), rework()]), []);
+  // 테스트 고치기 자체의 막힘은 다음 테스트 고치기가 대신한다.
+  assert.deepEqual(run([code(), testFix('막힘: 못 고쳤어요'), testFix()]), []);
+  assert.deepEqual(run([code(), testFix('막힘: 못 고쳤어요')]), ['blocked']);
+});
+
+test('팀장 승인 뒤에 코드가 더 바뀌었으면 마지막 수정은 안 봤다고 알린다', () => {
+  const testFix = { ...code('테스트를 고쳤어요'), type: 'test-fix' as ArtifactType };
+  const v = judge({ artifacts: [code(), approve(), testFix] });
+  assert.equal(v.record.level, 'verified', '막지는 않는다');
+  assert.deepEqual(itemOf(v.record, 'review'), {
+    key: 'review',
+    status: 'warn',
+    text: '팀장이 마지막 수정은 다시 보지 않았어요.',
+  });
+  assert.equal(itemOf(judge({ artifacts: [code(), testFix, approve()] }).record, 'review')?.status, 'ok');
 });
 
 // --- the pipeline ------------------------------------------------------------------
@@ -278,6 +341,7 @@ const TOUCHED = [
   'AITEAM_TEST_TURN_LIMIT_STAGE',
   'AITEAM_TEST_STAGE_REPORT',
   'AITEAM_TEST_STAGE_FILES',
+  'AITEAM_TEST_PASS_FILES',
 ];
 
 /** Sets exactly these fake-engine switches, clearing whatever the last step set. */
@@ -399,6 +463,87 @@ test('보안 지적은 봐주세요, 다시 시도하면 담당과 보안 담당
   assert.equal(made_(run.id, 'rework'), 1);
   assert.equal(made_(run.id, 'security-review'), 2);
   assert.equal(second.verdict, 'approved');
+});
+
+test('턴 제한에 끊긴 작은 변경은 팀장이 본다', async () => {
+  fake({ AITEAM_TEST_TURN_LIMIT_STAGE: 'devops' });
+  const { run, go } = start(smallLed);
+  await go();
+  const review = listArtifactsByRun(run.id).find((a) => a.type === 'review')!;
+  assert.equal((review.payload as { autoSkipped?: boolean }).autoSkipped, undefined);
+  assert.match((review.payload as { summary: string }).summary, /^판정: 승인/);
+});
+
+test('변경 검사를 못 했으면 작아도 팀장이 본다', async () => {
+  fake();
+  const { run, go } = start(smallLed);
+  // 시작 커밋을 읽을 수 없는 실행 — 이어서 하는 것처럼 만들어 저장된 값을 쓰게 한다.
+  updateRunCurrentStage(run.id, 'pm');
+  setRunBaseSha(run.id, '0'.repeat(40));
+  await go();
+  const review = listArtifactsByRun(run.id).find((a) => a.type === 'review')!;
+  assert.equal((review.payload as { autoSkipped?: boolean }).autoSkipped, undefined);
+  assert.equal(itemOf((await served(run.id))!, 'integrity')?.status, 'warn');
+});
+
+test('테스트를 고친 뒤에도 앞 단계의 막힘은 남고, 다시 시도하면 담당이 다시 해서 풀린다', async () => {
+  // 담당이 첫 번째로 만든 뒤엔 테스트가 깨지고, 두 번째(고치기)부터 통과한다.
+  const workspacePath = initWorkspace();
+  saveWorkspaceSettings(workspacePath, {
+    ...EMPTY_WORKSPACE_SETTINGS,
+    testCommand: 'n=$(ls backend-pass*.txt 2>/dev/null | wc -l); [ $n -ne 1 ]',
+  });
+  const passes = { AITEAM_TEST_PASS_FILES: '1' };
+  fake({ ...passes, AITEAM_TEST_BLOCKED_STAGE: 'backend' });
+  const run = createRun({ task: '검증 테스트', preset: solo, tokenBudget: 400_000 });
+  const go = (onStageDone = () => {}) =>
+    runPipeline({
+      runId: run.id,
+      task: '검증 테스트',
+      preset: solo,
+      workspacePath,
+      onEvent: (e) => {
+        if (e.type === 'stage-completed') onStageDone();
+      },
+    });
+  // 고치는 패스는 막힘 없이 끝난다.
+  const first = await go(() => fake(passes));
+  assert.equal(made_(run.id, 'test-fix'), 1);
+  assert.equal(first.verdict, 'rejected');
+  assert.match(getRun(run.id)!.lastPauseReason!, /막힘/);
+
+  assert.deepEqual(grantOwnerRetry(run.id), ['fix']);
+  const second = await go();
+  assert.equal(made_(run.id, 'rework'), 1);
+  assert.equal(second.verdict, 'approved');
+  assert.equal(second.level, 'verified');
+});
+
+test('다시 시도로 테스트만 고치면 팀장은 다시 부르지 않고, 안 봤다고 알린다', async () => {
+  // 담당이 세 번째로 손대야(다시 시도의 고치기) 테스트가 통과한다.
+  const workspacePath = initWorkspace();
+  saveWorkspaceSettings(workspacePath, {
+    ...EMPTY_WORKSPACE_SETTINGS,
+    testCommand: 'n=$(ls devops-pass*.txt 2>/dev/null | wc -l); [ $n -eq 0 ] || [ $n -ge 3 ]',
+  });
+  fake({ AITEAM_TEST_PASS_FILES: '1' });
+  const { run, go } = start(smallLed, workspacePath);
+  assert.equal((await go()).verdict, 'rejected');
+
+  assert.deepEqual(grantOwnerRetry(run.id), ['test-fix']);
+  const second = await go();
+  assert.equal(second.level, 'verified');
+  assert.equal(made_(run.id, 'review'), 1, '세션 추가 없음');
+  assert.equal(itemOf((await served(run.id))!, 'review')?.text, '팀장이 마지막 수정은 다시 보지 않았어요.');
+});
+
+test('의존성이 있는데 설치가 안 된 폴더에서 테스트가 실패하면 준비 명령을 안내한다', async () => {
+  fake();
+  const workspacePath = initWorkspace({ 'package.json': JSON.stringify({ devDependencies: { vitest: '^1' } }) });
+  saveWorkspaceSettings(workspacePath, { ...EMPTY_WORKSPACE_SETTINGS, testCommand: 'false' });
+  const { run, go } = start(solo, workspacePath);
+  assert.equal((await go()).level, 'unverified');
+  assert.ok(itemOf((await served(run.id))!, 'tests')!.text.includes(INSTALL_HINT));
 });
 
 const SUM_TEST = "const test = require('node:test');\ntest('더하기', () => {});\ntest('빼기', () => {});\n";

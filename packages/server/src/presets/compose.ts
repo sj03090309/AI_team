@@ -106,10 +106,11 @@ const SMALL_HINT =
  * uses (M62): "버튼 문구를 바꾸고 저장 기능을 넣어줘" was sized on "문구" alone
  * and went out with nobody reviewing it. Only an adding verb right after a
  * thing that does something counts — "주석 추가", "문구를 넣어" stay tiny.
+ * Any "…창" (검색창, 댓글창, 입력창) is such a thing.
  */
 const FEATURE_ADD = new RegExp(
   [
-    String.raw`(?:기능|페이지|화면|버튼|탭|모달|팝업|폼|입력\s?[창칸]|모드|필터|검색|정렬|저장|삭제|업로드|다운로드|로그인|회원가입|알림|연동|API|엔드포인트)(?:을|를|도|이|가)?\s*(?:(?:하나|한\s?개|새로|더|간단히|살짝|같이|함께)\s*)*(?:넣|추가|만들|만드|구현|붙여|붙이|달아)(?!\S{0,3}?\s*(?:지\s*[마말]|하지\s*[마말]|없이|말고))`,
+    String.raw`(?:기능|페이지|화면|버튼|탭|모달|팝업|폼|창|입력\s?칸|모드|필터|검색|정렬|저장|삭제|업로드|다운로드|로그인|회원가입|알림|연동|API|엔드포인트)(?:을|를|도|이|가)?\s*(?:(?:하나|한\s?개|새로|더|간단히|살짝|같이|함께)\s*)*(?:넣|추가|만들|만드|구현|붙여|붙이|달아)(?!\S{0,3}?\s*(?:지\s*[마말]|하지\s*[마말]|없이|말고))`,
     String.raw`(?:저장|삭제|검색|정렬|업로드|다운로드|공유|복사|편집|등록|전송|로그인|결제)(?:(?:할|될)\s*수\s*있(?:게|도록)|되게|되도록)`,
     String.raw`\b(?:add|implement)\s+(?:(?:a|an|the|new)\s+)?(?:[\w-]+\s+)?(?:feature|button|page|screen|endpoint|form|modal|functionality)\b`,
   ].join('|'),

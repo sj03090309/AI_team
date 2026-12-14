@@ -21,6 +21,7 @@ import { guardBashCommand } from '../engine/claude-agent.js';
 import { isCancelled, registerSession, unregisterSession } from '../engine/cancellation.js';
 import type { StageDefinition } from '../presets/feature-dev.js';
 import { outputTail, realProcDeps, type ProcDeps, type ProcResult } from './owner-commands.js';
+import { isAutoSkipped, parseSecurityLabel, type SummaryPayload } from './verdicts.js';
 
 /**
  * M59 테스트 관문 (test gate): the server runs the folder's tests itself.
@@ -170,6 +171,27 @@ function fromPackageJson(dir: string, fs: FolderReader): DetectedTestCommand | n
 export function detectTypecheckCommand(dir: string, fs: FolderReader = realFolderReader): string | null {
   const manager = managerWithScript(dir, 'typecheck', fs);
   return manager ? `${manager} run typecheck` : null;
+}
+
+/**
+ * package.json asks for packages and nothing is installed — the usual reason
+ * tests do not pass in a fresh working folder. Yarn PnP installs without
+ * node_modules, so its loader file counts as installed.
+ */
+export function dependenciesNotInstalled(dir: string, fs: FolderReader = realFolderReader): boolean {
+  if (fs.exists(join(dir, 'node_modules')) || fs.exists(join(dir, '.pnp.cjs'))) return false;
+  const raw = fs.readText(join(dir, 'package.json'));
+  if (raw === null) return false;
+  let pkg: unknown;
+  try {
+    pkg = JSON.parse(raw);
+  } catch {
+    return false; // a broken package.json fails the tests on its own
+  }
+  const manifest = pkg as { dependencies?: unknown; devDependencies?: unknown } | null;
+  return [manifest?.dependencies, manifest?.devDependencies].some(
+    (deps) => typeof deps === 'object' && deps !== null && Object.keys(deps).length > 0,
+  );
 }
 
 const PY_TEST_FILE = /^(test_.+|.+_test)\.py$/;
@@ -746,14 +768,18 @@ export function countChangedLines(patches: readonly string[]): number {
     .filter((l) => /^\+(?!\+\+)|^-(?!--)/.test(l)).length;
 }
 
-/** The security engineer flagged something (its one-line summary is 보완 필요 / 치명적 결함). */
-export function securityFlagged(summary: string | null | undefined): boolean {
-  const text = (summary ?? '').trim();
-  if (!text || text.startsWith('자동')) return false;
-  // M62: a flag now stops completion, so "보안 이상 없음" followed by "치명적 지적 없음" must not raise one.
-  const first = text.split('\n', 1)[0];
-  if (/보안\s*이상\s*없/.test(first) && !/보완\s*필요|치명/.test(first)) return false;
-  return /보완\s*필요|치명/.test(text.slice(0, 400));
+/**
+ * The security engineer flagged something: the first line carrying one of its
+ * three summaries (verdicts.parseSecurityLabel) says 보완 필요 / 치명적 결함.
+ * `payload` = the security-review artifact's.
+ */
+export function securityFlagged(payload: SummaryPayload): boolean {
+  if (isAutoSkipped(payload)) return false;
+  const text = payload?.summary ?? '';
+  const label = parseSecurityLabel(text);
+  if (label) return label === 'flagged';
+  // None of the three was used: a severity marker near the top still counts.
+  return /치명/.test(text.slice(0, 400));
 }
 
 export interface AutoSkipInput {
@@ -772,6 +798,10 @@ export interface AutoSkipInput {
   qaFailed?: boolean;
   /** M62: the change itself looks like it dodged a check. */
   integrityConcern?: boolean;
+  /** M62: the change could not be checked at all — "nothing found" means nothing. */
+  changesUnchecked?: boolean;
+  /** M62: an engineer ran out of turns, so the job may be half done. */
+  turnLimit?: boolean;
 }
 
 /** Test results that prove nothing about the change — the tech lead has to look. */
@@ -793,7 +823,8 @@ const SKIP_LABEL: Partial<Record<ArtifactType, string>> = {
  * the tech lead) can be skipped, and the summary that stands in for it. A
  * session costs a full agentic context even on a four-line change. Never when
  * the server's tests or type check broke — then a person has to look. The tech
- * lead also never on a change the security engineer flagged, on a re-review, or
+ * lead also never on a change the security engineer flagged, on a re-review,
+ * on work cut off by the turn limit, on a change that could not be checked, or
  * when the tests prove nothing (M62).
  */
 export function autoSkipSummary(input: AutoSkipInput): string | null {
@@ -810,6 +841,7 @@ export function autoSkipSummary(input: AutoSkipInput): string | null {
   if (broke && input.produces !== 'security-review') return null;
   if (input.produces === 'review') {
     if (input.securityConcern || input.reReview || input.qaFailed || input.integrityConcern) return null;
+    if (input.changesUnchecked || input.turnLimit) return null;
     if (input.gate?.verdict && UNPROVEN.has(input.gate.verdict)) return null;
   }
   if (
