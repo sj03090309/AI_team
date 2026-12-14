@@ -51,7 +51,7 @@ import { renderPrinciplesForPrompt } from '../owner/profile.js';
 import { addLessons, extractLessons, renderLessonsForPrompt } from '../owner/lessons.js';
 import { renderTrendsForPrompt } from '../owner/trends.js';
 import { hasIntegrityConcern, inspectRunChanges, renderChangeFindingsForReviewer } from './change-checks.js';
-import { keepVerdictLines, parseQaVerdict } from './verdicts.js';
+import { keepVerdictLines, parseQaVerdict, type SummaryPayload } from './verdicts.js';
 import { judgeRun } from './verification.js';
 import { deleteVerification, saveVerification } from '../db/verification.js';
 import { appendOwnerNote, consumePlanNote, peekPlanNote, PLAN_PAUSE_REASON } from './plan-gate.js';
@@ -221,7 +221,7 @@ export interface RunPipelineResult {
  */
 const CODE_REPORT_MAX_CHARS = 4000;
 /** Read-only stages whose summary carries a verdict line the server reads (M62). */
-const VERDICT_ARTIFACTS: ReadonlySet<ArtifactType> = new Set<ArtifactType>(['review', 'test-result']);
+const VERDICT_ARTIFACTS: ReadonlySet<ArtifactType> = new Set<ArtifactType>(['review', 'security-review', 'test-result']);
 
 /**
  * How far past its stated tokenBudget a run may go before that number stops
@@ -437,9 +437,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
   // Mutable: a rejected review appends one fix stage (see maybeScheduleRework).
   // M62: a retry may add an engineer pass and have the judges look again.
   const stages: StageDefinition[] = withOwnerRetry(preset.stages, artifactsByType, (kind) => hasRetryPass(runId, kind));
-  const isolated = workspacePath !== projectPath;
-  const judge = () =>
-    judgeRun({ runId, cwd: workspacePath, runBase, stages: preset.stages, gateOn, isolated });
+  const judge = () => judgeRun({ runId, cwd: workspacePath, runBase, stages: preset.stages, gateOn });
 
   // One step past the last stage on purpose: the end of the line is a test
   // gate checkpoint too (a small task is one engineer and nothing after it).
@@ -587,7 +585,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     {
       const codePayloads = [...artifactsByType]
         .filter(([type]) => CODE_ARTIFACTS.has(type))
-        .map(([, a]) => a.payload as DiffPayload);
+        .map(([, a]) => a.payload as DiffPayload & { turnLimit?: boolean });
       const gateNow = gateOn ? gateState(runId) : null;
       const summaryOf = (type: ArtifactType) =>
         (artifactsByType.get(type)?.payload as { summary?: string } | undefined)?.summary ?? '';
@@ -600,16 +598,19 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
         typecheckBroke: gateOn && typecheckState(runId).verdict === 'regressed',
         // M62: a rework's re-review is never skipped — it answers a rejection.
         reReview: stageDef.produces === 'review' && artifactsByType.has('rework'),
-        securityConcern: securityFlagged(summaryOf('security-review')),
+        securityConcern: securityFlagged(artifactsByType.get('security-review')?.payload as SummaryPayload),
         qaFailed: parseQaVerdict(summaryOf('test-result')) === 'failed',
         // A secret counts too: with a lead looking, a rework can take it out.
         integrityConcern:
           changeReport !== null &&
           (hasIntegrityConcern(changeReport) || changeReport.findings.some((f) => f.kind === 'secret')),
+        changesUnchecked: changeReport?.checked === false,
+        turnLimit: codePayloads.some((p) => p.turnLimit === true),
       });
       if (skipSummary) {
         const artifactId = randomUUID();
-        const payload = { summary: skipSummary };
+        // Marked as the server's own words: an agent's report can open with "자동 승인" too.
+        const payload = { summary: skipSummary, autoSkipped: true };
         const artifact = insertArtifact({
           id: artifactId,
           runId,
@@ -1011,7 +1012,8 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     // what the engineer *started* doing and never what they did.
     const report = result.report || result.text;
     // M62: a cut report still says its verdict and any 막힘 line.
-    const cut = (max: number) => keepVerdictLines(report, truncate(report, max));
+    const cut = (max: number) =>
+      keepVerdictLines(report, truncate(report, max), stageDef.produces === 'security-review');
     const payload: unknown =
       CODE_ARTIFACTS.has(stageDef.produces)
         ? ({

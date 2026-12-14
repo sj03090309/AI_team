@@ -80,7 +80,9 @@ function summarizeArtifact(artifact: ParentArtifactRef): string {
   }
   // M62: a specification has no verdict to keep; a report's must survive the cut.
   const short = truncate(full, cap);
-  return artifact.type === 'plan' || artifact.type === 'design' ? short : keepVerdictLines(full, short);
+  return artifact.type === 'plan' || artifact.type === 'design'
+    ? short
+    : keepVerdictLines(full, short, artifact.type === 'security-review');
 }
 
 /**
