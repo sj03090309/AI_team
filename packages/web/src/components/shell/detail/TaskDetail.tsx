@@ -1,6 +1,13 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { reasonForDisplay, type Task } from '@aiteam/shared';
-import { getArtifacts, getRun, getRunCaptures, getRunQuestions, getStages } from '../../../api/client';
+import {
+  getArtifacts,
+  getRun,
+  getRunCaptures,
+  getRunQuestions,
+  getStages,
+  getVerification,
+} from '../../../api/client';
 import { useJourneyStore } from '../../../store/journeyStore';
 import { useRunStore } from '../../../store/runStore';
 import { openPage } from '../../../store/shellStore';
@@ -41,6 +48,8 @@ import { useFollowUp } from './useFollowUp';
 import { useSteer } from './useSteer';
 import { useTaskActions } from './useTaskActions';
 import { useDetailRefresh } from './useDetailRefresh';
+import { VerificationLine } from './VerificationLine';
+import { hasVerification, verificationView } from './verificationModel';
 
 /**
  * Split out of the main bundle: this dialog (plus the delete-info fetching it
@@ -127,6 +136,14 @@ function Loaded({ task }: { task: Task }) {
   const [captures] = useLoad(runId ? () => getRunCaptures(runId) : null, runId ?? '', tick);
   // M59: what the team asked in this run (the 가정 list), and what it is waiting on right now.
   const [askedSoFar] = useLoad(runId ? () => getRunQuestions(runId) : null, runId ?? '', tick);
+  // M62: what was checked before it was called done. Keyed by status too, so a
+  // record from before a retry is never shown for the new result.
+  const [checked] = useLoad(
+    runId && hasVerification(task.status) ? () => getVerification(runId) : null,
+    `${runId}:${task.status}`,
+    tick,
+  );
+  const verification = verificationView(checked.status === 'ready' ? checked.data : null, task.status);
   const allOpenQuestions = useRunStore((s) => s.questions);
   const openQuestions = useMemo(
     () => (runId ? allOpenQuestions.filter((q) => q.runId === runId) : []),
@@ -198,6 +215,8 @@ function Loaded({ task }: { task: Task }) {
 
           {/* M59: the pictures handed over with the task. */}
           <TaskAttachments taskId={task.id} attachments={task.attachments} />
+
+          {verification && <VerificationLine view={verification} />}
 
           {stopLine && (
             <p

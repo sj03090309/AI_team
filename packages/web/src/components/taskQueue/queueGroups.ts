@@ -214,7 +214,7 @@ export function classifyAll(tasks: readonly Task[], ctx: QueueContext): QueueRow
           '!',
           'warn',
           '봐주세요',
-          reason ?? '다 만들었는데 팀장이 고칠 점을 남겼어요. 괜찮으면 받아들이고, 아니면 다시 시도하세요.',
+          reason ?? '아직 확인할 점이 남았어요. 괜찮으면 받아들이고, 아니면 다시 시도하세요.',
         );
       case 'paused':
         if (task.holdReason === 'plan-approval') {

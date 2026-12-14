@@ -210,6 +210,10 @@ describe('the confirmation says which folder, which branch, how many files', () 
       '내 폴더(「main」)에 반영했어요 · 파일 2개. 앞에서 이어 온 작업 2개도 함께 들어왔어요.',
     );
     assert.match(localMergeNotice({ ...done, alreadyMerged: true }), /이미 내 폴더에/);
+    // M62: a merge commit was never tested as one; a fast-forward is what the tests saw.
+    assert.match(localMergeNotice({ ...done, fastForward: false }), /합친 결과는 아직 테스트하지 않았어요\./);
+    assert.doesNotMatch(localMergeNotice(done), /테스트/);
+    assert.doesNotMatch(localMergeNotice({ ...done, alreadyMerged: true, fastForward: false }), /테스트/);
     assert.equal(prMergeNotice(null), '반영했어요.');
     assert.equal(prMergeNotice({ pulled: true, message: '내 폴더(「main」)에도 가져왔어요.' }), '반영했어요. 내 폴더(「main」)에도 가져왔어요.');
   });
