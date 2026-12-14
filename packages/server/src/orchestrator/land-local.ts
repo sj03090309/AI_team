@@ -10,6 +10,7 @@ import {
 import { getRun, markRunPrMerged } from '../db/runs.js';
 import { getTask, getTaskWorkHead, listTasksByWorkspace } from '../db/tasks.js';
 import { errorMessage } from '../errors.js';
+import { withDetachedRepo } from '../git/detached.js';
 import { GIT_MAX_BUFFER, gitErrorOutput, runGit, shortGitOutput } from '../git/exec.js';
 import { samePath } from '../paths.js';
 import { GIT_COMMIT_AUTHOR } from './workspace-git.js';
@@ -521,7 +522,15 @@ export function pullAfterRemoteMerge(params: {
     }
 
     const tracking = `refs/remotes/origin/${branch}`;
-    git(folder, ['fetch', '--no-tags', url, `+refs/heads/${branch}:${tracking}`], { redact: secret });
+    // The address holds the token, so GitHub is read from outside the folder
+    // and the folder then takes the result from there (see withDetachedRepo).
+    const head = git(folder, ['rev-parse', 'HEAD']);
+    withDetachedRepo(folder, (repo, flags) => {
+      // What the folder already has, so only the new part is downloaded.
+      git(repo, [...flags, 'update-ref', 'refs/heads/have', head]);
+      git(repo, [...flags, 'fetch', '--no-tags', url, `+refs/heads/${branch}:refs/heads/fetched`], { redact: secret });
+      git(folder, ['fetch', '--no-tags', repo, `+refs/heads/fetched:${tracking}`]);
+    });
     if (isAncestor(folder, tracking, 'HEAD')) return { pulled: true, message: '내 폴더에도 이미 들어와 있어요.' };
     if (!isAncestor(folder, 'HEAD', tracking)) {
       return {

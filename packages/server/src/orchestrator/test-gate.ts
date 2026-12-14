@@ -20,6 +20,7 @@ import { recordActivity } from '../engine/activity.js';
 import { guardBashCommand } from '../engine/claude-agent.js';
 import { isCancelled, registerSession, unregisterSession } from '../engine/cancellation.js';
 import type { StageDefinition } from '../presets/feature-dev.js';
+import { withoutServerSecrets } from '../security/secret-env.js';
 import { outputTail, realProcDeps, type ProcDeps, type ProcResult } from './owner-commands.js';
 import { isAutoSkipped, parseSecurityLabel, type SummaryPayload } from './verdicts.js';
 
@@ -246,22 +247,9 @@ export function agentCanRunTestCommand(cwd: string, command: string): boolean {
 
 // --- running ----------------------------------------------------------------------
 
-/** Never handed to project code: the server's own keys and its live database. */
-const STRIPPED_ENV = [
-  'CLAUDE_CODE_OAUTH_TOKEN',
-  'ANTHROPIC_API_KEY',
-  'ANTHROPIC_AUTH_TOKEN',
-  'OPENAI_API_KEY',
-  'CODEX_API_KEY',
-  'GITHUB_TOKEN',
-  'GH_TOKEN',
-  'DB_PATH',
-];
-
 /** The environment a gate run gets: the server's minus its secrets, non-interactive, no colours. */
 export function testGateEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  const out: NodeJS.ProcessEnv = { ...env };
-  for (const key of STRIPPED_ENV) delete out[key];
+  const out = withoutServerSecrets(env);
   out.CI = env.CI ?? '1';
   out.NO_COLOR = '1';
   out.FORCE_COLOR = '0';

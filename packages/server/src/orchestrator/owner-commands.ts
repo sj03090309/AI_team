@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { withoutServerSecrets } from '../security/secret-env.js';
 
 /**
  * M56 ⑥⑨: running the commands the owner saved for a folder (준비 명령,
@@ -95,7 +96,8 @@ function spawnGroup(file: string, args: string[], cwd: string | undefined, env: 
     cwd,
     detached: true,
     stdio: ['ignore', 'pipe', 'pipe'],
-    env,
+    // Setup and preview commands run the folder's own scripts.
+    env: withoutServerSecrets(env),
   });
   let output = '';
   const append = (chunk: Buffer) => {

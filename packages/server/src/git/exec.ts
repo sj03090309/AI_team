@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { withoutServerSecrets } from '../security/secret-env.js';
 
 /**
  * The one place the server runs `git` synchronously.
@@ -12,7 +13,8 @@ import { execFileSync } from 'node:child_process';
  * - `maxBuffer`: execFileSync's 1 MiB default throws ENOBUFS on a large diff or
  *   status; callers that can see big output pass a larger one.
  * - `timeout`, `env`: for commands that must not hold the server or must not
- *   prompt/lock; `env` is added on top of the server's own environment.
+ *   prompt/lock; `env` is added on top of the server's own environment, which
+ *   is passed without its logins and keys (withoutServerSecrets).
  * - `trim`: stdout is trimmed unless a caller parses it byte-exact.
  *
  * A failing command throws execFileSync's own error (status, stderr, stdout on
@@ -34,13 +36,13 @@ export const GIT_MAX_BUFFER = 64 * 1024 * 1024;
 export function runGit(cwd: string, args: string[], opts: GitRunOptions = {}): string {
   const out = execFileSync('git', args, {
     cwd,
+    env: withoutServerSecrets({ ...process.env, ...opts.env }),
     encoding: 'utf-8',
     ...(opts.stderr && opts.stderr !== 'log'
       ? { stdio: ['ignore', 'pipe', opts.stderr === 'capture' ? 'pipe' : 'ignore'] as const }
       : {}),
     ...(opts.maxBuffer !== undefined ? { maxBuffer: opts.maxBuffer } : {}),
     ...(opts.timeout !== undefined ? { timeout: opts.timeout } : {}),
-    ...(opts.env ? { env: { ...process.env, ...opts.env } } : {}),
   });
   return opts.trim === false ? out : out.trim();
 }

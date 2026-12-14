@@ -1,4 +1,5 @@
 import { getGithubToken } from '../config.js';
+import { withDetachedRepo } from './detached.js';
 import { GIT_MAX_BUFFER, gitErrorOutput, runGit, shortGitOutput } from './exec.js';
 
 /**
@@ -69,6 +70,9 @@ export function branchNameFor(title: string, runId: string): string {
  * being stored in git config or a credential helper — nothing persists on disk
  * afterwards, so a later `git push` by a human (or an agent that somehow got
  * shell access) has no saved credential to reuse.
+ *
+ * The command runs away from the folder (see withDetachedRepo), so the folder's
+ * own hooks, `pre-push` included, do not run for this push.
  */
 export function pushBranch(
   cwd: string,
@@ -82,10 +86,13 @@ export function pushBranch(
   // `<commit>:refs/heads/<branch>` pushes without switching branches locally —
   // the workspace stays exactly as the agents left it.
   try {
-    runGit(cwd, ['push', '--force-with-lease', authUrl, `${commit}:refs/heads/${branch}`], {
-      stderr: 'capture',
-      maxBuffer: GIT_MAX_BUFFER,
-    });
+    const sha = runGit(cwd, ['rev-parse', '--verify', `${commit}^{commit}`], { stderr: 'capture' });
+    withDetachedRepo(cwd, (repo, flags) =>
+      runGit(repo, [...flags, 'push', '--force-with-lease', authUrl, `${sha}:refs/heads/${branch}`], {
+        stderr: 'capture',
+        maxBuffer: GIT_MAX_BUFFER,
+      }),
+    );
   } catch (err) {
     // git's error repeats the whole command, token included, and this message
     // reaches the screen and the log. No `cause`: the original holds it too.
