@@ -3,6 +3,7 @@ import { getGithubToken } from '../config.js';
 import { updateRunPr } from '../db/runs.js';
 import { truncate } from './context.js';
 import { verdictNeedsRework } from './rework.js';
+import { parseReviewVerdict } from './verdicts.js';
 import {
   branchNameFor,
   createPullRequest,
@@ -24,7 +25,8 @@ export const CODE_ARTIFACTS: ReadonlySet<ArtifactType> = new Set<ArtifactType>([
  * - the workspace has a GitHub origin,
  * - the run produced code, and
  * - the tech lead's verdict was a plain 승인 (반려/조건부 승인 means the code
- *   is known to need changes — publishing that would just create noise).
+ *   is known to need changes — publishing that would just create noise — and a
+ *   review with no readable verdict is not an approval, M62).
  *
  * Merging is deliberately NOT done here. The owner merges with one click in
  * the UI; an unattended overnight run must not land code on the default
@@ -45,8 +47,7 @@ export async function publishIfApproved(params: {
   }
 
   const reviewText = (artifactsByType.get('review')?.payload as { summary?: string } | undefined)?.summary ?? '';
-  const approved = /승인/.test(reviewText) && !verdictNeedsRework(reviewText);
-  if (!approved) {
+  if (parseReviewVerdict(reviewText) !== 'approved') {
     console.log('[pipeline] 테크리드 승인이 아니라 PR을 만들지 않았어요');
     return;
   }
@@ -104,8 +105,15 @@ export async function publishRun(params: {
     '',
     `**작업**: ${task.split('\n')[0]}`,
     '',
+    // 봐주세요 has other causes than the lead (tests, QA, no verdict): only say
+    // the lead asked for changes when the review says so (M62).
     ...(acceptedByOwner
-      ? ['> 팀장은 수정을 요구했지만, 오너가 확인하고 이대로 받아들였어요.', '']
+      ? [
+          verdictNeedsRework(reviewText)
+            ? '> 팀장은 수정을 요구했지만, 오너가 확인하고 이대로 받아들였어요.'
+            : '> 확인이 필요하다고 표시된 작업이었지만, 오너가 확인하고 이대로 받아들였어요.',
+          '',
+        ]
       : []),
     '### 테크리드 리뷰',
     truncate(reviewText, 1500),

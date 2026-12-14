@@ -15,6 +15,13 @@ import { liveSteerDeliverer, openLiveSteer, StageInput } from './stage-input.js'
  * once, so the resume attempt succeeds), and writes a real file to cwd on
  * success so git checkpoints and the resume-skip path exercise real code.
  * Spends zero tokens.
+ *
+ * Verdict lines (M62): the fake tech lead approves and the fake QA passes, in
+ * the first-line format the personas ask for. To fake the other endings:
+ * - AITEAM_TEST_REJECT_STAGE=<stage>      that stage answers 조건부 승인
+ * - AITEAM_TEST_NO_VERDICT_STAGE=<stage>  that stage writes no verdict line
+ * - AITEAM_TEST_QA_FAIL=1                 QA answers `QA 판정: 실패`
+ * - AITEAM_TEST_BLOCKED_STAGE=<stage>     that stage adds a `막힘: …` line
  */
 export async function runFakeAgentStage(params: RunAgentStageParams): Promise<RunAgentStageResult> {
   const liveLines = await fakeLiveWindow(params);
@@ -315,9 +322,10 @@ function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
   const rejectStage = process.env.AITEAM_TEST_REJECT_STAGE;
   if (rejectStage && params.stage === rejectStage) {
   writeFileSync(join(params.cwd, `${params.stage}.txt`), `[fake ${params.stage}]\n`);
+    const rejection = '판정: 조건부 승인\n핵심 근거: 한글 파일명 처리에 버그가 있어 수정 후 병합 필요합니다.';
     return {
-      text: '조건부 승인 — 한글 파일명 처리에 버그가 있어 수정 후 병합 필요합니다.',
-      report: '조건부 승인 — 한글 파일명 처리에 버그가 있어 수정 후 병합 필요합니다.',
+      text: rejection,
+      report: rejection,
       usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 },
       totalCostUsd: 0,
       rateLimit: { status: 'allowed', resetsAt: null },
@@ -390,9 +398,10 @@ function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
     };
   }
 
+  const report = fakeReportText(params.stage);
   return {
-    text: demoReportText(params.stage) ?? `[fake ${params.stage}] done`,
-    report: demoReportText(params.stage) ?? `[fake ${params.stage}] done`,
+    text: report,
+    report,
     usage,
     totalCostUsd: 0,
     rateLimit: { status: 'allowed', resetsAt: null },
@@ -403,6 +412,17 @@ function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
     maxTurnsReached: false,
     errorDetail: null,
   };
+}
+
+/** A successful stage's closing report: the verdict line first, where the personas put it (M62). */
+function fakeReportText(stage: string): string {
+  const lines = [demoReportText(stage) ?? `[fake ${stage}] done`];
+  if (process.env.AITEAM_TEST_NO_VERDICT_STAGE !== stage) {
+    if (stage === 'techlead') lines.unshift('판정: 승인');
+    if (stage === 'qa') lines.unshift(`QA 판정: ${process.env.AITEAM_TEST_QA_FAIL === '1' ? '실패' : '통과'}`);
+  }
+  if (process.env.AITEAM_TEST_BLOCKED_STAGE === stage) lines.push('막힘: [fake] 요청한 내용대로는 만들 수 없어요');
+  return lines.join('\n');
 }
 
 /**
@@ -423,7 +443,7 @@ function demoReportText(stage: string): string | null {
     backend: '서버 쪽을 만들었어요',
     frontend: '화면을 만들었어요',
     qa: '테스트를 돌려 확인했어요',
-    techlead: '검토 끝났어요 — 승인',
+    techlead: '검토 끝났어요',
     devops: '빌드 설정을 손봤어요',
     ceo: '방향이 맞는지 봤어요',
   };

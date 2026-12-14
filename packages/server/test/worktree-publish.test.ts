@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
+import type { ArtifactType } from '@aiteam/shared';
 import { git, useTestDb } from './helpers.js';
 
 /**
@@ -44,14 +45,17 @@ process.env.GIT_CONFIG_VALUE_0 = 'https://x-access-token:dummy-token-for-tests@g
 const { insertTask, getTask, getTaskWorktreePath } = await import('../src/db/tasks.js');
 const { getRun } = await import('../src/db/runs.js');
 const { publishRun } = await import('../src/orchestrator/pipeline.js');
+const { publishIfApproved } = await import('../src/orchestrator/publish.js');
 const { startScheduler, stopSchedulerForTests } = await import('../src/scheduler/index.js');
 
 test('격리 작업도 작업 폴더에서 가지를 올리고 PR을 만든다', async () => {
   const apiCalls: string[] = [];
+  const prBodies: string[] = [];
   const realFetch = globalThis.fetch;
-  globalThis.fetch = (async (url: string, init?: { method?: string }) => {
+  globalThis.fetch = (async (url: string, init?: { method?: string; body?: string }) => {
     const method = init?.method ?? 'GET';
     apiCalls.push(`${method} ${url}`);
+    if (method === 'POST') prBodies.push((JSON.parse(init?.body ?? '{}') as { body?: string }).body ?? '');
     if (method === 'GET') return new Response(JSON.stringify({ default_branch: 'main' }), { status: 200 });
     return new Response(JSON.stringify({ number: 5, html_url: 'https://github.com/owner/repo/pull/5' }), { status: 201 });
   }) as unknown as typeof fetch;
@@ -80,6 +84,22 @@ test('격리 작업도 작업 폴더에서 가지를 올리고 PR을 만든다',
     const url = await publishRun({ runId: run.id, task: task.prompt, workspacePath: repo, reviewText: '승인', commit: pushed, acceptedByOwner: true });
     assert.equal(url, 'https://github.com/owner/repo/pull/5');
     assert.equal(git(bare, ['rev-parse', `refs/heads/${run.prBranch}`]), pushed);
+    // 팀장이 승인했는데 다른 이유로 봐주세요였던 작업엔 "수정을 요구했지만"이라고 쓰지 않는다 (M62).
+    assert.match(prBodies.at(-1)!, /확인이 필요하다고 표시된 작업이었지만/);
+    assert.doesNotMatch(prBodies.at(-1)!, /팀장은 수정을 요구/);
+    await publishRun({ runId: run.id, task: task.prompt, workspacePath: repo, reviewText: '판정: 반려', commit: pushed, acceptedByOwner: true });
+    assert.match(prBodies.at(-1)!, /팀장은 수정을 요구했지만/);
+
+    // 판정이 없거나 수정을 요구한 리뷰로는 PR을 만들지 않는다 — "승인"이라는 낱말이 들어 있어도 (M62).
+    const calls = apiCalls.length;
+    const artifactsByType = new Map<ArtifactType, { id: string; producedBy: string; payload: unknown }>([
+      ['diff', { id: 'd', producedBy: 'devops', payload: { filesChanged: ['devops.txt'] } }],
+    ]);
+    for (const summary of ['승인 기준을 확인했어요', '판정: 승인 보류']) {
+      artifactsByType.set('review', { id: 'r', producedBy: 'techlead', payload: { summary } });
+      await publishIfApproved({ runId: run.id, task: task.prompt, workspacePath: repo, artifactsByType });
+    }
+    assert.equal(apiCalls.length, calls, 'GitHub에 아무것도 보내지 않는다');
   } finally {
     globalThis.fetch = realFetch;
     stopSchedulerForTests();

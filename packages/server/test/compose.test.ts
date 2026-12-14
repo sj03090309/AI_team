@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { planTask } from '../src/presets/compose.js';
+import { listPresets } from '../src/presets/index.js';
 
 const stagesOf = (prompt: string, opts = {}) => planTask(prompt, opts).preset.stages.map((s) => s.stage);
 
@@ -178,6 +179,51 @@ test('큰 작업은 문구와 무관하게 보안 담당이 붙는다 (표면이
       '알림도 오고, 여러 사람이 같이 볼 수 있는 공유 기능까지 있으면 좋겠어. 전체 구조를 새로 잡아줘.',
   );
   assert.ok(stages.includes('security'), `큰 작업인데 보안 담당 없음: ${stages}`);
+});
+
+test('문구·간단히 같은 말이 있어도 기능을 더하면 아주 작은 일이 아니다 (M62)', () => {
+  for (const p of [
+    '버튼 문구를 바꾸고 저장 기능을 넣어줘',
+    '간단히 검색 기능 하나 추가해줘',
+    '안내 문구 고치고 삭제 버튼도 만들어줘',
+    '간단히 내용이 저장되게 해줘',
+    'rename the title and add a settings page',
+  ]) {
+    const plan = planTask(p);
+    assert.equal(plan.size, 'medium', p);
+    assert.ok(plan.preset.stages.some((s) => s.produces === 'review'), p);
+  }
+  for (const p of [
+    '주석 추가해줘',
+    '오타 고쳐줘',
+    '주석 한 줄 추가',
+    '버튼 문구를 바꿔줘',
+    '저장 버튼 문구만 간단히 손봐줘',
+    '화면에 안내 문구를 넣어줘',
+    '기능 설명 주석 추가해줘',
+    "버튼 문구를 '저장 기능 추가'로 바꿔줘",
+    '검색 기능은 넣지 말고 문구만 바꿔줘',
+    '오류 문구를 이해할 수 있게 바꿔줘',
+  ]) {
+    assert.equal(planTask(p).size, 'small', p);
+  }
+});
+
+test('기획 단계가 있는 팀에서는 팀장이 계획(수용 기준)을 받아 대조한다 (M62)', () => {
+  const presets = [
+    ...[
+      '캘린더 웹사이트를 만들어줘',
+      '캘린더 웹사이트를 만들어줘. 기존 일정 저장 구조도 전면 재설계해서.',
+      '로그인 화면 레이아웃을 반응형으로 개선해줘. 모바일에서 깨지는 부분 수정. '.repeat(3),
+      'pnpm build가 실패해. tsconfig 설정 문제인 것 같은데 고쳐줘. '.repeat(4),
+    ].map((p) => planTask(p).preset),
+    ...listPresets(),
+  ];
+  for (const preset of presets) {
+    const lead = preset.stages.find((s) => s.produces === 'review');
+    assert.ok(preset.stages.some((s) => s.produces === 'plan') && lead, preset.name);
+    assert.ok(lead.consumes.includes('plan'), `${preset.name}: ${lead.consumes}`);
+  }
 });
 
 test('planFirst: a small job gets a planner so the plan gate has something to stop after (M55-④)', () => {

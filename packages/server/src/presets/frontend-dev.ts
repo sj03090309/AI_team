@@ -16,6 +16,6 @@ export const frontendDevPreset: MissionPreset = {
     { stage: 'pm', consumes: [], produces: 'plan', permissionMode: 'plan', maxTurns: 18 },
     { stage: 'designer', consumes: ['plan'], produces: 'design', permissionMode: 'plan', maxTurns: 16 },
     { stage: 'frontend', consumes: ['plan', 'design'], produces: 'diff', permissionMode: 'acceptEdits', maxTurns: 36 },
-    { stage: 'techlead', consumes: ['diff'], produces: 'review', permissionMode: 'plan', maxTurns: 22 },
+    { stage: 'techlead', consumes: ['plan', 'diff'], produces: 'review', permissionMode: 'plan', maxTurns: 22 },
   ],
 };
