@@ -12,6 +12,7 @@ import { getTask, getTaskWorkHead, listTasksByWorkspace } from '../db/tasks.js';
 import { errorMessage } from '../errors.js';
 import { withDetachedRepo } from '../git/detached.js';
 import { GIT_MAX_BUFFER, gitErrorOutput, runGit, shortGitOutput } from '../git/exec.js';
+import { sandboxEnabled } from '../security/sandbox.js';
 import { samePath } from '../paths.js';
 import { GIT_COMMIT_AUTHOR } from './workspace-git.js';
 import { tidyWorktreeAfterMerge } from './worktree.js';
@@ -44,7 +45,11 @@ class GitError extends Error {
   }
 }
 
-function git(cwd: string, args: string[], opts: { timeout?: number; redact?: string } = {}): string {
+function git(
+  cwd: string,
+  args: string[],
+  opts: { timeout?: number; redact?: string; own?: boolean; alsoRead?: string[] } = {},
+): string {
   try {
     return runGit(cwd, ['-c', 'core.quotePath=false', ...args], {
       stderr: 'capture',
@@ -52,6 +57,8 @@ function git(cwd: string, args: string[], opts: { timeout?: number; redact?: str
       timeout: opts.timeout ?? GIT_TIMEOUT_MS,
       // Never wait for a password on a terminal nobody is looking at.
       env: { GIT_TERMINAL_PROMPT: '0' },
+      own: opts.own,
+      sandbox: { alsoRead: opts.alsoRead },
     });
   } catch (err) {
     let detail = gitErrorOutput(err);
@@ -76,6 +83,22 @@ function isAncestor(cwd: string, ancestor: string, of: string): boolean {
 function lines(text: string): string[] {
   return text.split('\n').filter(Boolean);
 }
+
+/**
+ * The Claude·Codex settings `source` would bring into the folder. They run
+ * commands on the owner's machine and the sandbox around git does not write
+ * them, so a merge that changes one is left to the owner.
+ */
+function incomingSettings(folder: string, source: string): string[] {
+  if (!sandboxEnabled()) return [];
+  const paths = ['.claude', '.codex'].flatMap((name) => [`:(top,icase,glob)**/${name}`, `:(top,icase,glob)**/${name}/**`]);
+  return lines(git(folder, ['diff', '--name-only', '--no-renames', `HEAD...${source}`, '--', ...paths])).filter(
+    (path) => !/(^|\/)node_modules\//.test(path),
+  );
+}
+
+const settingsNotice = (files: string[]) =>
+  `내 컴퓨터에서 명령을 실행할 수 있는 Claude·Codex 설정(${files.slice(0, 3).join(', ')}${files.length > 3 ? ' 등' : ''})이 바뀌어서 자동으로 합치지 않아요.`;
 
 /**
  * The folder's unsaved changes — modified, staged and untracked files; ignored
@@ -267,6 +290,16 @@ function readiness(task: Task): Readiness | ReadinessError {
         reason: 'dirty',
         message: `내 폴더에 저장(커밋)하지 않은 변경이 ${dirty.length}개 있어서 지금은 합치지 않아요. 그 변경을 커밋하거나 정리한 뒤에 다시 눌러 주세요. 내 변경은 건드리지 않아요.`,
         dirtyFiles: dirty.slice(0, DIRTY_LIST_LIMIT),
+      },
+    };
+  }
+  const settings = incomingSettings(folder, source);
+  if (settings.length > 0) {
+    return {
+      ...base,
+      blocked: {
+        reason: 'not-ready',
+        message: `${settingsNotice(settings)} 내용을 확인한 뒤 「${task.workBranch}」 가지를 직접 합쳐 주세요.`,
       },
     };
   }
@@ -527,9 +560,9 @@ export function pullAfterRemoteMerge(params: {
     const head = git(folder, ['rev-parse', 'HEAD']);
     withDetachedRepo(folder, (repo, flags) => {
       // What the folder already has, so only the new part is downloaded.
-      git(repo, [...flags, 'update-ref', 'refs/heads/have', head]);
-      git(repo, [...flags, 'fetch', '--no-tags', url, `+refs/heads/${branch}:refs/heads/fetched`], { redact: secret });
-      git(folder, ['fetch', '--no-tags', repo, `+refs/heads/fetched:${tracking}`]);
+      git(repo, [...flags, 'update-ref', 'refs/heads/have', head], { own: true });
+      git(repo, [...flags, 'fetch', '--no-tags', url, `+refs/heads/${branch}:refs/heads/fetched`], { redact: secret, own: true });
+      git(folder, ['fetch', '--no-tags', repo, `+refs/heads/fetched:${tracking}`], { alsoRead: [repo] });
     });
     if (isAncestor(folder, tracking, 'HEAD')) return { pulled: true, message: '내 폴더에도 이미 들어와 있어요.' };
     if (!isAncestor(folder, 'HEAD', tracking)) {
@@ -537,6 +570,10 @@ export function pullAfterRemoteMerge(params: {
         pulled: false,
         message: `내 폴더의 「${branch}」에 GitHub에 없는 커밋이 있어서 자동으로 가져오지 않았어요. Claude Code에 “git pull 해 줘”라고 하면 합쳐 줘요.`,
       };
+    }
+    const settings = incomingSettings(folder, tracking);
+    if (settings.length > 0) {
+      return { pulled: false, message: `${settingsNotice(settings)} 내용을 확인한 뒤 git pull 하면 들어와요.` };
     }
     git(folder, ['merge', '--ff-only', tracking]);
     return { pulled: true, message: `내 폴더(「${branch}」)에도 가져왔어요.` };

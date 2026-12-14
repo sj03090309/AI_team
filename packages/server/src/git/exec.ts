@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { sandboxed, sandboxEnabled, type SandboxOptions } from '../security/sandbox.js';
 import { withoutServerSecrets } from '../security/secret-env.js';
 
 /**
@@ -17,6 +18,11 @@ import { withoutServerSecrets } from '../security/secret-env.js';
  *   is passed without its logins and keys (withoutServerSecrets).
  * - `trim`: stdout is trimmed unless a caller parses it byte-exact.
  *
+ * git runs what a folder's config names (filters, helpers, hooks), and an agent
+ * can plant such a config, so git on a project folder runs inside the sandbox.
+ * Only a repository the server made itself (`own`, see detached.ts) is run
+ * outside it. A folder's hooks run for commands that record a commit, no others.
+ *
  * A failing command throws execFileSync's own error (status, stderr, stdout on
  * it); shaping that into a message is the caller's choice — see gitErrorOutput.
  */
@@ -28,15 +34,35 @@ export interface GitRunOptions {
   env?: Record<string, string>;
   /** Default true. */
   trim?: boolean;
+  /** `cwd` is a repository the server made itself: not sandboxed. */
+  own?: boolean;
+  /** What else this command reads or writes, outside the folder. */
+  sandbox?: SandboxOptions;
 }
 
 /** For callers whose output (worktree lists, status of a big checkout) can pass 1 MiB. */
 export const GIT_MAX_BUFFER = 64 * 1024 * 1024;
 
+/** Subcommands whose hooks still run — the ones an owner's commit checks hang on. */
+const HOOKED = new Set(['commit', 'merge', 'revert']);
+
+/** The subcommand in `args`, past git's own options. */
+export function gitSubcommand(args: string[]): string {
+  let i = 0;
+  while (i < args.length && args[i]!.startsWith('-')) i += args[i] === '-c' || args[i] === '-C' ? 2 : 1;
+  return args[i] ?? '';
+}
+
 export function runGit(cwd: string, args: string[], opts: GitRunOptions = {}): string {
-  const out = execFileSync('git', args, {
+  const env = { ...process.env, ...opts.env };
+  const flags = ['-c', 'core.fsmonitor=false', ...(HOOKED.has(gitSubcommand(args)) ? [] : ['-c', 'core.hooksPath=/dev/null'])];
+  const confined = !opts.own && sandboxEnabled();
+  const run = confined
+    ? sandboxed(cwd, 'git', [...flags, ...args], opts.sandbox)
+    : { file: 'git', args: [...flags, ...args], env: withoutServerSecrets };
+  const out = execFileSync(run.file, run.args, {
     cwd,
-    env: withoutServerSecrets({ ...process.env, ...opts.env }),
+    env: run.env(env),
     encoding: 'utf-8',
     ...(opts.stderr && opts.stderr !== 'log'
       ? { stdio: ['ignore', 'pipe', opts.stderr === 'capture' ? 'pipe' : 'ignore'] as const }

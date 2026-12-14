@@ -21,7 +21,7 @@ export function withDetachedRepo<T>(folder: string, use: (repo: string, flags: s
   const repo = mkdtempSync(join(tmpdir(), 'aiteam-git-'));
   try {
     const format = ask('--show-object-format');
-    runGit(repo, ['init', '-q', '--bare', '--template=', `--object-format=${format}`, '.'], { stderr: 'capture' });
+    runGit(repo, ['init', '-q', '--bare', '--template=', `--object-format=${format}`, '.'], { stderr: 'capture', own: true });
     writeFileSync(join(repo, 'objects', 'info', 'alternates'), `${path('objects')}\n`);
     // Without it git would look for the parents a shallow clone never fetched.
     const shallow = path('shallow');

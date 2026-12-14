@@ -353,7 +353,9 @@ test('없어진 폴더는 검진 대상이 아니고, 검진하는 사이 없어
 
   // The suite deletes its own folder and fails — as a temp folder cleaned up mid-run would.
   const vanishing = shellProject('rm -rf "$PWD"\nexit 1\n', 'vanishing');
-  const outcome = await health.checkFolderHealth(vanishing, { watchMs: 50 });
+  // 폴더가 통째로 사라진 상황을 흉내 낸다 — 격리 안에서는 .git 때문에 다 지워지지 않는다.
+  process.env.AITEAM_SANDBOX = 'off';
+  const outcome = await health.checkFolderHealth(vanishing, { watchMs: 50 }).finally(() => delete process.env.AITEAM_SANDBOX);
   assert.ok(outcome.kind === 'skipped' || outcome.kind === 'cancelled', JSON.stringify(outcome));
   assert.equal(getFolderHealth(vanishing), null, '기록을 남기지 않는다');
   assert.equal(healthItems(vanishing).length, 0, '깨졌다고 제안을 올리지 않는다');

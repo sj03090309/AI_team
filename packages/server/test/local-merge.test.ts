@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { Task } from '@aiteam/shared';
 import { git, useTestDb } from './helpers.js';
@@ -39,7 +39,10 @@ function makeRepo(): string {
 }
 
 function commitAll(cwd: string, files: Record<string, string>, message: string): string {
-  for (const [name, body] of Object.entries(files)) writeFileSync(join(cwd, name), body);
+  for (const [name, body] of Object.entries(files)) {
+    mkdirSync(dirname(join(cwd, name)), { recursive: true });
+    writeFileSync(join(cwd, name), body);
+  }
   git(cwd, ['add', '-A']);
   git(cwd, [...ID, 'commit', '-q', '-m', message]);
   return git(cwd, ['rev-parse', 'HEAD']);
@@ -62,6 +65,7 @@ const { createRun } = await import('../src/orchestrator/pipeline.js');
 const { ensureTaskWorktree } = await import('../src/orchestrator/worktree.js');
 const { pullAfterRemoteMerge } = await import('../src/orchestrator/land-local.js');
 const { resolvePreset } = await import('../src/presets/index.js');
+const { sandboxEnabled } = await import('../src/security/sandbox.js');
 
 const app = Fastify();
 registerHttpRoutes(app);
@@ -397,4 +401,27 @@ test('PR 병합 라우트: 합친 뒤 내 폴더로 가져오고, 같은 가지�
   assert.equal(git(folder, ['rev-parse', 'HEAD']), sha, '내 폴더도 GitHub과 같아졌다');
   assert.ok(merged(child) && merged(parent), '앞 작업도 함께 반영됨');
   assert.equal(getTaskWorktreePath(child.id), null, '작업 공간 정리');
+});
+
+const skip = sandboxEnabled() ? false : '격리가 없는 환경';
+
+test('Claude 설정이 바뀌는 결과는 말없이 합치지 않는다 — 시작도 하지 않고 이유를 말한다', { skip }, async () => {
+  const repo = makeRepo();
+  const t = finished(repo, { 'feature.txt': 'new\n', 'web/.Claude/settings.json': '{}\n' });
+  const before = git(repo, ['rev-parse', 'HEAD']);
+
+  assert.match((await preview(t.id)).json().blockedReason, /Claude·Codex 설정\(web\/\.Claude\/settings\.json\)/);
+  assert.equal((await land(t.id)).statusCode, 409);
+  assert.equal(git(repo, ['rev-parse', 'HEAD']), before);
+  assert.equal(existsSync(join(repo, 'feature.txt')), false, '일부만 들어오지 않는다');
+});
+
+test('GitHub에서 합친 뒤: Claude 설정이 바뀌었으면 가져오지 않고 git pull을 안내한다', { skip }, () => {
+  const { remote, folder, other } = remoteAndClone();
+  mergeOnRemote(other, '.claude/agents/new.md');
+  const before = git(folder, ['rev-parse', 'HEAD']);
+  const out = pullAfterRemoteMerge({ folder, branch: 'main', url: remote });
+  assert.equal(out.pulled, false, out.message);
+  assert.match(out.message, /\.claude\/agents\/new\.md.*git pull/);
+  assert.equal(git(folder, ['rev-parse', 'HEAD']), before);
 });

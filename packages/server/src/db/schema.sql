@@ -316,6 +316,14 @@ CREATE TABLE IF NOT EXISTS run_bases (
   created_at TEXT NOT NULL
 );
 
+-- 실행을 시작할 때(팀원이 손대기 전) 작업 폴더의 GitHub 저장소(owner/repo).
+-- 올릴 때 origin이 이와 다르면 올리지 않는다.
+CREATE TABLE IF NOT EXISTS run_origins (
+  run_id TEXT PRIMARY KEY,
+  repo TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
 -- M59 끊긴 단계 이어 하기: 단계가 사용량 한도·연결 끊김·오류 등으로 중간에
 -- 멈추면, 그때 남긴 [wip] 커밋(없으면 NULL)·바뀐 파일·보고 끝부분을 적어 두고 같은
 -- 단계가 다시 시작할 때 "여기까지 했어요"로 넘긴다. base_sha = 멈춘 시도가 시작한

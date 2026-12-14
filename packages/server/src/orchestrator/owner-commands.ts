@@ -1,5 +1,8 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { errorMessage } from '../errors.js';
+import { watchNestedRepos } from '../security/nested-repos.js';
+import { sandboxed } from '../security/sandbox.js';
 import { withoutServerSecrets } from '../security/secret-env.js';
 
 /**
@@ -77,6 +80,18 @@ function killGroup(child: ChildProcess, signal: NodeJS.Signals): void {
       /* nothing left to kill */
     }
   }
+}
+
+/** watchNestedRepos() around one of these commands; a failure is only worth a warning here. */
+function guardRepos(cwd: string): () => void {
+  const sweep = watchNestedRepos(cwd);
+  return () => {
+    try {
+      sweep();
+    } catch (err) {
+      console.warn(`[sandbox] 안쪽 git 저장소를 치우지 못했어요 (${cwd}): ${errorMessage(err)}`);
+    }
+  };
 }
 
 /** Previews still running — killed if the server itself exits, so none outlives it. */
@@ -167,13 +182,18 @@ function runToEnd(
 
 export const realProcDeps: ProcDeps = {
   runShell(command, cwd, timeoutMs, options) {
+    // The folder's own scripts run here, so they run inside the sandbox.
     const shell = ownerShell();
-    return runToEnd(shell.file, shell.args(command), cwd, timeoutMs, options);
+    const run = sandboxed(cwd, shell.file, shell.args(command));
+    const sweep = guardRepos(cwd);
+    return runToEnd(run.file, run.args, cwd, timeoutMs, { ...options, env: run.env(options?.env ?? process.env) }).finally(sweep);
   },
 
   startShell(command, cwd) {
     const shell = ownerShell();
-    const { child, output } = spawnGroup(shell.file, shell.args(command), cwd);
+    const run = sandboxed(cwd, shell.file, shell.args(command));
+    const sweep = guardRepos(cwd);
+    const { child, output } = spawnGroup(run.file, run.args, cwd, run.env(process.env));
     track(child);
     let exited = false;
     child.once('exit', () => {
@@ -193,6 +213,7 @@ export const realProcDeps: ProcDeps = {
         while (!exited && Date.now() < deadline) await sleep(100);
         killGroup(child, 'SIGKILL');
         liveGroups.delete(child);
+        sweep();
       },
     };
   },

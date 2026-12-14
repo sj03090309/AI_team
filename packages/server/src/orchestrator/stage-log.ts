@@ -1,5 +1,6 @@
 import type { WsEvent } from '@aiteam/shared';
 import { insertRunCommit, recordStageEnded, recordStageStarted } from '../db/run-stages.js';
+import { watchNestedRepos } from '../security/nested-repos.js';
 import { gitCheckpoint, gitHeadSha } from './workspace-git.js';
 
 /**
@@ -49,6 +50,20 @@ export function stageCommitMessage(stage: string, text: string): string {
   return whole === subject ? `[${stage}] ${subject}` : `[${stage}] ${subject}\n\n${whole}`;
 }
 
+const watched = new Map<string, () => string[]>();
+
+/** Notes the repositories inside a run's folder before any project code of this pass. */
+export function watchRunFolder(runId: string, cwd: string): void {
+  watched.set(runId, watchNestedRepos(cwd));
+}
+
+/** The last look, when the pass is over. */
+export function unwatchRunFolder(runId: string): void {
+  const sweep = watched.get(runId);
+  watched.delete(runId);
+  sweep?.();
+}
+
 /**
  * gitCheckpoint() for a stage, plus a note of the commit it made. The note is
  * what lets a rollback revert exactly this run's commits (including the
@@ -60,7 +75,9 @@ export function stageCheckpoint(
   cwd: string,
   stage: string,
   message: string,
-): { committed: boolean } {
+): { committed: boolean; disabled: string[] } {
+  // Before `git add -A`, which would list them.
+  const disabled = watched.get(runId)?.() ?? [];
   const result = gitCheckpoint(cwd, message);
   if (result.committed) {
     try {
@@ -74,5 +91,5 @@ export function stageCheckpoint(
       console.warn(`[pipeline] 커밋을 기록하지 못했어요 (run ${runId}, ${stage}): ${err instanceof Error ? err.message : String(err)}`);
     }
   }
-  return result;
+  return { ...result, disabled };
 }

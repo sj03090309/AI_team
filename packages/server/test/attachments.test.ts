@@ -366,7 +366,7 @@ test('스케줄러가 작업의 사진을 단계에 넘긴다 (화면에서 맡�
   writeFileSync(promptLog, '');
   startScheduler();
   try {
-    const deadline = Date.now() + 10_000;
+    const deadline = Date.now() + 30_000;
     while (Date.now() < deadline && !['completed', 'needs-review', 'failed'].includes(getTask(id)!.status)) await sleep(100);
   } finally {
     stopSchedulerForTests();

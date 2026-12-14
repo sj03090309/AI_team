@@ -55,7 +55,8 @@ import { keepVerdictLines, parseQaVerdict, type SummaryPayload } from './verdict
 import { judgeRun } from './verification.js';
 import { deleteVerification, saveVerification } from '../db/verification.js';
 import { appendOwnerNote, consumePlanNote, peekPlanNote, PLAN_PAUSE_REASON } from './plan-gate.js';
-import { CODE_ARTIFACTS, publishIfApproved, SecretBlockedError } from './publish.js';
+import { parseOrigin } from '../git/github.js';
+import { CODE_ARTIFACTS, publishIfApproved, PublishBlockedError, SecretBlockedError } from './publish.js';
 import {
   maybeScheduleRework,
   renderOwnerFix,
@@ -66,7 +67,7 @@ import {
   withOwnerRetry,
   type ReworkLoopState,
 } from './rework.js';
-import { stageCheckpoint, stageCommitMessage, withStageLog } from './stage-log.js';
+import { stageCheckpoint, stageCommitMessage, unwatchRunFolder, watchRunFolder, withStageLog } from './stage-log.js';
 import { recordUsage } from '../wallet/index.js';
 import { getWorkspaceSettings } from '../db/workspace-settings.js';
 import { appendFolderSettings, prepareFreshRun } from './folder-prep.js';
@@ -77,6 +78,7 @@ import {
   hasRetryPass,
   listPendingResumeNotes,
   setRunBaseSha,
+  setRunOrigin,
   useRetryPasses,
 } from '../db/run-stages.js';
 import {
@@ -270,7 +272,6 @@ function collectBacklogItems(
 }
 
 // Git plumbing for the per-stage checkpoints lives in workspace-git.ts.
-
 /**
  * Runs a mission preset's stages in order (e.g. planner -> coder -> reviewer
  * for feature-dev) as real agentic (tool-using) Claude Code sessions scoped
@@ -286,6 +287,20 @@ function collectBacklogItems(
  * partial work is never lost uncommitted, before the run stops.
  */
 export async function runPipeline(params: RunPipelineParams): Promise<RunPipelineResult> {
+  watchRunFolder(params.runId, params.cwd ?? params.workspacePath);
+  try {
+    return await runStages(params);
+  } finally {
+    // The tests after the last stage run the project's code too.
+    try {
+      unwatchRunFolder(params.runId);
+    } catch (err) {
+      console.warn(`[pipeline] 안쪽 git 저장소를 확인하지 못했어요 (run ${params.runId}): ${errorMessage(err)}`);
+    }
+  }
+}
+
+async function runStages(params: RunPipelineParams): Promise<RunPipelineResult> {
   const { runId, task, preset } = params;
   // The directory every stage and git command works in (a worktree, for an
   // isolated task) — and, separately, which project it is, because lessons and
@@ -380,6 +395,9 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
   // M59 인수인계: where this run's own commits begin — what review stages are
   // shown as "the change" — and the baseline test result, pinned to it.
   if (fresh) setRunBaseSha(runId, headSha);
+  // Before any agent runs: where this folder's work is allowed to be pushed.
+  const origin = parseOrigin(workspacePath);
+  if (origin) setRunOrigin(runId, `${origin.owner}/${origin.repo}`);
   const runBase = resolveRunBase(runId, workspacePath, headSha);
   if (baselineTests) recordTestMeasurement(runId, 'baseline', baselineTests, headSha);
   if (baselineTypes) recordTestMeasurement(runId, 'baseline', baselineTypes, headSha);
@@ -993,7 +1011,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     // In the owner's own words: a follow-up's prompt opens with the earlier
     // context ("## 이어서 하는 작업입니다…"), and these commits land in the owner's
     // history when the result is brought into their folder (M59-E).
-    const { committed } = stageCheckpoint(
+    const { committed, disabled } = stageCheckpoint(
       runId,
       workspacePath,
       stageDef.stage,
@@ -1007,6 +1025,9 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     headSha = afterSha;
 
     const softNote = softStop ? '\n\n(턴 제한에 도달해 여기까지 진행했어요)' : '';
+    const repoNote = disabled.length
+      ? `\n\n(작업 중에 폴더 안에 새 git 저장소가 생겨서 치워 뒀어요: ${disabled.join(', ')} — 지우지 않고 서버 데이터 폴더의 quarantine에 보관해요)`
+      : '';
     // The closing report, not the narration in front of it: "먼저 파일을
     // 읽겠습니다…" used to fill the whole summary, so the next stage was told
     // what the engineer *started* doing and never what they did.
@@ -1017,7 +1038,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     const payload: unknown =
       CODE_ARTIFACTS.has(stageDef.produces)
         ? ({
-            summary: (report ? cut(CODE_REPORT_MAX_CHARS) : `파일 ${filesChanged.length}개를 고쳤어요`) + softNote,
+            summary: (report ? cut(CODE_REPORT_MAX_CHARS) : `파일 ${filesChanged.length}개를 고쳤어요`) + softNote + repoNote,
             baseSha,
             commitSha: afterSha,
             filesChanged,
@@ -1033,7 +1054,8 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
                 ? cut(summaryCapFor(stageDef.produces))
                 : truncate(report, summaryCapFor(stageDef.produces))) +
               (filesChanged.length > 0 ? `\n\n(Workspace files touched: ${filesChanged.join(', ')})` : '') +
-              softNote,
+              softNote +
+              repoNote,
             // Which commit this stage left behind, for the stage list (M55-⑦).
             ...(committed ? { commitSha: afterSha } : {}),
           };
@@ -1153,8 +1175,9 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
       console.error(`[pipeline] PR 생성 실패 (작업 결과는 로컬에 그대로 있어요): ${errorMessage(err)}`);
       // M62: an unattended run has nobody reading the log — say on the task why
       // its PR is missing. Saved before run-completed, so the page picks it up.
-      if (err instanceof SecretBlockedError && judged) {
-        judged.record.items.push({ key: 'secrets', status: 'warn', text: err.message });
+      if (err instanceof PublishBlockedError && judged) {
+        const key = err instanceof SecretBlockedError ? 'secrets' : 'integrity';
+        judged.record.items.push({ key, status: 'warn', text: err.message });
         saveVerification(judged.record, judged.retry);
       }
     }

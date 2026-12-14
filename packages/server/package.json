@@ -4,9 +4,9 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "tsx watch src/index.ts",
+    "dev": "AITEAM_DEV_WEB=1 tsx watch src/index.ts",
     "typecheck": "tsc -b tsconfig.json",
-    "test": "d=\"${TMPDIR:-/tmp}\"; t=$(mktemp -d \"${d%/}/aiteam-test.XXXXXX\") || exit 1; trap 'rm -rf \"$t\"' EXIT; trap 'exit 130' INT TERM; TMPDIR=\"$t\" AITEAM_MIN_FREE_MB=0 AITEAM_KEEP_AWAKE=0 tsx test/run-all.ts"
+    "test": "d=\"${TMPDIR:-/tmp}\"; t=$(mktemp -d \"${d%/}/aiteam-test.XXXXXX\") || exit 1; trap 'rm -rf \"$t\"' EXIT; trap 'exit 130' INT TERM; TMPDIR=\"$t\" AITEAM_CACHE_DIR=\"$t/cache\" AITEAM_MIN_FREE_MB=0 AITEAM_KEEP_AWAKE=0 tsx test/run-all.ts"
   },
   "dependencies": {
     "@aiteam/shared": "workspace:*",
