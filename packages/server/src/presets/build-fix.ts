@@ -13,6 +13,6 @@ export const buildFixPreset: MissionPreset = {
   stages: [
     { stage: 'pm', consumes: [], produces: 'plan', permissionMode: 'plan', maxTurns: 14 },
     { stage: 'devops', consumes: ['plan'], produces: 'diff', permissionMode: 'acceptEdits', maxTurns: 32 },
-    { stage: 'techlead', consumes: ['diff'], produces: 'review', permissionMode: 'plan', maxTurns: 18 },
+    { stage: 'techlead', consumes: ['plan', 'diff'], produces: 'review', permissionMode: 'plan', maxTurns: 18 },
   ],
 };

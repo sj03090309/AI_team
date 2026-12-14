@@ -58,7 +58,7 @@ export const featureDevPreset: MissionPreset = {
     { stage: 'pm', consumes: [], produces: 'plan', permissionMode: 'plan', maxTurns: 18 },
     { stage: 'backend', consumes: ['plan'], produces: 'diff', permissionMode: 'acceptEdits', maxTurns: 34 },
     { stage: 'qa', consumes: ['plan', 'diff'], produces: 'test-result', permissionMode: 'acceptEdits', maxTurns: 28 },
-    { stage: 'techlead', consumes: ['diff', 'test-result'], produces: 'review', permissionMode: 'plan', maxTurns: 22 },
+    { stage: 'techlead', consumes: ['plan', 'diff', 'test-result'], produces: 'review', permissionMode: 'plan', maxTurns: 22 },
   ],
 };
 

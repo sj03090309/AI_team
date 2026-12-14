@@ -3,6 +3,7 @@ import { listArtifactsByRun } from '../db/artifacts.js';
 import { grantRetryPass, type RetryPassKind } from '../db/run-stages.js';
 import type { StageDefinition } from '../presets/feature-dev.js';
 import { gateState } from './test-gate.js';
+import { parseReviewVerdict } from './verdicts.js';
 
 /**
  * Detects a tech-lead verdict that asks for changes. A run used to just STOP
@@ -12,8 +13,7 @@ import { gateState } from './test-gate.js';
  * review/fix ping-pong overnight is exactly how a quota disappears.
  */
 export function verdictNeedsRework(reviewText: string): boolean {
-  const head = reviewText.slice(0, 600);
-  return /반려/.test(head) || /조건부\s*승인/.test(head);
+  return parseReviewVerdict(reviewText) === 'needs-changes';
 }
 
 /**
