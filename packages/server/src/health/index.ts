@@ -26,8 +26,7 @@ import { runGit } from '../git/exec.js';
 import { outputTail, type ProcDeps } from '../orchestrator/owner-commands.js';
 import {
   detectTestCommand,
-  isPlaceholderTestScript,
-  packageManagerOf,
+  detectTypecheckCommand,
   realFolderReader,
   runTestCommand,
   type FolderReader,
@@ -236,26 +235,11 @@ export function nextHealthTarget(opts: DueOptions = {}): string | null {
 
 // --- what to run -------------------------------------------------------------------------
 
+export { detectTypecheckCommand };
+
 export interface HealthCommand {
   kind: FolderHealthKind;
   command: string;
-}
-
-/** `<package manager> run typecheck` when package.json has a real `typecheck` script; null otherwise. */
-export function detectTypecheckCommand(dir: string, fs: FolderReader = realFolderReader): string | null {
-  const raw = fs.readText(join(dir, 'package.json'));
-  if (raw === null) return null;
-  let pkg: unknown;
-  try {
-    pkg = JSON.parse(raw);
-  } catch {
-    return null;
-  }
-  if (!pkg || typeof pkg !== 'object') return null;
-  const scripts = (pkg as { scripts?: unknown }).scripts;
-  const script = scripts && typeof scripts === 'object' ? (scripts as Record<string, unknown>).typecheck : undefined;
-  if (typeof script !== 'string' || isPlaceholderTestScript(script)) return null;
-  return `${packageManagerOf(dir, pkg as Record<string, unknown>, fs)} run typecheck`;
 }
 
 /** The tests (as the test gate finds them, the owner's saved command first), then the typecheck script. */

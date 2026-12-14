@@ -5,7 +5,8 @@
  * anything (the baseline) and again after the code stages (a check). "다 됐어요"
  * then means the tests actually pass, not that an agent said they did — and a
  * test that was already broken before the run is told apart from one the team
- * just broke.
+ * just broke. M62 does the same for the folder's `typecheck` script, kept apart
+ * from the tests so a broken one of either never hides the other.
  */
 
 export const TEST_GATE_STATUSES = ['passed', 'failed', 'timeout', 'error', 'none', 'cancelled'] as const;
@@ -16,15 +17,23 @@ export const TEST_GATE_STATUSES = ['passed', 'failed', 'timeout', 'error', 'none
  */
 export type TestGateStatus = (typeof TEST_GATE_STATUSES)[number];
 
+/** What was run: the folder's tests, or (M62) its `typecheck` script. */
+export type GateSubject = 'test' | 'typecheck';
+
 /** 'baseline' = before the team started, 'check' = after code changed. */
 export type TestGateKind = 'baseline' | 'check';
 
 /** Where the command came from: the owner's folder settings, or found in the folder. */
 export type TestCommandSource = 'settings' | 'package.json' | 'pytest';
 
-/** One server-side test run. GET /api/runs/:id/test-gate → { records: TestGateRecord[] } (oldest first). */
+/**
+ * One server-side test or type check run.
+ * GET /api/runs/:id/test-gate → { records: TestGateRecord[] } (both subjects, oldest first).
+ */
 export interface TestGateRecord {
   id: number;
+  /** Absent = 'test'. */
+  subject?: GateSubject;
   kind: TestGateKind;
   /** '' when status is 'none'. */
   command: string;
@@ -46,7 +55,10 @@ export interface TestGateRecord {
 export type TestGateVerdict =
   /** The tests pass. */
   | 'passed'
-  /** They passed (or did not exist) before the team started, and fail now. */
+  /**
+   * They passed (or did not exist) before the team started, and fail now — or
+   * passed before and can no longer be run at all (M62).
+   */
   | 'regressed'
   /** They failed before the team touched anything, too. */
   | 'already-broken'
@@ -61,9 +73,29 @@ function ran(status: TestGateStatus): boolean {
   return status === 'passed' || status === 'failed' || status === 'timeout';
 }
 
+/**
+ * M62: it passed before the team started and now there is nothing to run, or it
+ * cannot be run (script deleted or emptied, tool broken). Not "no tests".
+ */
+export function gateDisappeared(check: Pick<TestGateRecord, 'status'>, baseline?: Pick<TestGateRecord, 'status'>): boolean {
+  return baseline?.status === 'passed' && (check.status === 'none' || check.status === 'error');
+}
+
+/**
+ * M62: a failed check that passed when the same command was run again on the
+ * same commit — a flaky test, not a broken one. `records` = one subject's runs.
+ */
+export function isFlakyFailure(record: TestGateRecord, records: readonly TestGateRecord[]): boolean {
+  if (record.kind !== 'check' || record.status !== 'failed') return false;
+  return records.some(
+    (r) => r.id > record.id && r.status === 'passed' && r.headSha === record.headSha && r.command === record.command,
+  );
+}
+
 /** How `check` compares with the run's `baseline` (undefined = no baseline was taken). */
 export function testGateVerdict(check: Pick<TestGateRecord, 'status'>, baseline?: Pick<TestGateRecord, 'status'>): TestGateVerdict {
   if (check.status === 'passed') return 'passed';
+  if (gateDisappeared(check, baseline)) return 'regressed';
   if (check.status === 'none') return 'none';
   if (!ran(check.status)) return 'not-run';
   // failed or timed out

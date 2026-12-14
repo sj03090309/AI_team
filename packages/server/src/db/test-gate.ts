@@ -1,5 +1,6 @@
 import {
   TEST_GATE_STATUSES,
+  type GateSubject,
   type TestCommandSource,
   type TestGateKind,
   type TestGateRecord,
@@ -7,7 +8,7 @@ import {
 } from '@aiteam/shared';
 import { getDb } from './index.js';
 
-/** M59: the server's own test runs for a run (see orchestrator/test-gate.ts). */
+/** M59: the server's own test runs for a run (see orchestrator/test-gate.ts); M62 adds type checks. */
 
 interface Row {
   id: number;
@@ -20,6 +21,7 @@ interface Row {
   output_tail: string;
   head_sha: string;
   created_at: string;
+  subject: string;
 }
 
 const SOURCES: ReadonlySet<string> = new Set<TestCommandSource>(['settings', 'package.json', 'pytest']);
@@ -27,6 +29,7 @@ const SOURCES: ReadonlySet<string> = new Set<TestCommandSource>(['settings', 'pa
 function rowToRecord(r: Row): TestGateRecord {
   return {
     id: r.id,
+    subject: r.subject === 'typecheck' ? 'typecheck' : 'test',
     kind: r.kind === 'baseline' ? 'baseline' : 'check',
     command: r.command,
     source: r.source && SOURCES.has(r.source) ? (r.source as TestCommandSource) : null,
@@ -40,6 +43,8 @@ function rowToRecord(r: Row): TestGateRecord {
 }
 
 export interface NewTestGateRun {
+  /** Defaults to 'test'. */
+  subject?: GateSubject;
   kind: TestGateKind;
   command: string;
   source: TestCommandSource | null;
@@ -54,8 +59,8 @@ export function insertTestGateRun(runId: string, run: NewTestGateRun): TestGateR
   const info = getDb()
     .prepare(
       `INSERT INTO test_gate_runs
-         (run_id, kind, command, source, status, exit_code, duration_ms, output_tail, head_sha, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (run_id, kind, command, source, status, exit_code, duration_ms, output_tail, head_sha, created_at, subject)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       runId,
@@ -68,15 +73,17 @@ export function insertTestGateRun(runId: string, run: NewTestGateRun): TestGateR
       run.outputTail,
       run.headSha,
       new Date().toISOString(),
+      run.subject ?? 'test',
     );
   const row = getDb().prepare('SELECT * FROM test_gate_runs WHERE id = ?').get(info.lastInsertRowid) as Row;
   return rowToRecord(row);
 }
 
-/** Every test run of a run, oldest first. */
-export function listTestGateRuns(runId: string): TestGateRecord[] {
+/** A run's server checks, oldest first — both subjects unless one is asked for. */
+export function listTestGateRuns(runId: string, subject?: GateSubject): TestGateRecord[] {
   const rows = getDb()
     .prepare('SELECT * FROM test_gate_runs WHERE run_id = ? ORDER BY id ASC')
     .all(runId) as Row[];
-  return rows.map(rowToRecord);
+  const records = rows.map(rowToRecord);
+  return subject ? records.filter((r) => r.subject === subject) : records;
 }
