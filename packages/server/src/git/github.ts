@@ -89,6 +89,7 @@ export function pushBranch(
     const sha = runGit(cwd, ['rev-parse', '--verify', `${commit}^{commit}`], { stderr: 'capture' });
     withDetachedRepo(cwd, (repo, flags) =>
       runGit(repo, [...flags, 'push', '--force-with-lease', authUrl, `${sha}:refs/heads/${branch}`], {
+        own: true,
         stderr: 'capture',
         maxBuffer: GIT_MAX_BUFFER,
       }),

@@ -40,8 +40,8 @@ function hostnameOf(hostHeader: string): string {
  * enough to merge a PR into someone's default branch or derail an overnight
  * run. Two checks close that:
  *
- * - `Origin`, when present, must itself be a local origin. Browsers always
- *   attach it to cross-origin requests, so this rejects every site-driven call
+ * - `Origin`, when present, must be the address the request was sent to. Browsers
+ *   always attach it to cross-origin requests, so this rejects every other page's call
  *   while leaving curl and the dashboard itself alone. Its absence is not
  *   suspicious — same-origin GETs often omit it, and a non-browser client is
  *   already covered by the loopback guard.
@@ -62,15 +62,18 @@ export function registerOriginGuard(app: FastifyInstance): void {
       return reply.code(403).send({ error: '잘못된 접속 주소예요 (localhost로 열어주세요)' });
     }
 
+    // The dashboard is the only page that may call this API, and it calls from
+    // the address it was served from. Another local port is another program: a
+    // project's preview page, or something a test run left listening.
     const origin = request.headers.origin;
-    if (origin && origin !== 'null') {
-      let originHost: string;
+    if (origin) {
+      let from: string;
       try {
-        originHost = new URL(origin).hostname;
+        from = new URL(origin).host;
       } catch {
         return reply.code(403).send({ error: '허용되지 않은 요청 출처예요' });
       }
-      if (!isLocalHostname(originHost)) {
+      if (from.toLowerCase() !== host.trim().toLowerCase()) {
         request.log.warn({ origin, url: request.url }, 'blocked cross-origin request');
         return reply.code(403).send({ error: '다른 사이트에서 온 요청은 처리하지 않아요' });
       }

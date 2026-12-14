@@ -41,6 +41,10 @@ type ArtifactMap = Map<ArtifactType, { payload: unknown }>;
 type StageDefinition = import('../src/presets/feature-dev.js').StageDefinition;
 type MissionPreset = import('../src/presets/feature-dev.js').MissionPreset;
 
+// The fake test commands below steer themselves with files outside the folder,
+// which the sandbox closes (it has its own tests: sandbox.test.ts).
+process.env.AITEAM_SANDBOX = 'off';
+
 const tmpFolder = () => mkdtempSync(join(tmpdir(), 'aiteam-gate-dir-'));
 
 // --- detection -------------------------------------------------------------------

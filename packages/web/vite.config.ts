@@ -39,6 +39,9 @@ export default defineConfig({
   ],
   server: {
     port: Number(process.env.WEB_PORT) || 5173,
+    // The API takes requests from this address only, and project code is kept
+    // off this port: moving to the next free one would quietly break both.
+    strictPort: true,
     // Loopback only. `host: true` put the dev server on every LAN interface,
     // which matters because Vite's esbuild dev endpoint lets any origin that
     // can reach it read source files. *.localhost resolves to 127.0.0.1, so
@@ -47,9 +50,10 @@ export default defineConfig({
     host: '127.0.0.1',
     allowedHosts: [HOSTNAME, 'localhost'],
     proxy: {
+      // Host is passed on as the browser sent it: the server only takes a
+      // request whose Origin is the address it was sent to.
       '/api': {
         target: SERVER_ORIGIN,
-        changeOrigin: true,
       },
       '/ws': {
         target: SERVER_ORIGIN,

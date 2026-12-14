@@ -110,7 +110,8 @@ test('push: 작업 공간(worktree)과 얕게 받은 저장소에서도 올라�
     else process.env.TMPDIR = before;
   }
   assert.equal(git(remote, 'rev-parse', 'refs/heads/aiteam/side'), head);
-  assert.deepEqual(readdirSync(temp), [], '일회용 저장소는 치운다');
+  // `ai-…` is the sandbox's own temp folder for the git that ran on the workspace.
+  assert.deepEqual(readdirSync(temp).filter((name) => !name.startsWith('ai-')), [], '일회용 저장소는 치운다');
 });
 
 test('push: 저장소 하위 폴더를 가리키는 심링크 폴더에서도 올라간다', () => {
@@ -168,7 +169,8 @@ test('병합 뒤 가져오기: 작업 폴더의 설정이 주소를 바꿔도 �
 
 test('서버가 돌리는 git의 훅에는 로그인 토큰·API 키가 넘어가지 않는다', () => {
   const cwd = initWorkspace();
-  const marker = join(mkdtempSync(join(tmpdir(), 'aiteam-token-mark-')), 'ran');
+  // Inside the folder: the hook runs sandboxed and cannot write anywhere else.
+  const marker = join(cwd, 'hook-ran');
   hook(join(cwd, '.git', 'hooks'), 'post-commit', marker);
   const before = process.env.CLAUDE_CODE_OAUTH_TOKEN;
   process.env.CLAUDE_CODE_OAUTH_TOKEN = TOKEN;

@@ -37,6 +37,7 @@ const { setRunBaseSha } = await import('../src/db/run-stages.js');
 const { getTask, insertTask, updateTask } = await import('../src/db/tasks.js');
 const { startScheduler, stopSchedulerForTests } = await import('../src/scheduler/index.js');
 const { listArtifactsByRun } = await import('../src/db/artifacts.js');
+const { sandboxEnabled } = await import('../src/security/sandbox.js');
 const { getVerification } = await import('../src/db/verification.js');
 const { saveWorkspaceSettings } = await import('../src/db/workspace-settings.js');
 const { resolvePreset } = await import('../src/presets/index.js');
@@ -472,6 +473,30 @@ test('턴 제한에 끊긴 작은 변경은 팀장이 본다', async () => {
   const review = listArtifactsByRun(run.id).find((a) => a.type === 'review')!;
   assert.equal((review.payload as { autoSkipped?: boolean }).autoSkipped, undefined);
   assert.match((review.payload as { summary: string }).summary, /^판정: 승인/);
+});
+
+test('작업 중에 생긴 안쪽 git 저장소는 저장 전에 치우고, 단계 결과에 알린다', { skip: sandboxEnabled() ? false : '격리가 없는 환경' }, async () => {
+  fake();
+  const workspacePath = initWorkspace();
+  const { run } = start(solo, workspacePath);
+  const planted = join(workspacePath, 'planted');
+  await runPipeline({
+    runId: run.id,
+    task: '검증 테스트',
+    preset: solo,
+    workspacePath,
+    // Stands in for project code that moves a repository in while its stage runs.
+    onEvent: (event) => {
+      if (event.type !== 'stage-started' || existsSync(planted)) return;
+      mkdirSync(planted);
+      git(planted, 'init', '-q');
+      writeFileSync(join(planted, 'f'), 'x');
+    },
+  });
+  assert.equal(existsSync(join(planted, '.git')), false);
+  assert.match(git(workspacePath, 'ls-files'), /^planted\/f$/m, '안의 파일은 보통 파일로 저장된다');
+  const summaries = listArtifactsByRun(run.id).map((a) => (a.payload as { summary?: string }).summary ?? '');
+  assert.ok(summaries.some((text) => /git 저장소가 생겨서 치워 뒀어요: planted/.test(text)), summaries.join('\n'));
 });
 
 test('변경 검사를 못 했으면 작아도 팀장이 본다', async () => {

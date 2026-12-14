@@ -1,13 +1,20 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { checkDeletable, folderNameOf } from '../src/workspaces/remove.js';
 
-/** A real directory under home, which is where legitimate workspaces live. */
-const safeDir = mkdtempSync(join(homedir(), '.aiteam-deltest-'));
-mkdirSync(join(safeDir, 'sub'), { recursive: true });
+/**
+ * A real directory under home, which is where legitimate workspaces live. The
+ * sandbox around project code (aiteam's own tests run in it when a task is about
+ * aiteam) lets nothing be made there, so that one test is skipped inside it.
+ */
+const safeDir = process.env.AITEAM_SANDBOXED ? '' : mkdtempSync(join(homedir(), '.aiteam-deltest-'));
+if (safeDir) {
+  mkdirSync(join(safeDir, 'sub'), { recursive: true });
+  process.on('exit', () => rmSync(safeDir, { recursive: true, force: true }));
+}
 
 const AITEAM_ROOT = resolve(join(import.meta.dirname, '..', '..', '..'));
 
@@ -40,7 +47,7 @@ test('상대경로와 존재하지 않는 폴더는 거부된다', () => {
   assert.notEqual(checkDeletable(join(homedir(), 'definitely-not-here-9f3a')), null);
 });
 
-test('홈 아래의 평범한 프로젝트 폴더는 삭제 가능', () => {
+test('홈 아래의 평범한 프로젝트 폴더는 삭제 가능', { skip: !safeDir && '격리 안에서는 홈에 폴더를 만들 수 없음' }, () => {
   assert.equal(checkDeletable(safeDir), null);
   assert.equal(checkDeletable(join(safeDir, 'sub')), null);
 });

@@ -80,6 +80,20 @@ export function setRunBaseSha(runId: string, sha: string): void {
     .run(runId, sha, new Date().toISOString());
 }
 
+/** Writes down which GitHub repository a run's folder pointed at (the first value wins). */
+export function setRunOrigin(runId: string, repo: string): void {
+  getDb()
+    .prepare('INSERT OR IGNORE INTO run_origins (run_id, repo, created_at) VALUES (?, ?, ?)')
+    .run(runId, repo, new Date().toISOString());
+}
+
+export function getRunOrigin(runId: string): string | null {
+  const row = getDb().prepare('SELECT repo FROM run_origins WHERE run_id = ?').get(runId) as
+    | { repo: string }
+    | undefined;
+  return row?.repo ?? null;
+}
+
 /** The commit a run started from, if it was written down. */
 export function getRunBaseSha(runId: string): string | null {
   const row = getDb().prepare('SELECT base_sha FROM run_bases WHERE run_id = ?').get(runId) as

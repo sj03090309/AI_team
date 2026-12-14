@@ -11,6 +11,7 @@ import {
   type RunAgentStageResult,
   type StageUsage,
 } from './claude-agent.js';
+import { codexPermissions, engineGitEnv } from '../security/sandbox.js';
 
 /**
  * Codex as a second engine (M51), through the official @openai/codex-sdk —
@@ -62,6 +63,8 @@ export interface CodexEvent {
 export interface CodexThreadSettings {
   workingDirectory: string;
   sandboxMode: 'read-only' | 'workspace-write';
+  /** A permission profile that also closes reading (security/sandbox.ts); used instead of `sandboxMode`. */
+  permissions?: string[];
   model?: string;
   modelReasoningEffort: 'low' | 'medium' | 'high';
   disabledMcpServers: string[];
@@ -113,6 +116,7 @@ const sdkFactory: ThreadFactory = async (s) => {
     const codex = new Codex({
       codexPathOverride: runtime.path,
       env: s.env,
+      ...(s.permissions?.length ? { configOverrides: s.permissions } : {}),
       config: {
         model_provider: 'openai',
         forced_login_method: 'chatgpt',
@@ -124,9 +128,9 @@ const sdkFactory: ThreadFactory = async (s) => {
     });
     const thread = codex.startThread({
       workingDirectory: s.workingDirectory,
-      sandboxMode: s.sandboxMode,
+      // `--sandbox` would override the permission profile; the profile keeps the network off too.
+      ...(s.permissions?.length ? {} : { sandboxMode: s.sandboxMode, networkAccessEnabled: false }),
       approvalPolicy: 'never',
-      networkAccessEnabled: false,
       webSearchMode: 'disabled',
       skipGitRepoCheck: true,
       modelReasoningEffort: s.modelReasoningEffort,
@@ -165,6 +169,11 @@ export function codexLoginMode(refresh = false): Promise<CodexLogin> {
 
 /** Variables the Codex child must never see: other engines' secrets and anything that would switch it to API billing. */
 const STRIPPED_ENV = /^(OPENAI_API_KEY|CODEX_API_KEY|CODEX_ACCESS_TOKEN|OPENAI_BASE_URL|OPENAI_API_BASE|CHATGPT_BASE_URL|ANTHROPIC_API_KEY|CLAUDE_CODE_OAUTH_TOKEN|GITHUB_TOKEN|GH_TOKEN)$/;
+
+function codexEnv(cwd: string): Record<string, string> {
+  const env = codexChildEnv();
+  return { ...env, ...(engineGitEnv(cwd, env) as Record<string, string>) };
+}
 
 export function codexChildEnv(source: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const env: Record<string, string> = {};
@@ -248,6 +257,7 @@ export async function runCodexStage(
   const thread = await threadFactory({
     workingDirectory: cwd,
     sandboxMode: permissionMode === 'plan' ? 'read-only' : 'workspace-write',
+    permissions: codexPermissions(cwd, permissionMode === 'plan'),
     model: process.env.CODEX_MODEL?.trim() || undefined,
     modelReasoningEffort:
       effortEnv === 'low' || effortEnv === 'medium' || effortEnv === 'high'
@@ -257,7 +267,8 @@ export async function runCodexStage(
           : 'medium',
     disabledMcpServers: [],
     disabledFeatures: UNATTENDED_DISABLED_FEATURES,
-    env: codexChildEnv(),
+    // The git Codex runs by itself, outside its own sandbox, goes through ours.
+    env: codexEnv(cwd),
   });
 
   const ac = new AbortController();

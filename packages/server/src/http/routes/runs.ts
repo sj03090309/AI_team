@@ -205,7 +205,9 @@ export function registerRunRoutes(app: FastifyInstance): void {
     // The PR belongs to the workspace of the task that owns this run.
     const task = getTaskByRunId(id);
     if (!task) return reply.code(404).send({ error: '이 실행의 작업을 찾을 수 없어요' });
-    const ref = parseOrigin(task.workspacePath);
+    // The repository the PR was opened in, not whatever origin says today: a
+    // changed origin must not point this at another project's same-numbered PR.
+    const ref = repoOfPullRequest(run.prUrl) ?? parseOrigin(task.workspacePath);
     if (!ref) return reply.code(400).send({ error: 'GitHub 원격(origin)이 없어요' });
 
     // GitHub may already have it — either from a merge this app made before it
@@ -242,6 +244,11 @@ export function registerRunRoutes(app: FastifyInstance): void {
 
     return { merged: true, prUrl: run.prUrl, localSync };
   });
+}
+
+function repoOfPullRequest(prUrl: string | null | undefined): RepoRef | null {
+  const m = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/\d+/.exec(prUrl ?? '');
+  return m ? { owner: m[1]!, repo: m[2]! } : null;
 }
 
 /**

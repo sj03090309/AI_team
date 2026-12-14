@@ -22,6 +22,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 export function useTestDb(prefix: string, opts: { fakeEngine?: boolean } = {}): string {
   const dir = mkdtempSync(join(tmpdir(), prefix));
   process.env.DB_PATH = join(dir, 'db.sqlite');
+  // Not the owner's real cache folder: one is made for every folder a test works in.
+  process.env.AITEAM_CACHE_DIR = join(dir, 'cache');
   process.env.CLAUDE_CODE_OAUTH_TOKEN = 'fake-token-for-tests';
   if (opts.fakeEngine) process.env.AITEAM_TEST_FAKE_ENGINE = '1';
   return dir;

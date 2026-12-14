@@ -57,8 +57,8 @@ async function waitFor(what: string, ok: () => boolean, ms = 15_000): Promise<vo
 }
 
 test('AITEAM_HEALTH_CHECK=0(꺼짐)이면 큐가 비어도 검진하지 않는다', async () => {
-  const marker = join(dir, 'off-ran');
-  const ws = folder('off', `touch '${marker}'\n`);
+  const ws = folder('off', "touch off-ran\n");
+  const marker = join(ws, 'off-ran');
   config.healthCheckEnabled = false;
   startScheduler();
   try {
@@ -90,8 +90,8 @@ test('큐가 비면 폴더를 하나씩 검진한다 — 통과는 적어만 두
 });
 
 test('검진 중 그 폴더에 작업이 들어오면 검진을 멈추고 그 작업을 먼저 한다', async () => {
-  const marker = join(dir, 'slow-started');
-  const ws = folder('slow', `touch '${marker}'\nsleep 30\nexit 1\n`);
+  const ws = folder('slow', 'touch slow-started\nsleep 30\nexit 1\n');
+  const marker = join(ws, 'slow-started');
   startScheduler();
   try {
     await waitFor('느린 검진 시작', () => existsSync(marker));

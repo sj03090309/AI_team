@@ -43,13 +43,24 @@ test('대시보드 자신(aiteam.localhost)에서 온 요청은 통과한다', a
   assert.equal(res.statusCode, 200);
 });
 
-test('개발 중 Vite(localhost:5173)에서 오는 요청도 통과한다', async () => {
+test('개발 중 Vite를 거친 요청은 통과한다 (프록시가 Host를 그대로 넘긴다)', async () => {
   const res = await app.inject({
     method: 'GET',
     url: '/api/tasks',
-    headers: { host: 'localhost:8787', origin: 'http://localhost:5173' },
+    headers: { host: 'localhost:5173', origin: 'http://localhost:5173' },
   });
   assert.equal(res.statusCode, 200);
+});
+
+test('이 컴퓨터의 다른 포트(미리보기 중인 프로젝트 화면 등)에서 온 요청은 거부한다', async () => {
+  for (const origin of ['http://localhost:5173', 'http://127.0.0.1:3000', 'null']) {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/tasks/x/retry',
+      headers: { host: 'localhost:8787', origin },
+    });
+    assert.equal(res.statusCode, 403, origin);
+  }
 });
 
 test('Origin이 없는 요청은 막지 않는다 (curl·같은 출처 GET — 루프백 가드가 이미 담당)', async () => {

@@ -1,7 +1,7 @@
 import type { ArtifactType, DiffPayload } from '@aiteam/shared';
 import { getGithubToken } from '../config.js';
 import { updateRunPr } from '../db/runs.js';
-import { getRunBaseSha } from '../db/run-stages.js';
+import { getRunBaseSha, getRunOrigin } from '../db/run-stages.js';
 import { secretsInCommits, secretsInText } from './change-checks.js';
 import { gitHeadSha } from './workspace-git.js';
 import { truncate } from './context.js';
@@ -58,8 +58,11 @@ export async function publishIfApproved(params: {
   await publishRun({ runId, task, workspacePath, reviewText });
 }
 
-/** A push held back to keep a secret off GitHub — its message is meant for the owner (M62). */
-export class SecretBlockedError extends Error {}
+/** A push held back on purpose — its message is meant for the owner. */
+export class PublishBlockedError extends Error {}
+
+/** A push held back to keep a secret off GitHub (M62). */
+export class SecretBlockedError extends PublishBlockedError {}
 
 /**
  * Whether any code stage of this run actually changed a file.
@@ -100,6 +103,16 @@ export async function publishRun(params: {
   if (!ref) return null; // no GitHub remote — nothing to push to
   const token = getGithubToken();
   if (!token) return null;
+
+  // The work must go where the folder pointed when the run began: an origin
+  // changed since then could send the code to someone else's repository.
+  const started = getRunOrigin(runId);
+  const now = `${ref.owner}/${ref.repo}`;
+  if (started && started.toLowerCase() !== now.toLowerCase()) {
+    throw new PublishBlockedError(
+      `작업을 시작할 때의 저장소(${started})와 지금 origin(${now})이 달라서 GitHub에는 올리지 않았어요. 직접 바꾼 거라면 git push로 올려 주세요.`,
+    );
+  }
 
   // M62: once a secret is pushed it is out. Every commit this would send is
   // checked, whoever asked for the push — the owner accepting the work included.

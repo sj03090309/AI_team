@@ -5,6 +5,7 @@ import { getTaskWorktreePath, listTaskWorktrees, setTaskWorktreePath } from '../
 import { errorMessage } from '../errors.js';
 import { GIT_MAX_BUFFER, runGit } from '../git/exec.js';
 import { realOrResolved, samePath } from '../paths.js';
+import { noteServerWorktree } from '../security/nested-repos.js';
 
 /**
  * Per-task git worktrees (M55 ①) — what lets an `isolated` task run beside
@@ -39,9 +40,11 @@ export const WORKTREES_DIR_NAME = '.aiteam-worktrees';
  * the owner, not in a log nobody reads. (`git worktree` output is small, but
  * `git status` in a big checkout is not — hence the larger buffer.)
  */
-function gitOut(cwd: string, args: string[]): string {
+function gitOut(cwd: string, args: string[], alsoWrite?: string[]): string {
   try {
-    return runGit(cwd, args, { stderr: 'capture', maxBuffer: GIT_MAX_BUFFER });
+    // `alsoWrite`: the worktree being added or removed, which sits outside the folder.
+    const sandbox = { alsoWrite, manageWorktrees: args[0] === 'worktree' };
+    return runGit(cwd, args, { stderr: 'capture', maxBuffer: GIT_MAX_BUFFER, sandbox });
   } catch (err) {
     const stderr = (err as { stderr?: Buffer | string }).stderr;
     const detail = (stderr ? String(stderr) : errorMessage(err)).trim();
@@ -208,8 +211,10 @@ function createOrFind(params: {
   gitOut(
     repoPath,
     branchExists ? ['worktree', 'add', target, branch] : ['worktree', 'add', '-b', branch, target, headSha],
+    [target],
   );
   if (!existsSync(target)) throw new Error('작업 폴더가 만들어지지 않았어요');
+  noteServerWorktree(target);
   return { ok: true, path: target, reused: false };
 }
 
@@ -250,7 +255,7 @@ export function removeTaskWorktree(repoPath: string, worktreePath: string): Work
     }
     // No --force: git's own check (modified/untracked files, locks, submodules)
     // is a second opinion on the one above.
-    gitOut(repoPath, ['worktree', 'remove', abs]);
+    gitOut(repoPath, ['worktree', 'remove', abs], [abs]);
     gitOut(repoPath, ['worktree', 'prune']);
     return { status: 'removed', path: abs };
   } catch (err) {

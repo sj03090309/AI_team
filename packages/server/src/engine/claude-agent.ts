@@ -1,8 +1,9 @@
 import { homedir } from 'node:os';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import {
   getSessionInfo,
   query,
+  type HookCallback,
   type McpServerConfig,
   type Options,
   type SDKMessage,
@@ -12,6 +13,7 @@ import { isCancelled, registerSession, unregisterSession } from './cancellation.
 import { DEFAULT_TASK_ENGINE, type TaskEngine, type WsEvent } from '@aiteam/shared';
 import type { StageImage } from '../attachments/index.js';
 import { samePath } from '../paths.js';
+import { agentEnv, isServerData, isUnder, projectPaths, realPath } from '../security/sandbox.js';
 import { looksLikeSecretPath } from '../security/secret-paths.js';
 import { recordToolUse, type ActivityContext } from './activity.js';
 import {
@@ -191,6 +193,13 @@ export interface RunAgentStageResult {
 const ALLOWED_TOOLS = ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'Bash'];
 
 /**
+ * What a session is offered. Without a list Claude Code also gives schedulers,
+ * subagents and remote triggers. Glob and Grep stay off as they were: a Grep
+ * reads every matching file, `.env` included, past the path check.
+ */
+const SESSION_TOOLS = ['Read', 'Edit', 'Write', 'Bash'];
+
+/**
  * Unattended Bash policy: an allowlist, not a blocklist.
  *
  * The old blocklist regexes were trivially bypassed — `rm -rf $HOME` (variable
@@ -201,10 +210,10 @@ const ALLOWED_TOOLS = ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'Bash'];
  * head binary from a known set, no shell metacharacters at all. Agents that
  * need sequencing just make several Bash calls.
  *
- * Honest limit: running project code (npm test, node script.js) executes
- * whatever that code does — full containment needs an OS sandbox, not a
- * string filter. This guard stops direct destructive commands and
- * prompt-injection one-liners, which is the realistic overnight threat.
+ * Running project code (npm test, node script.js) executes whatever that code
+ * does: a string filter cannot hold that, the OS sandbox around every command
+ * does (security/sandbox.ts). This guard stops direct destructive commands and
+ * prompt-injection one-liners before they get that far.
  */
 const SHELL_METACHARS = /[;&|<>`$\\]|\r|\n/;
 
@@ -341,7 +350,68 @@ function isInsideWorkspace(root: string, p: string): boolean {
  * command that would write outside it — while never blocking on a prompt, so
  * an overnight run can't stall waiting for a human.
  */
+const WRITE_TOOLS = new Set(['Edit', 'Write', 'NotebookEdit']);
+
+/**
+ * Why a file tool may not touch `pathArg`, or null. Judged on where the path
+ * really leads: a link inside the folder can point anywhere, and the file tools
+ * run outside the sandbox that holds the agent's commands.
+ */
+export function guardFilePath(cwd: string, pathArg: string, writes: boolean, hookDirs: string[] = []): string | null {
+  const root = realPath(cwd);
+  const spelled = pathArg === '~' || pathArg.startsWith('~/') ? join(homedir(), pathArg.slice(1)) : pathArg;
+  const target = realPath(resolve(cwd, spelled));
+  if (!isUnder(root, target)) return `path is outside the workspace: ${pathArg}`;
+  if (looksLikeSecretPath(pathArg) || looksLikeSecretPath(target) || isServerData(target)) {
+    return `refusing to touch what looks like a credential file: ${pathArg} — an agent never needs the actual value, only that the variable exists`;
+  }
+  if (!writes) return null;
+  // Files that run later, outside any sandbox, and that no diff shows the owner.
+  const parts = relative(root, target).toLowerCase().split(sep);
+  if (parts.includes('.git') || hookDirs.some((dir) => isUnder(dir, target))) {
+    return `refusing to write into git's own files: ${pathArg} — use git commands instead`;
+  }
+  if (parts.includes('.claude') || parts.includes('.codex')) {
+    return `refusing to write the owner's Claude or Codex settings: ${pathArg}`;
+  }
+  return null;
+}
+
+/**
+ * Claude Code approves some calls by itself (reads in the folder, read-only
+ * commands) without asking `canUseTool`. A PreToolUse hook sees every call.
+ */
+function guardHook(guard: ReturnType<typeof buildToolGuard>): HookCallback {
+  return async (input) => {
+    if (input.hook_event_name !== 'PreToolUse') return {};
+    const verdict = await guard(input.tool_name, (input.tool_input ?? {}) as Record<string, unknown>);
+    if (verdict.behavior !== 'deny') return {};
+    return {
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        permissionDecision: 'deny',
+        permissionDecisionReason: verdict.message,
+      },
+    };
+  };
+}
+
+/**
+ * Settings every session gets over its own defaults: no classifier approves
+ * calls in our place (plan mode would use one), and Claude Code's file tools
+ * refuse paths outside the folder, links followed.
+ */
+const AGENT_SETTINGS = {
+  useAutoModeDuringPlan: false,
+  permissions: {
+    disableAutoMode: 'disable' as const,
+    blockReadsOutsideWorkingDirectories: true,
+    blockWritesOutsideWorkingDirectories: true,
+  },
+};
+
 function buildToolGuard(cwd: string, extraTools: readonly string[] = []) {
+  const hookDirs = projectPaths(cwd).hookDirs;
   return async (toolName: string, input: Record<string, unknown>) => {
     // Our own in-process tools (M59: ask_owner) — they touch no file and run no command.
     if (extraTools.includes(toolName)) {
@@ -353,14 +423,9 @@ function buildToolGuard(cwd: string, extraTools: readonly string[] = []) {
 
     const pathArg = input.file_path ?? input.path ?? input.notebook_path;
     if (typeof pathArg === 'string') {
-      if (!isInsideWorkspace(cwd, pathArg)) {
-        return { behavior: 'deny' as const, message: `path is outside the workspace: ${pathArg}` };
-      }
-      if (looksLikeSecretPath(pathArg)) {
-        return {
-          behavior: 'deny' as const,
-          message: `refusing to touch what looks like a credential file: ${pathArg} — an agent never needs the actual value, only that the variable exists`,
-        };
+      const denyReason = guardFilePath(cwd, pathArg, WRITE_TOOLS.has(toolName), hookDirs);
+      if (denyReason) {
+        return { behavior: 'deny' as const, message: denyReason };
       }
     }
 
@@ -748,6 +813,7 @@ async function runClaudeSession(
         })
       : null;
 
+  const guard = buildToolGuard(cwd, ask ? [ASK_TOOL_ID] : []);
   const q = deps.query({
     prompt: input,
     options: {
@@ -758,6 +824,12 @@ async function runClaudeSession(
       // NOTE: deliberately no `allowedTools` — see buildToolGuard(). Deny
       // rules stay, since they win over everything as a final backstop.
       disallowedTools: DISALLOWED_TOOLS,
+      // Only tools the guard knows exist in a session at all.
+      tools: SESSION_TOOLS,
+      settings: AGENT_SETTINGS,
+      // The sandbox around the session's shell commands (security/sandbox.ts).
+      env: agentEnv(cwd),
+      hooks: { PreToolUse: [{ hooks: [guardHook(guard)] }] },
       systemPrompt: `${systemPrompt}\n\n${runEnvironmentNote({ liveNotes: live, askWait: ask ? askWait : null })}`,
       // Load NO filesystem settings: the operator's global CLAUDE.md leaked
       // into stages (its ContextOS-first rule burned a planner's entire turn
@@ -770,7 +842,7 @@ async function runClaudeSession(
       ...(resume ? { resume: resume.sessionId } : {}),
       // Our own in-process server is the only MCP a stage ever gets.
       ...(ask ? { mcpServers: { [ASK_SERVER_NAME]: (deps.askServer ?? askOwnerServer)(ask, askWait) } } : {}),
-      canUseTool: buildToolGuard(cwd, ask ? [ASK_TOOL_ID] : []),
+      canUseTool: guard,
     },
   });
   session = q;
