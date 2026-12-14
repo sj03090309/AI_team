@@ -18,9 +18,12 @@ process.env.AITEAM_TEST_GITHUB_GIT_URL = join(dir, 'no-such-remote');
 
 const bare = mkdtempSync(join(tmpdir(), 'aiteam-publish-origin-remote-'));
 git(bare, 'init', '-q', '--bare', '.');
-process.env.GIT_CONFIG_COUNT = '1';
+process.env.GIT_CONFIG_COUNT = '2';
 process.env.GIT_CONFIG_KEY_0 = `url.${bare}.insteadOf`;
 process.env.GIT_CONFIG_VALUE_0 = 'https://x-access-token:dummy-token-for-tests@github.com/Owner/Repo.git';
+// Every other address is a closed local port: nothing here reaches github.com.
+process.env.GIT_CONFIG_KEY_1 = 'http.proxy';
+process.env.GIT_CONFIG_VALUE_1 = 'http://127.0.0.1:9';
 
 const Fastify = (await import('fastify')).default;
 const { registerHttpRoutes } = await import('../src/http/routes.js');
@@ -60,8 +63,9 @@ async function fakeGitHub(run: (calls: string[]) => Promise<void>): Promise<void
 test('실행을 시작할 때 저장소를 적어 둔다', async () => {
   const cwd = workspace('https://github.com/owner/repo.git');
   const run = createRun({ task: '저장소 기록', preset, tokenBudget: 200_000 });
-  delete process.env.GITHUB_TOKEN;
-  await runPipeline({ runId: run.id, task: '저장소 기록', preset, workspacePath: cwd });
+  await fakeGitHub(async () => {
+    await runPipeline({ runId: run.id, task: '저장소 기록', preset, workspacePath: cwd });
+  });
   assert.equal(getRunOrigin(run.id), 'owner/repo');
 });
 
@@ -80,7 +84,6 @@ test('시작한 뒤 origin이 다른 저장소로 바뀌면 올리지 않는다'
 
   git(cwd, 'remote', 'set-url', 'origin', 'https://github.com/Owner/Repo.git');
   setRunOrigin(runId, 'someone-else/repo'); // the first value stays
-  process.env.GITHUB_TOKEN = 'dummy-token-for-tests';
   await fakeGitHub(async () => {
     assert.equal(await publishRun({ runId, task: '업로드', workspacePath: cwd, reviewText: '판정: 승인' }), 'https://github.com/Owner/Repo/pull/1');
   });
