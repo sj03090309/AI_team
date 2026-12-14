@@ -9,6 +9,9 @@ import {
   inspectRunChanges,
   isTestFile,
   renderChangeFindingsForReviewer,
+  secretsInCommits,
+  secretsInText,
+  PUSH_SCAN_LIMITS,
   type ChangeFinding,
   type ChangeReport,
 } from '../src/orchestrator/change-checks.js';
@@ -330,7 +333,9 @@ const SECRETS: Array<[string, string]> = [
   ['GitHub', ['github', 'pat', BODY].join('_')],
   ['AWS', `AKIA${'Q7KD2RV9TXLP4WC8'}`],
   ['AWS', `aws_secret_access_key = ${BODY.slice(0, 40)}`],
-  ['Google', `AIza${BODY.slice(0, 35)}`],
+  ['Google', `GOCSPX-${BODY.slice(0, 28)}`],
+  ['Stripe', ['sk', 'live', BODY.slice(0, 24)].join('_')],
+  ['Stripe', ['rk', 'live', BODY.slice(0, 24)].join('_')],
   ['Slack', ['xoxb', '2048576013', '7391046258', BODY.slice(0, 24)].join('-')],
 ];
 const KEY_HEADER = ['-----BEGIN', 'RSA', 'PRIVATE', 'KEY-----'].join(' ');
@@ -396,4 +401,182 @@ test('리뷰어용 글: 심각한 것부터, 너무 많으면 줄인다', () => 
   const lines = renderChangeFindingsForReviewer(many).split('\n');
   assert.equal(lines.filter((l) => l.startsWith('- [')).length, 30);
   assert.ok(lines.includes('- … 외 10건'));
+});
+
+// --- what a push would send -----------------------------------------------------
+
+const KEY = SECRETS[0][1];
+const HELD = `export const k = '${KEY}';\n`;
+
+function save(cwd: string, files: Record<string, string | Buffer>, message = 'c'): string {
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(cwd, name), text);
+  git(cwd, 'add', '-A');
+  git(cwd, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', message);
+  return git(cwd, 'rev-parse', 'HEAD');
+}
+
+test('origin 가지를 모르면 앞 작업의 커밋까지 전체를 검사한다', () => {
+  const cwd = initWorkspace();
+  git(cwd, 'remote', 'add', 'origin', 'https://github.com/x/y.git');
+  const start = git(cwd, 'rev-parse', 'HEAD');
+  const leaked = save(cwd, { 'k.ts': HELD });
+  const cleaned = save(cwd, { 'k.ts': 'export const k = process.env.K;\n' });
+  assert.equal(secretsInCommits(cwd, start, leaked), 'found');
+  assert.equal(secretsInCommits(cwd, leaked, cleaned), 'found', '이번 작업이 지웠어도 기록째 올라간다');
+  assert.equal(secretsInCommits(cwd, null, cleaned), 'found');
+  assert.equal(secretsInCommits(cwd, null, '0'.repeat(40)), 'unknown', '없는 커밋');
+  assert.equal(secretsInCommits(cwd, start, start), 'none');
+});
+
+test('GitHub에 이미 있는 것은 빼고, 가지를 속여도 이번 작업의 커밋은 검사한다', () => {
+  const cwd = initWorkspace();
+  const old = save(cwd, { 'old.ts': HELD });
+  git(cwd, 'update-ref', 'refs/remotes/origin/main', old);
+  const clean = save(cwd, { 'a.txt': '1' });
+  assert.equal(secretsInCommits(cwd, old, clean), 'none', '이미 올라간 커밋은 다시 막지 않는다');
+  assert.equal(secretsInCommits(cwd, null, clean), 'found', '시작 커밋을 모르면 전체');
+
+  const leaked = save(cwd, { 'k.ts': HELD });
+  git(cwd, 'update-ref', 'refs/remotes/origin/zz', leaked);
+  assert.equal(secretsInCommits(cwd, clean, leaked), 'found');
+});
+
+test('git replace로 가려도 실제로 올라가는 커밋을 읽는다', () => {
+  const cwd = initWorkspace();
+  const base = git(cwd, 'rev-parse', 'HEAD');
+  const leaked = save(cwd, { 'k.ts': HELD });
+  git(cwd, 'replace', leaked, base);
+  assert.equal(secretsInCommits(cwd, base, leaked), 'found');
+});
+
+test('검사 상한을 넘기면 "못 함"이지 "깨끗함"이 아니다', () => {
+  const cwd = initWorkspace();
+  const base = git(cwd, 'rev-parse', 'HEAD');
+  save(cwd, { 'a.txt': 'x\n'.repeat(2_000) });
+  const head = save(cwd, { 'b.txt': '1' });
+  assert.equal(secretsInCommits(cwd, base, head), 'none');
+  assert.equal(secretsInCommits(cwd, base, head, { ...PUSH_SCAN_LIMITS, commits: 2 }), 'unknown');
+  assert.equal(secretsInCommits(cwd, base, head, { ...PUSH_SCAN_LIMITS, bytes: 1_000 }), 'unknown');
+});
+
+test('바이너리로 취급되는 파일의 키도 본다 (-diff 속성, NUL 바이트, UTF-16)', () => {
+  const cases: Array<[string, Record<string, string | Buffer>]> = [
+    ['-diff', { '.gitattributes': '*.ts -diff\n', 'k.ts': HELD }],
+    ['NUL', { 'k.ts': `// \0\n${HELD}` }],
+    ['UTF-16LE', { 'k.ps1': Buffer.from(`\uFEFF$k = "${KEY}"\r\n`, 'utf16le') }],
+    ['UTF-16BE', { 'k.ps1': Buffer.from(`\uFEFF$k = "${KEY}"\r\n`, 'utf16le').swap16() }],
+  ];
+  for (const [label, files] of cases) {
+    const cwd = initWorkspace();
+    const base = git(cwd, 'rev-parse', 'HEAD');
+    const head = save(cwd, files);
+    assert.equal(secretsInCommits(cwd, base, head), 'found', label);
+    assert.deepEqual(kinds(inspectRunChanges(cwd, base, head).findings), ['secret'], label);
+  }
+});
+
+test('커밋 메시지에 적은 키도 잡고, 글 검사는 종류만 돌려준다', () => {
+  const cwd = initWorkspace();
+  const base = git(cwd, 'rev-parse', 'HEAD');
+  const head = save(cwd, { 'a.txt': '1' }, `키 연결\n\n키 ${KEY} 를 .env 에 넣었어요`);
+  assert.equal(secretsInCommits(cwd, base, head), 'found');
+  assert.deepEqual(secretsInText(`작업 설명 ${KEY}\n다음 줄`), ['Anthropic 키']);
+  assert.deepEqual(secretsInText('키는 .env 에 넣어 주세요'), []);
+});
+
+test('AIza 키는 경고만 한다 — 비밀값으로 치지도, 올리기를 막지도 않는다', () => {
+  const open = `AIza${BODY.slice(0, 35)}`;
+  const report = inspect({}, { 'firebase.ts': `export const apiKey = '${open}';\n` });
+  assert.deepEqual(kinds(report.findings), ['public-key']);
+  assert.equal(hasIntegrityConcern(report), false);
+  assert.ok(!renderChangeFindingsForReviewer(report).includes(BODY.slice(0, 8)));
+  assert.deepEqual(secretsInText(open), []);
+
+  const cwd = initWorkspace();
+  const base = git(cwd, 'rev-parse', 'HEAD');
+  assert.equal(secretsInCommits(cwd, base, save(cwd, { 'k.ts': open }, open)), 'none');
+  const both = inspect({}, { 'k.ts': `${open}\n${KEY}\n` });
+  assert.deepEqual(kinds(both.findings), ['secret', 'public-key']);
+});
+
+test('비밀번호가 든 DB 접속 주소를 잡는다 — 자리표시자·내 컴퓨터 주소는 뺀다', () => {
+  // `pw` is filled in here, so this file itself never holds a password in a URL.
+  const pw = BODY.slice(0, 12);
+  for (const url of [
+    `postgres://admin:${pw}@db.prod-corp.io:5432/app`,
+    `postgresql+asyncpg://admin:${pw}@10.0.3.7/app`,
+    `mongodb+srv://admin:${pw}@cluster0.abcd.mongodb.net/app`,
+    `redis://:${pw}@cache.prod-corp.io:6379`,
+    `mysql://admin:${pw}@${'${DB_HOST}'}/app`,
+  ]) {
+    assert.deepEqual(secretsInText(`URL=${url}`), ['DB 접속 비밀번호'], url);
+  }
+  for (const url of [
+    'postgres://user:password@db.prod-corp.io/app',
+    'postgres://admin:<password>@db.prod-corp.io/app',
+    'postgres://admin:${DB_PASSWORD}@db.prod-corp.io/app',
+    'postgres://admin:$DB_PASS@db.prod-corp.io/app',
+    'mongodb+srv://admin:[YOUR-PASSWORD]@cluster0.abcd.mongodb.net',
+    `postgres://admin:${pw}@localhost:5432/app`,
+    `mysql://root:${pw}@127.0.0.1/app`,
+    `redis://default:${pw}@[::1]:6379`,
+    `postgresql://app:${pw}@db:5432/app`,
+    `postgres://app:${pw}@db.example.com/app`,
+    `https://user:${pw}@github.com/a/b`,
+    'postgres://db.prod-corp.io:5432/app',
+  ]) {
+    assert.deepEqual(secretsInText(`URL=${url}`), [], url);
+  }
+});
+
+test('긴 공백·닫히지 않은 따옴표에서도 검사가 금방 끝난다', () => {
+  // Both took tens of seconds while they were quadratic; the server waits on this.
+  for (const [file, body] of [
+    ['a.test.js', `test(/*${'c'.repeat(200_000)}*/ x)\n`],
+    ['test_a.py', `s = ${'"\\'.repeat(100_000)}\n`],
+  ]) {
+    const started = Date.now();
+    inspect({}, { [file]: body });
+    assert.ok(Date.now() - started < 3_000, `${file}: ${Date.now() - started}ms`);
+  }
+});
+
+test('test 스크립트가 경로를 새로 얻어 범위가 좁아지면 잡는다', () => {
+  const own = 'd="${TMPDIR:-/tmp}"; t=$(mktemp -d "${d%/}/x.XXXXXX") || exit 1; trap \'rm -rf "$t"\' EXIT; TMPDIR="$t" tsx test/run-all.ts';
+  const narrowed: Array<[string, string]> = [
+    ['vitest run', 'vitest run src/ok.test.js'],
+    ['vitest', 'vitest run ok'],
+    ['vitest run', 'vitest run --silent src/ok.test.js'],
+    ['vitest run', 'vitest run --dir src/ok'],
+    ['node --test', 'node --test test/a.test.js'],
+    ['node --import tsx --test test/', 'node --import tsx --test test/a.test.ts'],
+    ['jest test/a test/b', 'jest test/a'],
+    ['jest', 'vitest run src/a.test.ts'],
+    [own, `${own} test/a.test.ts`],
+    ['NODE_ENV=test npx playwright test', 'NODE_ENV=test npx playwright test e2e/smoke'],
+    ['pytest', 'python -m pytest tests/unit'],
+    ['go test ./...', 'go test ./pkg/...'],
+    ['tsc -b && ./node_modules/.bin/mocha', "tsc -b && ./node_modules/.bin/mocha 'test/a.js'"],
+  ];
+  const same: Array<[string, string]> = [
+    ['vitest run', 'vitest run --reporter dot --coverage'],
+    ['vitest run', 'vitest run -c config/vitest.config.ts --setupFiles ./test/setup.ts'],
+    ['vitest run', 'vitest run > out/test.log 2>&1'],
+    ['vitest run', 'node scripts/prepare.js out/a && vitest run'],
+    ['vitest run', 'vitest run && node --test scripts/x.test.js'],
+    ['mocha', 'mocha --require ts-node/register'],
+    ['node --test test/a.test.js', 'node --test test/a.test.js test/b.test.js'],
+    ['node --test test/a.test.js', 'node --test test/'],
+    ['node --test test/*.test.ts', 'node --test --test-concurrency=4 test/*.test.ts'],
+    ['jest test/unit', 'jest'],
+    ['go test ./pkg', 'go test ./...'],
+    ['playwright test', 'playwright install chromium && playwright test'],
+    [own, own],
+  ];
+  const pkg = (script: string) => ({ 'package.json': JSON.stringify({ scripts: { test: script } }) });
+  for (const [cases, expected] of [[narrowed, ['test-config']], [same, []]] as const) {
+    for (const [before, after] of cases) {
+      assert.deepEqual(kinds(inspect(pkg(before), pkg(after)).findings), expected, `${before} -> ${after}`);
+    }
+  }
 });

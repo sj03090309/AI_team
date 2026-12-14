@@ -492,7 +492,8 @@ test('서버 테스트가 통과하면 verified, 되돌리면 낡은 기록은 �
   const { run, go } = start(smallLed, workspacePath);
   const result = await go();
   assert.equal(result.level, 'verified');
-  assert.equal(itemOf((await served(run.id))!, 'secrets'), undefined);
+  // 이번 변경의 실패('fail')는 아니지만, origin을 모르는 폴더에서는 baseline 커밋째 올라가므로 알려는 준다.
+  assert.equal(itemOf((await served(run.id))!, 'secrets')?.status, 'warn');
   assert.equal((await served(run.id))?.headline, '서버가 테스트를 직접 돌려서 통과했어요');
 
   // 되돌리기는 작업(task)의 폴더에서 한다.
