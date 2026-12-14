@@ -47,6 +47,7 @@ const { getRun } = await import('../src/db/runs.js');
 const { publishRun } = await import('../src/orchestrator/pipeline.js');
 const { publishIfApproved } = await import('../src/orchestrator/publish.js');
 const { startScheduler, stopSchedulerForTests } = await import('../src/scheduler/index.js');
+const { getVerification } = await import('../src/db/verification.js');
 
 test('격리 작업도 작업 폴더에서 가지를 올리고 PR을 만든다', async () => {
   const apiCalls: string[] = [];
@@ -100,6 +101,35 @@ test('격리 작업도 작업 폴더에서 가지를 올리고 PR을 만든다',
       await publishIfApproved({ runId: run.id, task: task.prompt, workspacePath: repo, artifactsByType });
     }
     assert.equal(apiCalls.length, calls, 'GitHub에 아무것도 보내지 않는다');
+  } finally {
+    globalThis.fetch = realFetch;
+    stopSchedulerForTests();
+  }
+});
+
+test('비밀값 때문에 PR을 못 올리면 그 이유가 작업의 검증 기록에 남는다 (M62)', async () => {
+  // Built at run time so this file never holds something that looks like a key.
+  const key = `sk-ant-${'a1B2'.repeat(8)}`;
+  const posts: string[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: string, init?: { method?: string }) => {
+    if (init?.method === 'POST') posts.push(url);
+    return new Response(JSON.stringify({ default_branch: 'main' }), { status: 200 });
+  }) as unknown as typeof fetch;
+
+  const task = insertTask({ id: randomUUID(), prompt: `빌드 고치기 ${key}`, preset: 'build-fix', workspacePath: repo, isolated: true });
+  startScheduler();
+  try {
+    const deadline = Date.now() + 20_000;
+    while (Date.now() < deadline && !['completed', 'needs-review', 'failed'].includes(getTask(task.id)!.status)) await sleep(25);
+
+    const record = getVerification(getTask(task.id)!.runId!)!;
+    assert.ok(
+      record.items.some((i) => i.key === 'secrets' && /GitHub에는 올리지 않았어요/.test(i.text)),
+      `올리지 않은 이유가 화면에 보인다 (${JSON.stringify(record.items)})`,
+    );
+    assert.ok(!JSON.stringify(record).includes(key), '기록에 비밀값을 남기지 않는다');
+    assert.deepEqual(posts, [], 'GitHub에 아무것도 만들지 않는다');
   } finally {
     globalThis.fetch = realFetch;
     stopSchedulerForTests();

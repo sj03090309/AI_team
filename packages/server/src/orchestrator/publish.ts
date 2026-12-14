@@ -58,6 +58,9 @@ export async function publishIfApproved(params: {
   await publishRun({ runId, task, workspacePath, reviewText });
 }
 
+/** A push held back to keep a secret off GitHub — its message is meant for the owner (M62). */
+export class SecretBlockedError extends Error {}
+
 /**
  * Whether any code stage of this run actually changed a file.
  *
@@ -102,12 +105,12 @@ export async function publishRun(params: {
   // checked, whoever asked for the push — the owner accepting the work included.
   const secrets = secretsInCommits(workspacePath, getRunBaseSha(runId), commit ?? gitHeadSha(workspacePath));
   if (secrets === 'found') {
-    throw new Error(
+    throw new SecretBlockedError(
       '올릴 커밋의 내용이나 설명(앞 작업 것 포함)에 비밀값으로 보이는 내용이 있어 GitHub에는 올리지 않았어요. 그 키는 새로 발급받고, 커밋에서 지운 뒤 직접 올려 주세요.',
     );
   }
   if (secrets === 'unknown') {
-    throw new Error(
+    throw new SecretBlockedError(
       '커밋에 비밀값이 없는지 확인하지 못해 GitHub에는 올리지 않았어요. 원격을 한 번도 가져오지 않은 폴더라면 git fetch 뒤에 다시 해 주세요.',
     );
   }
@@ -140,7 +143,7 @@ export async function publishRun(params: {
   // line). The uncut review is read as well — half a key is no longer recognised.
   const inText = secretsInText([task.split('\n')[0], reviewText, body].join('\n'));
   if (inText.length > 0) {
-    throw new Error(
+    throw new SecretBlockedError(
       `PR 제목·본문이 될 작업 설명이나 팀장 리뷰에 비밀값으로 보이는 내용(${inText.join(', ')})이 있어 GitHub에는 올리지 않았어요. 그 키는 새로 발급받아 주세요.`,
     );
   }

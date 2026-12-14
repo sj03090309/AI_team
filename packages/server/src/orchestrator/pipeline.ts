@@ -55,7 +55,7 @@ import { keepVerdictLines, parseQaVerdict, type SummaryPayload } from './verdict
 import { judgeRun } from './verification.js';
 import { deleteVerification, saveVerification } from '../db/verification.js';
 import { appendOwnerNote, consumePlanNote, peekPlanNote, PLAN_PAUSE_REASON } from './plan-gate.js';
-import { CODE_ARTIFACTS, publishIfApproved } from './publish.js';
+import { CODE_ARTIFACTS, publishIfApproved, SecretBlockedError } from './publish.js';
 import {
   maybeScheduleRework,
   renderOwnerFix,
@@ -1151,6 +1151,12 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
       await publishIfApproved({ runId, task, workspacePath, artifactsByType });
     } catch (err) {
       console.error(`[pipeline] PR 생성 실패 (작업 결과는 로컬에 그대로 있어요): ${errorMessage(err)}`);
+      // M62: an unattended run has nobody reading the log — say on the task why
+      // its PR is missing. Saved before run-completed, so the page picks it up.
+      if (err instanceof SecretBlockedError && judged) {
+        judged.record.items.push({ key: 'secrets', status: 'warn', text: err.message });
+        saveVerification(judged.record, judged.retry);
+      }
     }
   }
 
