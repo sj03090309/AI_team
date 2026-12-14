@@ -113,7 +113,9 @@ export function localMergeNotice(result: Extract<LocalMergeResult, { ok: true }>
   const files = result.fileCount > 0 ? ` · 파일 ${result.fileCount}개` : '';
   const earlier = result.landedTaskIds.length - 1;
   const along = earlier > 0 ? ` 앞에서 이어 온 작업 ${earlier}개도 함께 들어왔어요.` : '';
-  return `내 폴더(「${result.targetBranch}」)에 반영했어요${files}.${along}`;
+  // M62: a merge commit puts together two states no test run has seen as one.
+  const untested = result.fastForward ? '' : ' 합친 결과는 아직 테스트하지 않았어요.';
+  return `내 폴더(「${result.targetBranch}」)에 반영했어요${files}.${along}${untested}`;
 }
 
 /** What the header says after a PR merge — and whether the owner's folder came along (M59-E). */

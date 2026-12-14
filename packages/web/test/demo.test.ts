@@ -80,6 +80,10 @@ const GET_ENDPOINTS: Array<{ shape: string; urls: string[] }> = [
   { shape: '/workspace-settings?path=${encodeURIComponent(path)}', urls: ['/api/workspace-settings?path=%2Fdemo%2Ftodo-app'] },
   { shape: '/runs/${encodeURIComponent(runId)}/captures', urls: [`/api/runs/${RUN}/captures`] },
   { shape: '/runs/${encodeURIComponent(runId)}/test-gate', urls: [`/api/runs/${RUN}/test-gate`] },
+  {
+    shape: '/runs/${encodeURIComponent(runId)}/verification',
+    urls: [`/api/runs/${IDS.reviewRun}/verification`, `/api/runs/${RUN}/verification`],
+  },
 ];
 
 describe('demo: GET endpoints', () => {
@@ -107,6 +111,31 @@ describe('demo: GET endpoints', () => {
     const { status, body } = await call(engine, 'GET', '/api/nothing-here');
     assert.equal(status, 404);
     assert.match(body.error, /데모에는 없는/);
+  });
+});
+
+describe('demo: verification (M62)', () => {
+  test('there is an example of each level, each on a task that stopped with a result', async () => {
+    const { engine } = quietEngine();
+    const { body } = await call(engine, 'GET', '/api/tasks');
+    const levels = new Set<string>();
+    for (const task of body.tasks as Task[]) {
+      if (!task.runId) continue;
+      const { body: answer } = await call(engine, 'GET', `/api/runs/${task.runId}/verification`);
+      if (!answer.verification) continue;
+      assert.ok(task.status === 'completed' || task.status === 'needs-review', `${task.id} ${task.status}`);
+      assert.equal(answer.verification.runId, task.runId);
+      levels.add(answer.verification.level);
+      // The list's state and the record's level never disagree.
+      assert.equal(answer.verification.level === 'needs-review', task.status === 'needs-review', task.id);
+    }
+    assert.deepEqual([...levels].sort(), ['needs-review', 'unverified', 'verified']);
+  });
+
+  test('a run that is still going has no record yet', async () => {
+    const { engine } = quietEngine();
+    const { body } = await call(engine, 'GET', `/api/runs/${RUN}/verification`);
+    assert.deepEqual(body, { verification: null });
   });
 });
 

@@ -213,10 +213,19 @@ export function LocalMergeDialog({ taskId, ctl }: { taskId: string; ctl: TaskAct
                 </div>
               ) : (
                 !preview.alreadyMerged && (
-                  <p className="text-[12.5px] leading-relaxed" style={{ color: 'var(--text-3)' }}>
-                    그대로 앞으로 옮길 수 있으면 옮기고, 아니면 합치는 커밋을 하나 만들어요. 같은 곳을 서로 다르게
-                    고쳐서 겹치면, 바로 원래대로 되돌리고 어떤 파일이 겹쳤는지 알려 드려요.
-                  </p>
+                  <div className="flex flex-col gap-2 text-[13px] leading-relaxed">
+                    <p style={{ color: 'var(--text-3)' }}>
+                      그대로 앞으로 옮길 수 있으면 옮기고, 아니면 합치는 커밋을 하나 만들어요. 같은 곳을 서로 다르게
+                      고쳐서 겹치면, 바로 원래대로 되돌리고 어떤 파일이 겹쳤는지 알려 드려요.
+                    </p>
+                    {/* M62: the preview does not say which of the two it will be, so the condition is said. */}
+                    <p style={{ color: 'var(--warn)' }}>
+                      <span aria-hidden="true" className="mr-2 font-bold">
+                        !
+                      </span>
+                      합치는 커밋이 생기는 경우, 합친 결과는 아직 테스트하지 않았어요.
+                    </p>
+                  </div>
                 )
               )}
             </>

@@ -2,6 +2,7 @@ import type { CSSProperties } from 'react';
 import { ActionButton } from './ActionButton';
 import type { BannerKind, PrInfo } from './taskDetailModel';
 import { outcomeText, type PlanDecision } from './usePlanDecision';
+import { REVIEW_TITLE } from './verificationModel';
 import type { TaskActionsController } from './useTaskActions';
 
 /** The warm card's second button: quiet, but on the card's own warm line. */
@@ -157,7 +158,7 @@ export function AttentionCard({
 const TITLE: Record<BannerKind, string> = {
   plan: '계획이 준비됐어요',
   failed: '멈췄어요',
-  review: '다 됐어요. 바뀐 코드를 확인해 주세요',
+  review: REVIEW_TITLE,
   merge: '확인용 변경이 올라가 있어요',
 };
 
