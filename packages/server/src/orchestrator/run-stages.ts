@@ -11,6 +11,7 @@ import {
   type Task,
 } from '@aiteam/shared';
 import { deleteArtifactsByTypes, listArtifactsByRun } from '../db/artifacts.js';
+import { deleteVerification } from '../db/verification.js';
 import { getRun, updateRunLastPauseReason } from '../db/runs.js';
 import {
   discardResumeNotes,
@@ -324,6 +325,8 @@ function workingFolderOf(task: Task): string {
 
 /** A rollback changed the work, so the owner is asked to look: needs-review, with the reason on the run. */
 function markNeedsReview(runId: string, task: Task | undefined, reason: string): Task | undefined {
+  // M62: what was verified describes code that has since been taken back.
+  deleteVerification(runId);
   updateRunLastPauseReason(runId, reason);
   return task ? updateTask(task.id, { status: 'needs-review' }) : undefined;
 }

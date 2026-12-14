@@ -82,6 +82,11 @@ function reviewLine(text: string): Found<ReviewVerdict> | null {
   return bare.find((f) => f.value === 'needs-changes') ?? bare[0] ?? null;
 }
 
+/** A summary the server wrote for a session it skipped — nobody actually looked. */
+export function isAutoSkipped(text: string): boolean {
+  return AUTO_APPROVED.test(text);
+}
+
 export function parseReviewVerdict(text: string): ReviewVerdict {
   if (AUTO_APPROVED.test(text)) return 'approved';
   const found = reviewLine(text);

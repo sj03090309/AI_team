@@ -750,6 +750,9 @@ export function countChangedLines(patches: readonly string[]): number {
 export function securityFlagged(summary: string | null | undefined): boolean {
   const text = (summary ?? '').trim();
   if (!text || text.startsWith('자동')) return false;
+  // M62: a flag now stops completion, so "보안 이상 없음" followed by "치명적 지적 없음" must not raise one.
+  const first = text.split('\n', 1)[0];
+  if (/보안\s*이상\s*없/.test(first) && !/보완\s*필요|치명/.test(first)) return false;
   return /보완\s*필요|치명/.test(text.slice(0, 400));
 }
 

@@ -770,8 +770,9 @@ async function runTask(task: Task, cwd?: string, note?: string): Promise<void> {
     return;
   }
 
-  // 'needs-review' (M17): the pipeline finished every stage, but the tech
-  // lead's verdict still asks for changes. Not a failure — the work exists and
+  // 'needs-review' (M17): the pipeline finished every stage, but something —
+  // the lead's verdict, a broken test (M62: see orchestrator/verification.ts) —
+  // still needs the owner. Not a failure — the work exists and
   // is committed — and not a success either, so it gets its own resting place
   // instead of being filed under 다 됐어요.
   const finalStatus: TaskStatus =
@@ -799,16 +800,11 @@ async function runTask(task: Task, cwd?: string, note?: string): Promise<void> {
   // A failure gets a sound: it is the one outcome that needs a human.
   const label = taskLabel(task);
   if (finalStatus === 'completed') {
-    notifyOwner(label, '일을 다 끝냈어요 ✅', { taskId: task.id });
+    const unproven = result.level === 'unverified' ? ' (테스트로는 확인 못 했어요)' : '';
+    notifyOwner(label, `일을 다 끝냈어요 ✅${unproven}`, { taskId: task.id });
   } else if (finalStatus === 'needs-review') {
     // No sound: nothing is broken and nothing is blocked — it just wants eyes.
-    notifyOwner(
-      label,
-      result.testsFailed
-        ? '다 했지만 테스트가 통과하지 않아요 — 확인해 주세요 👀'
-        : '다 했지만 팀장이 수정을 요구했어요 — 확인해 주세요 👀',
-      { taskId: task.id },
-    );
+    notifyOwner(label, result.notice ?? '다 했지만 팀장이 수정을 요구했어요 — 확인해 주세요 👀', { taskId: task.id });
   } else {
     notifyOwner(label, '일이 실패했어요 — 확인해 주세요', { sound: true, taskId: task.id });
   }

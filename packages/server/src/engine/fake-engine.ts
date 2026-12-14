@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DEFAULT_TASK_ENGINE, detectImageType, type SteerNote } from '@aiteam/shared';
 import { recordActivity } from './activity.js';
@@ -22,6 +22,9 @@ import { liveSteerDeliverer, openLiveSteer, StageInput } from './stage-input.js'
  * - AITEAM_TEST_NO_VERDICT_STAGE=<stage>  that stage writes no verdict line
  * - AITEAM_TEST_QA_FAIL=1                 QA answers `QA 판정: 실패`
  * - AITEAM_TEST_BLOCKED_STAGE=<stage>     that stage adds a `막힘: …` line
+ * - AITEAM_TEST_STAGE_REPORT={"stage":"text"}  that stage reports exactly this
+ * - AITEAM_TEST_STAGE_FILES={"stage":{"path":"text"|null}}  that stage also writes (null: deletes) these
+ * - AITEAM_TEST_TURN_LIMIT_STAGE=<stage>  that stage runs out of turns
  */
 export async function runFakeAgentStage(params: RunAgentStageParams): Promise<RunAgentStageResult> {
   const liveLines = await fakeLiveWindow(params);
@@ -398,7 +401,13 @@ function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
     };
   }
 
-  const report = fakeReportText(params.stage);
+  for (const [path, content] of Object.entries(stageEnv<Record<string, string | null>>('AITEAM_TEST_STAGE_FILES', params.stage) ?? {})) {
+    if (content === null) rmSync(join(params.cwd, path), { force: true });
+    else writeFileSync(join(params.cwd, path), content);
+  }
+
+  const report = stageEnv<string>('AITEAM_TEST_STAGE_REPORT', params.stage) ?? fakeReportText(params.stage);
+  const turnLimit = process.env.AITEAM_TEST_TURN_LIMIT_STAGE === params.stage;
   return {
     text: report,
     report,
@@ -406,12 +415,17 @@ function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
     totalCostUsd: 0,
     rateLimit: { status: 'allowed', resetsAt: null },
     authError: false,
-    isError: false,
+    isError: turnLimit,
     cancelled: false,
     transientError: false,
-    maxTurnsReached: false,
+    maxTurnsReached: turnLimit,
     errorDetail: null,
   };
+}
+
+/** This stage's entry in a JSON-object test variable. */
+function stageEnv<T>(name: string, stage: string): T | undefined {
+  return (JSON.parse(process.env[name] || '{}') as Record<string, T>)[stage];
 }
 
 /** A successful stage's closing report: the verdict line first, where the personas put it (M62). */

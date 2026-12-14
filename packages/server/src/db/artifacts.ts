@@ -59,8 +59,9 @@ export function getArtifact(id: string): Artifact | undefined {
 }
 
 export function listArtifactsByRun(runId: string): Artifact[] {
+  // rowid breaks a same-millisecond tie: what an approval covers depends on the order (M62).
   const rows = getDb()
-    .prepare('SELECT * FROM artifacts WHERE run_id = ? ORDER BY created_at ASC')
+    .prepare('SELECT * FROM artifacts WHERE run_id = ? ORDER BY created_at ASC, rowid ASC')
     .all(runId) as ArtifactRow[];
   return rows.map(rowToArtifact);
 }
