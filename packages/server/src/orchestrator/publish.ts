@@ -2,7 +2,7 @@ import type { ArtifactType, DiffPayload } from '@aiteam/shared';
 import { getGithubToken } from '../config.js';
 import { updateRunPr } from '../db/runs.js';
 import { getRunBaseSha } from '../db/run-stages.js';
-import { secretsInCommits } from './change-checks.js';
+import { secretsInCommits, secretsInText } from './change-checks.js';
 import { gitHeadSha } from './workspace-git.js';
 import { truncate } from './context.js';
 import { verdictNeedsRework } from './rework.js';
@@ -103,16 +103,17 @@ export async function publishRun(params: {
   const secrets = secretsInCommits(workspacePath, getRunBaseSha(runId), commit ?? gitHeadSha(workspacePath));
   if (secrets === 'found') {
     throw new Error(
-      '올릴 커밋(앞 작업 것 포함)에 비밀값으로 보이는 내용이 있어 GitHub에는 올리지 않았어요. 그 키는 새로 발급받고, 커밋에서 지운 뒤 직접 올려 주세요.',
+      '올릴 커밋의 내용이나 설명(앞 작업 것 포함)에 비밀값으로 보이는 내용이 있어 GitHub에는 올리지 않았어요. 그 키는 새로 발급받고, 커밋에서 지운 뒤 직접 올려 주세요.',
     );
   }
-  if (secrets === 'unknown') throw new Error('커밋에 비밀값이 없는지 확인하지 못해 GitHub에는 올리지 않았어요.');
+  if (secrets === 'unknown') {
+    throw new Error(
+      '커밋에 비밀값이 없는지 확인하지 못해 GitHub에는 올리지 않았어요. 원격을 한 번도 가져오지 않은 폴더라면 git fetch 뒤에 다시 해 주세요.',
+    );
+  }
 
   const title = task.split('\n')[0].slice(0, 60);
   const branch = branchNameFor(title, runId);
-  pushBranch(workspacePath, ref, branch, token, commit);
-
-  const baseBranch = await getDefaultBranch(ref, token);
   const body = [
     '이 PR은 AI 개발팀이 자동으로 만들었어요.',
     '',
@@ -134,6 +135,18 @@ export async function publishRun(params: {
     '---',
     '_머지는 사람이 확인 후 진행하세요._',
   ].join('\n');
+
+  // M62: the PR's own words go out too (the title and branch come from the first
+  // line). The uncut review is read as well — half a key is no longer recognised.
+  const inText = secretsInText([task.split('\n')[0], reviewText, body].join('\n'));
+  if (inText.length > 0) {
+    throw new Error(
+      `PR 제목·본문이 될 작업 설명이나 팀장 리뷰에 비밀값으로 보이는 내용(${inText.join(', ')})이 있어 GitHub에는 올리지 않았어요. 그 키는 새로 발급받아 주세요.`,
+    );
+  }
+
+  pushBranch(workspacePath, ref, branch, token, commit);
+  const baseBranch = await getDefaultBranch(ref, token);
 
   const pr = await createPullRequest(ref, token, { head: branch, base: baseBranch, title: `[AI팀] ${title}`, body });
   updateRunPr(runId, { number: pr.number, url: pr.url, branch });

@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { branchNameFor } from '../src/git/github.js';
+import { inspect } from 'node:util';
+import { branchNameFor, pushBranch } from '../src/git/github.js';
 import { guardBashCommand } from '../src/engine/claude-agent.js';
+import { git, initWorkspace } from './helpers.js';
 
 /**
  * The push token is the most dangerous secret this app can hold — it can write
@@ -86,4 +88,20 @@ test('충돌·권한 같은 다른 실패는 방식을 바꿔도 소용없으니
     globalThis.fetch = realFetch;
   }
   assert.deepEqual(tried, ['merge']);
+});
+
+test('push가 실패해도 토큰은 오류(화면·로그에 나가는 것)에 남지 않는다', () => {
+  const token = 'dummy-token-for-tests';
+  const cwd = initWorkspace();
+  // git rewrites the URL to a folder that isn't there: nothing leaves the machine,
+  // and git's own complaint names the address, token and all.
+  git(cwd, 'config', 'url./nonexistent/.insteadOf', 'https://x-access-token:');
+  assert.throws(
+    () => pushBranch(cwd, { owner: 'o', repo: 'r' }, 'aiteam/x', token),
+    (err: Error) => {
+      assert.match(err.message, /git push 실패.*\*\*\*@github\.com/);
+      assert.ok(!inspect(err, { depth: 5 }).includes(token), '오류의 어느 속성에도 없어야 한다');
+      return true;
+    },
+  );
 });

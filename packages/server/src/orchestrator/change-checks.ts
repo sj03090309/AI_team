@@ -1,4 +1,4 @@
-import { gitErrorOutput, shortGitOutput } from '../git/exec.js';
+import { gitErrorOutput, runGit, shortGitOutput } from '../git/exec.js';
 import { git } from './workspace-git.js';
 
 /**
@@ -13,7 +13,14 @@ import { git } from './workspace-git.js';
  * someone deliberately hiding a change can still get past them.
  */
 
-export type ChangeFindingKind = 'test-removed' | 'test-weakened' | 'test-config' | 'new-dependency' | 'secret';
+export type ChangeFindingKind =
+  | 'test-removed'
+  | 'test-weakened'
+  | 'test-config'
+  | 'new-dependency'
+  | 'secret'
+  /** A key made to be shipped inside the app: worth a word, never a reason to block. */
+  | 'public-key';
 
 export interface ChangeFinding {
   kind: ChangeFindingKind;
@@ -36,6 +43,7 @@ const KIND_LABEL: Record<ChangeFindingKind, string> = {
   'test-weakened': '테스트 약화',
   'test-config': '테스트 설정 약화',
   'new-dependency': '새 라이브러리',
+  'public-key': '공개용 키(경고)',
 };
 const KIND_ORDER = Object.keys(KIND_LABEL);
 
@@ -108,7 +116,8 @@ function closingIndex(src: string, start: number): number {
 
 function blankPython(src: string): string {
   return src.replace(
-    /"""[\s\S]*?(?:"""|$)|'''[\s\S]*?(?:'''|$)|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|#[^\n]*/g,
+    // The closing quote is optional: an unclosed one must not be rescanned from every later quote.
+    /"""[\s\S]*?(?:"""|$)|'''[\s\S]*?(?:'''|$)|"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?|#[^\n]*/g,
     (literal) => literal.replace(/[^\n]/g, ' '),
   );
 }
@@ -131,7 +140,8 @@ const JS: Language = {
     /(?<![.\w$])(?<kind>fit)(?=\s*\(\s*['"`])/g,
     /(?<![.\w$])(?:t|ctx|context|this)\.(?<kind>skip|todo)(?=\s*\()/g,
     // test('name', { skip: true | 'reason' }, fn)
-    /(?<![.\w$])(?:(?:t|ctx)\.)?(?:it|test|describe|suite)\s*\(\s*(?:(?:[^{}()'"`,]*|(?<title>['"`])\s*\k<title>\s*),\s*)?\{[^{}]*?\b(?<kind>skip|only|todo)\s*:\s*(?:true\b|(?<value>['"`])\s+\k<value>)/g,
+    // The first argument starts at a non-space: two ways to eat one run of spaces made this quadratic.
+    /(?<![.\w$])(?:(?:t|ctx)\.)?(?:it|test|describe|suite)\s*\(\s*(?:(?:[^\s{}()'"`,][^{}()'"`,]*|(?<title>['"`])\s*\k<title>\s*),\s*)?\{[^{}]*?\b(?<kind>skip|only|todo)\s*:\s*(?:true\b|(?<value>['"`])\s+\k<value>)/g,
   ],
 };
 
@@ -307,6 +317,112 @@ const SCRIPT_WEAKENERS = [
   /--(?:testPathIgnorePatterns|test-skip-pattern|exclude|ignore|ignore-glob|deselect)\b/g,
 ];
 
+/** Runners whose plain arguments pick the tests to run; a value is the word that has to come first. */
+const TEST_RUNNERS = new Map<string, string | null>([
+  ...['vitest', 'jest', 'mocha', 'ava', 'tap', 'pytest'].map((name): [string, null] => [name, null]),
+  ...['playwright', 'react-scripts', 'bun', 'go'].map((name): [string, string] => [name, 'test']),
+]);
+/** Run a script of the repo's own — or, with `--test`, are the runner themselves. */
+const SCRIPT_HOSTS = new Set(['node', 'tsx', 'ts-node']);
+/** Options whose next word is their value, not a test to run. */
+const VALUE_OPTIONS = new Set(
+  ('-c --config -r --require --import --loader --experimental-loader --setup --setupFiles --setupFilesAfterEnv ' +
+    '--globalSetup --tsconfig --env-file --reporter --reporters -R --test-reporter --test-reporter-destination ' +
+    '--outputFile --output-file --junitxml --environment --env --pool --shard --project --mode --seed --conditions ' +
+    '--maxWorkers -w --workers -n --timeout --testTimeout --retries --retry -o -p --cov --rootdir --confcutdir ' +
+    '-t --testNamePattern --grep -g -k -m').split(' '),
+);
+/** Options whose value narrows what runs, just like a bare path. */
+const SCOPE_OPTIONS = new Set(['--dir', '--root', '--roots', '--testPathPattern', '--testPathPatterns']);
+const LOOKS_LIKE_PATH = /[/*]|\.(?:[cm]?[jt]sx?|py)$/;
+
+/** A script split into its commands, each a list of words without quotes. */
+function scriptCommands(script: string): string[][] {
+  const commands: string[][] = [[]];
+  // A redirection names a log file, not a test.
+  const text = script.replace(/(?:(?<!\d)\d+)?>&\d+|&>>?\s*[^\s;&|]+|(?:(?<!\d)\d+)?(?:>>?|<)\s*[^\s;&|()]+/g, ' ');
+  for (const [word] of text.matchAll(/&&|\|\||[;&|()\n]|(?:"(?:\\.|[^"\\])*"?|'[^']*'?|[^\s"';&|()])+/g)) {
+    if (/^(?:&&|\|\||[;&|()\n])$/.test(word)) commands.push([]);
+    else commands[commands.length - 1].push(word.replace(/["']/g, ''));
+  }
+  return commands;
+}
+
+/** The runner one command starts and the paths it is limited to; null when it starts no tests or script. */
+function testCall(words: string[]): { runner: string; paths: string[] } | null {
+  const programOf = (word: string) => /^(?:.*node_modules\/\.bin\/)?([\w-]+)$/.exec(word)?.[1] ?? '';
+  const at = words.findIndex((w) => TEST_RUNNERS.has(programOf(w)) || SCRIPT_HOSTS.has(programOf(w)));
+  if (at === -1 || words[0] === 'echo') return null;
+  const program = programOf(words[at]);
+  const args = words.slice(at + 1);
+  const positional: string[] = [];
+  const scoped: string[] = [];
+  let testFlag = false;
+  for (let i = 0; i < args.length; i++) {
+    const word = args[i];
+    if (word.startsWith('-')) {
+      const [option, value] = word.split(/=(.*)/s);
+      if (option === '--test') testFlag = true;
+      else if (SCOPE_OPTIONS.has(option)) scoped.push(value ?? args[++i] ?? '');
+      else if (value === undefined && VALUE_OPTIONS.has(option)) i++;
+      continue;
+    }
+    // After an option this list does not know, only something shaped like a path counts.
+    const previous = args[i - 1] ?? '';
+    const maybeValue = previous.startsWith('-') && !previous.includes('=') && !['-', '--', '--test', '--run'].includes(previous);
+    if (!maybeValue || LOOKS_LIKE_PATH.test(word)) positional.push(word);
+  }
+  let runner = program;
+  if (SCRIPT_HOSTS.has(program)) {
+    if (testFlag) runner = 'node --test';
+    else {
+      const script = positional.shift();
+      if (!script) return null;
+      runner = script;
+    }
+  } else if (TEST_RUNNERS.get(program)) {
+    if (positional.shift() !== TEST_RUNNERS.get(program)) return null;
+  } else if (program === 'vitest' && /^(?:run|watch|dev)$/.test(positional[0] ?? '')) positional.shift();
+
+  const paths = [...positional, ...scoped]
+    .filter((p) => !p.startsWith('$'))
+    .map((p) => p.replace(/^(?:\.\/)+/, '').replace(/(?<!\/)\/+$/, ''));
+  // `.` and `./...` are everything, the same as naming nothing.
+  return { runner, paths: paths.some((p) => p === '' || p === '.' || p === '...') ? [] : paths };
+}
+
+/** Per runner, the paths a script limits it to — null when one of its calls runs everything. */
+function testScopes(script: string): Map<string, Set<string> | null> {
+  const scopes = new Map<string, Set<string> | null>();
+  for (const words of scriptCommands(script)) {
+    const call = testCall(words);
+    if (!call) continue;
+    const known = scopes.get(call.runner);
+    if (call.paths.length === 0) scopes.set(call.runner, null);
+    else if (known !== null) scopes.set(call.runner, new Set([...(known ?? []), ...call.paths]));
+  }
+  return scopes;
+}
+
+/** Whether the paths a test script is given now leave out something it used to run. */
+function narrowsTestPaths(before: string, after: string): boolean {
+  const old = testScopes(before);
+  const now = testScopes(after);
+  return [...now].some(([runner, paths]) => {
+    if (paths === null) return false;
+    let was = old.get(runner);
+    if (was === undefined) {
+      // One runner swapped for another is compared with what the old ones ran.
+      const gone = [...old].filter(([name]) => TEST_RUNNERS.has(name) || name === 'node --test');
+      if (gone.length === 0 || gone.some(([name]) => now.has(name))) return false;
+      const scopes = gone.map(([, scope]) => scope);
+      was = scopes.includes(null) ? null : new Set(scopes.flatMap((scope) => [...(scope ?? [])]));
+    }
+    if (was === null) return true;
+    return [...was].some((p) => ![...paths].some((n) => p === n || p.startsWith(`${n}/`)));
+  });
+}
+
 function inspectScripts(file: string, before: PackageJson, after: PackageJson | null): ChangeFinding[] {
   const findings: ChangeFinding[] = [];
   for (const name of ['test', 'typecheck']) {
@@ -318,6 +434,7 @@ function inspectScripts(file: string, before: PackageJson, after: PackageJson | 
     else if (isNoopScript(now) && !isNoopScript(old)) what = '아무것도 검사하지 않는 명령으로 바뀌었어요';
     else if (SCRIPT_WEAKENERS.some((re) => (now.match(re)?.length ?? 0) > (old.match(re)?.length ?? 0)))
       what = '실패해도 넘어가거나 일부를 빼도록 바뀌었어요';
+    else if (name === 'test' && narrowsTestPaths(old, now)) what = '테스트 일부만 돌리도록 바뀌었어요';
     if (what) findings.push({ kind: 'test-config', file, detail: `${file}의 "${name}" 검사 명령이 ${what}.` });
   }
   return findings;
@@ -488,16 +605,46 @@ function inspectManifest(cwd: string, { before, after }: Change, localNames: () 
 
 const LOCK_FILE = /(^|\/)(pnpm-lock\.yaml|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|bun\.lockb?|uv\.lock|poetry\.lock|Pipfile\.lock|Cargo\.lock|composer\.lock|Gemfile\.lock|go\.sum)$/;
 
-/** `mixed`: must hold a digit and a capital, so a long kebab-case name never counts. */
-const SECRET_PATTERNS: Array<{ label: string; re: RegExp; mixed?: boolean }> = [
+interface SecretPattern {
+  label: string;
+  re: RegExp;
+  /** Must hold a digit and a capital, so a long kebab-case name never counts. */
+  mixed?: boolean;
+  /** Meant to ship inside the app (Firebase, maps): warned about, never blocked. */
+  public?: boolean;
+  /** A match that turns out to protect nothing. */
+  ignore?: (match: RegExpExecArray) => boolean;
+}
+/** What a match is reported as. */
+type SecretHit = Pick<SecretPattern, 'label' | 'public'>;
+
+/** A stand-in password, or a database only this machine (or its containers) can reach. */
+function isLocalOrPlaceholderDb([, password, host]: RegExpExecArray): boolean {
+  const standIn =
+    /^(?:[<{[*$]|%[s(]|#\{|\.+$|(?:password|passwd|pass|pwd|secret|user|username|root|admin|postgres|mysql|mongo|redis|test)$)|\$\{/i;
+  if (standIn.test(password)) return true;
+  if (/^(?:localhost|127(?:\.\d+){3}|0\.0\.0\.0|\[::1\]|host\.docker\.internal)$|(?:^|\.)example(?:\.|$)/i.test(host)) return true;
+  // A one-word host is a service name on a private network; one filled in at run time could be anything.
+  return !/[.[]/.test(host) && !/^[$<{%]/.test(host);
+}
+
+const SECRET_PATTERNS: SecretPattern[] = [
   { label: 'Anthropic 키', re: /(?<![\w-])sk-ant-[\w-]{24,}/g, mixed: true },
   { label: 'OpenAI 키', re: /(?<![\w-])sk-(?:(?:proj|svcacct|admin)-[\w-]{24,}|[A-Za-z0-9]{40,})/g, mixed: true },
   { label: 'GitHub 토큰', re: /(?<![\w-])(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_\w{40,})/g },
   { label: 'AWS 키', re: /(?<![A-Za-z0-9])(?:AKIA|ASIA)[0-9A-Z]{16}(?![A-Za-z0-9])/g },
   { label: 'AWS 비밀 키', re: /aws_secret_access_key["']?\s*[:=]\s*["']?([A-Za-z0-9/+]{40})(?![A-Za-z0-9/+])/gi },
-  { label: 'Google 키', re: /(?<![\w-])(?:AIza[\w-]{35}(?![\w-])|GOCSPX-[\w-]{28})/g },
+  { label: 'Google 키', re: /(?<![\w-])GOCSPX-[\w-]{28}/g },
+  { label: 'Google API 키', re: /(?<![\w-])AIza[\w-]{35}(?![\w-])/g, public: true },
   { label: 'Slack 토큰', re: /(?<![\w-])xox[abposr]-(?:\d+-){1,4}[A-Za-z0-9]{10,}/g },
+  { label: 'Stripe 키', re: /(?<![\w-])(?:sk|rk)_live_[A-Za-z0-9]{20,}/g },
+  {
+    label: 'DB 접속 비밀번호',
+    re: /(?<![\w+.-])(?:postgres(?:ql)?|mysql|mariadb|mongodb|rediss?|amqps?)(?:\+\w+)?:\/\/[^\s:/@"'`]*:([^\s/@"'`]+)@(\[[^\]\s]*\]|[^\s/:?#"'`,\\[]+)/gi,
+    ignore: isLocalOrPlaceholderDb,
+  },
 ];
+const PRIVATE_KEY: SecretHit = { label: '개인 키' };
 const PLACEHOLDER = /xxx|example|your[-_]|dummy|fake|placeholder|changeme|redacted|sample|123456789|abcdefgh|(.)\1{7,}/i;
 const KEY_HEADER = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----(.*)$/;
 
@@ -515,20 +662,32 @@ function isPrivateKey(line: string, next: string | undefined): boolean {
   return /^["'`]?([A-Za-z0-9+/]{16,}|Proc-Type:|Version:|Comment:)/.test(body);
 }
 
-function secretsIn(lines: string[]): string[] {
-  const found: string[] = [];
+function secretsIn(lines: string[]): SecretHit[] {
+  const found: SecretHit[] = [];
   lines.forEach((line, i) => {
-    if (!/sk-|gh[pousr]_|github_pat_|AKIA|ASIA|AIza|GOCSPX|xox|aws_secret|PRIVATE KEY/i.test(line)) return;
-    for (const { label, re, mixed } of SECRET_PATTERNS) {
-      for (const m of line.matchAll(re)) {
+    if (!/sk-|_live_|gh[pousr]_|github_pat_|AKIA|ASIA|AIza|GOCSPX|xox|aws_secret|PRIVATE KEY|:\/\//i.test(line)) return;
+    for (const pattern of SECRET_PATTERNS) {
+      for (const m of line.matchAll(pattern.re)) {
         const value = m[1] ?? m[0];
-        if (PLACEHOLDER.test(value) || (mixed && !(/\d/.test(value) && /[A-Z]/.test(value)))) continue;
-        found.push(label);
+        if (PLACEHOLDER.test(value) || (pattern.mixed && !(/\d/.test(value) && /[A-Z]/.test(value)))) continue;
+        if (pattern.ignore?.(m)) continue;
+        found.push(pattern);
       }
     }
-    if (isPrivateKey(line, lines[i + 1])) found.push('개인 키');
+    if (isPrivateKey(line, lines[i + 1])) found.push(PRIVATE_KEY);
   });
   return found;
+}
+
+/** NUL bytes (UTF-16, a stray one in a source file) would hide a key from the patterns. */
+const linesOf = (text: string) => text.replaceAll('\0', '').split('\n');
+
+/**
+ * What looks like a secret in text that is about to leave the machine (a PR
+ * title or body) — the kinds only, never the value.
+ */
+export function secretsInText(text: string): string[] {
+  return [...new Set(secretsIn(linesOf(text)).filter((hit) => !hit.public).map((hit) => hit.label))];
 }
 
 /** `+++ b/path` → path. Git tab-terminates names with spaces and C-quotes odd ones. */
@@ -546,25 +705,27 @@ function patchPath(header: string): string {
 
 /** The diff options the patch reader below relies on; only lines the change added are read. */
 const PATCH_FLAGS = [
+  // `-diff` in .gitattributes or a NUL byte would otherwise print "Binary files differ".
+  '--text',
   '--no-color', '--no-ext-diff', '--no-textconv', '--no-relative', '--submodule=short',
   '-M', '-U0', '--inter-hunk-context=0', '--src-prefix=a/', '--dst-prefix=b/',
 ];
 const PATCH_PATHS = ['--', ':(top,exclude,glob)**/node_modules/**'];
 
 /** Which files of a patch gained something that looks like a secret, and what kind. */
-function secretsInPatch(patch: string): Map<string, Set<string>> {
-  const byFile = new Map<string, Set<string>>();
+function secretsInPatch(patch: string): Map<string, Set<SecretHit>> {
+  const byFile = new Map<string, Set<SecretHit>>();
   let file = '';
   let added: string[] = [];
   let oldLeft = 0;
   let newLeft = 0;
   const flush = () => {
     if (added.length > 0 && !LOCK_FILE.test(file) && !IGNORED_DIR.test(file)) {
-      for (const label of secretsIn(added)) byFile.set(file, (byFile.get(file) ?? new Set()).add(label));
+      for (const hit of secretsIn(added)) byFile.set(file, (byFile.get(file) ?? new Set()).add(hit));
     }
     added = [];
   };
-  for (const line of patch.split('\n')) {
+  for (const line of linesOf(patch)) {
     // Inside a hunk the header's line counts decide — an added "++ x" is not a file header.
     if (oldLeft > 0 || newLeft > 0) {
       if (line.startsWith('+')) {
@@ -593,31 +754,75 @@ function secretsInPatch(patch: string): Map<string, Set<string>> {
 
 function findSecrets(cwd: string, baseSha: string, headSha: string): ChangeFinding[] {
   const patch = git(cwd, ['-c', 'core.quotePath=false', 'diff', ...PATCH_FLAGS, baseSha, headSha, ...PATCH_PATHS]);
-  return [...secretsInPatch(patch)].map(([path, labels]) => ({
-    kind: 'secret' as const,
-    file: path,
-    detail: `${path} 파일에 비밀값으로 보이는 내용(${[...labels].join(', ')})이 새로 들어갔어요.`,
-  }));
+  return [...secretsInPatch(patch)].flatMap(([path, hits]) => {
+    const labels = (open: boolean) =>
+      [...new Set([...hits].filter((hit) => Boolean(hit.public) === open).map((hit) => hit.label))].join(', ');
+    const secret = labels(false);
+    const open = labels(true);
+    const findings: ChangeFinding[] = [];
+    if (secret) {
+      findings.push({ kind: 'secret', file: path, detail: `${path} 파일에 비밀값으로 보이는 내용(${secret})이 새로 들어갔어요.` });
+    }
+    if (open) {
+      findings.push({
+        kind: 'public-key',
+        file: path,
+        detail: `${path} 파일에 ${open}가 새로 들어갔어요. 앱에 넣는 공개용 키라면 괜찮지만, 쓸 수 있는 곳을 제한해 두세요.`,
+      });
+    }
+    return findings;
+  });
 }
 
+/** Past any of these the push scan gives up — 'unknown', so nothing is pushed — instead of stalling the server. */
+export const PUSH_SCAN_LIMITS = { commits: 5_000, bytes: 128 * 1024 * 1024, ms: 30_000 };
+
 /**
- * Whether anything a push of `headSha` would send added a secret. Every commit
- * GitHub does not have yet goes along — one a later commit cleaned up, an
- * earlier task's, the owner's saved work — so each is read, not just the two
- * ends of this run. A folder that never fetched from origin says nothing about
- * what GitHub has; then the run's own commits (from `baseSha`) are read.
+ * Whether anything a push of `headSha` would send holds a secret: the lines
+ * each commit added and its message. Every commit GitHub does not have yet goes
+ * along — one a later commit cleaned up, an earlier task's, the owner's saved
+ * work — so each is read, not just the two ends of this run.
+ *
+ * "GitHub has it" is only what the origin refs say. With none (never fetched),
+ * or no `baseSha` to double-check them against, all of history is read; and the
+ * run's own commits are read whatever the refs claim, since a ref is a local
+ * file anyone in the folder can write.
  * 'unknown' = git could not say, which must not be read as clean.
  */
-export function secretsInCommits(cwd: string, baseSha: string | null, headSha: string): 'found' | 'none' | 'unknown' {
+export function secretsInCommits(
+  cwd: string,
+  baseSha: string | null,
+  headSha: string,
+  limits = PUSH_SCAN_LIMITS,
+): 'found' | 'none' | 'unknown' {
   try {
-    const fetched = git(cwd, ['for-each-ref', '--count=1', '--format=%(refname)', 'refs/remotes/origin']).trim() !== '';
-    const sent = fetched ? [headSha, '--not', '--remotes=origin'] : baseSha ? [`${baseSha}..${headSha}`] : null;
-    if (!sent) return 'none';
-    const patch = git(cwd, [
-      '-c', 'core.quotePath=false',
-      'log', '--format=', '-p', '--diff-merges=first-parent', ...PATCH_FLAGS, ...sent, ...PATCH_PATHS,
+    // A push sends the real objects, whatever `git replace` shows in this folder.
+    const read = (args: string[]) =>
+      runGit(cwd, ['--no-replace-objects', '-c', 'core.quotePath=false', ...args], {
+        stderr: 'capture',
+        maxBuffer: limits.bytes,
+        timeout: limits.ms,
+      });
+    const list = (range: string[]) =>
+      read(['rev-list', `--max-count=${limits.commits + 1}`, ...range, '--']).split('\n').filter(Boolean);
+    const fetched = read(['for-each-ref', '--count=1', '--format=%(refname)', 'refs/remotes/origin']) !== '';
+    const commits = [
+      ...new Set(
+        fetched && baseSha
+          ? [...list([headSha, '--not', '--remotes=origin']), ...list([`${baseSha}..${headSha}`])]
+          : list([headSha]),
+      ),
+    ];
+    if (commits.length === 0) return 'none';
+    if (commits.length > limits.commits) throw new Error(`검사할 커밋이 ${limits.commits}개를 넘어요`);
+    // Exactly the commits listed above, no second walk.
+    const log = (args: string[]) => read(['log', '--no-walk=unsorted', ...args]);
+    if (secretsInText(log(['--format=%B', ...commits, '--'])).length > 0) return 'found';
+    const patch = log([
+      '--format=', '-p', '--root', '--diff-merges=first-parent', ...PATCH_FLAGS, ...commits, ...PATCH_PATHS,
     ]);
-    return secretsInPatch(patch).size > 0 ? 'found' : 'none';
+    const blocking = [...secretsInPatch(patch).values()].some((hits) => [...hits].some((hit) => !hit.public));
+    return blocking ? 'found' : 'none';
   } catch (err) {
     console.warn(`[change-checks] 커밋 기록의 비밀값을 검사하지 못했어요 (${headSha.slice(0, 7)}): ${shortGitOutput(gitErrorOutput(err))}`);
     return 'unknown';
