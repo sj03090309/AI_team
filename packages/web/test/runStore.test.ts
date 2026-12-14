@@ -253,9 +253,51 @@ describe('applyEvent', () => {
     const said = store().askLog.map((e) => [e.role, e.text]);
     assert.deepEqual(said, [
       ['assistant', '「가계부」가 멈췄어요. 왜 그런지 물어보시면 기록을 보고 알려드릴게요.'],
-      ['assistant', '「로그인 화면 만들기」는 다 만들었는데 확인할 게 남았어요 (팀장 수정 요구나 테스트 실패). 무엇이 걸렸는지 물어보세요.'],
+      ['assistant', '「로그인 화면 만들기」는 다 만들었는데 확인할 게 남았어요. 무엇이 걸렸는지 물어보세요.'],
     ]);
     await flush();
+  });
+
+  test('the activity feed does not call a 봐주세요 run done (M62)', async () => {
+    useRunStore.setState({ activityLog: [] });
+    apply({ type: 'run-completed', runId: 'r1', status: 'completed', completedAt: '' } as WsEvent);
+    apply({ type: 'task-completed', taskId: 'f1', runId: 'r1', status: 'needs-review', completedAt: '' } as WsEvent);
+    assert.deepEqual(
+      store().activityLog.map((e) => e.text),
+      ['다 만들었는데 확인할 게 남았어요', '팀이 작업을 마쳤어요'],
+    );
+    await flush();
+  });
+
+  test('the done notification says when tests did not prove it (M62)', async () => {
+    const shown: string[] = [];
+    class FakeNotification {
+      static permission = 'granted';
+      constructor(_title: string, options: { body: string }) {
+        shown.push(options.body);
+      }
+    }
+    const globals = globalThis as Record<string, unknown>;
+    globals.window = { Notification: FakeNotification };
+    globals.Notification = FakeNotification;
+    globals.document = { visibilityState: 'hidden' };
+    try {
+      stubFetch((url) => {
+        if (url === '/api/tasks') return json({ tasks: [] });
+        if (url === '/api/runs/unproven/verification') return json({ verification: { level: 'unverified' } });
+        if (url === '/api/runs/proven/verification') return json({ verification: { level: 'verified' } });
+        return undefined;
+      });
+      for (const runId of ['unproven', 'proven', 'unreadable']) {
+        apply({ type: 'task-completed', taskId: 'x', runId, status: 'completed', completedAt: '' } as WsEvent);
+        await flush();
+      }
+      assert.deepEqual(shown, ['일을 다 끝냈어요 (테스트로는 확인 못 했어요)', '일을 다 끝냈어요', '일을 다 끝냈어요']);
+    } finally {
+      delete globals.window;
+      delete globals.Notification;
+      delete globals.document;
+    }
   });
 
   test('study and backlog events bump their ticks', () => {

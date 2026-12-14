@@ -201,8 +201,12 @@ export function discardResumeNotes(runId: string): void {
 
 // --- M61 다시 시도는 이어서 -------------------------------------------------------
 
-/** The fix passes a run is capped at one of, and an owner's retry can grant one more of. */
-export type RetryPassKind = 'rework' | 'test-fix';
+/**
+ * What an owner's retry can grant: one more of a capped fix pass ('rework',
+ * 'test-fix'), and (M62) running again what a verification found at fault —
+ * 'fix' = an engineer pass for it, the rest = that judge looking once more.
+ */
+export type RetryPassKind = 'rework' | 'test-fix' | 'fix' | 'review' | 'security-review' | 'test-result';
 
 /**
  * The owner clicked 다시 시도 on rejected work: one more pass of this kind.

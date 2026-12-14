@@ -1,5 +1,5 @@
 import { getGithubToken } from '../config.js';
-import { runGit } from './exec.js';
+import { GIT_MAX_BUFFER, gitErrorOutput, runGit, shortGitOutput } from './exec.js';
 
 /**
  * Branch push + PR creation, run by the ORCHESTRATOR only.
@@ -81,7 +81,17 @@ export function pushBranch(
   const authUrl = `https://x-access-token:${token}@github.com/${ref.owner}/${ref.repo}.git`;
   // `<commit>:refs/heads/<branch>` pushes without switching branches locally —
   // the workspace stays exactly as the agents left it.
-  runGit(cwd, ['push', '--force-with-lease', authUrl, `${commit}:refs/heads/${branch}`]);
+  try {
+    runGit(cwd, ['push', '--force-with-lease', authUrl, `${commit}:refs/heads/${branch}`], {
+      stderr: 'capture',
+      maxBuffer: GIT_MAX_BUFFER,
+    });
+  } catch (err) {
+    // git's error repeats the whole command, token included, and this message
+    // reaches the screen and the log. No `cause`: the original holds it too.
+    // Masked before shortening, so the cut can't leave half a token behind.
+    throw new Error(`git push 실패: ${shortGitOutput(gitErrorOutput(err).replaceAll(token, '***'))}`);
+  }
 }
 
 /**

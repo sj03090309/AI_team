@@ -9,6 +9,7 @@ import {
   type RunStatus,
   type TaskEngine,
   type TaskHoldReason,
+  type VerificationLevel,
   type WsEvent,
 } from '@aiteam/shared';
 import { loadAgentDefinition } from '../agents/loader.js';
@@ -49,13 +50,20 @@ import { assessWorkload, enforceModelPolicy, resolveModel, WORKLOAD_UPGRADED_ART
 import { renderPrinciplesForPrompt } from '../owner/profile.js';
 import { addLessons, extractLessons, renderLessonsForPrompt } from '../owner/lessons.js';
 import { renderTrendsForPrompt } from '../owner/trends.js';
+import { hasIntegrityConcern, inspectRunChanges, renderChangeFindingsForReviewer } from './change-checks.js';
+import { keepVerdictLines, parseQaVerdict, type SummaryPayload } from './verdicts.js';
+import { judgeRun } from './verification.js';
+import { deleteVerification, saveVerification } from '../db/verification.js';
 import { appendOwnerNote, consumePlanNote, peekPlanNote, PLAN_PAUSE_REASON } from './plan-gate.js';
-import { CODE_ARTIFACTS, publishIfApproved } from './publish.js';
+import { CODE_ARTIFACTS, publishIfApproved, SecretBlockedError } from './publish.js';
 import {
   maybeScheduleRework,
+  renderOwnerFix,
   renderPriorRework,
+  rerunGranted,
   reworkAwaitsReview,
   verdictNeedsRework,
+  withOwnerRetry,
   type ReworkLoopState,
 } from './rework.js';
 import { stageCheckpoint, stageCommitMessage, withStageLog } from './stage-log.js';
@@ -85,14 +93,15 @@ import {
   gateState,
   isGateBoundary,
   measureFolderTests,
+  measureFolderTypecheck,
   presetWritesCode,
   recordTestMeasurement,
-  renderTestFixPrompt,
+  renderGateFixPrompt,
   renderTestGateForReviewer,
   securityFlagged,
-  testGateBlockReason,
   testGateCheckpoint,
   testGateEnabled,
+  typecheckState,
   type GateContext,
   type TestMeasurement,
 } from './test-gate.js';
@@ -180,17 +189,21 @@ export interface RunPipelineResult {
   /** Human-readable reason, populated on failed/paused results for logging & the UI. */
   reason?: string;
   /**
-   * Whether the tech lead actually signed the work off, set only when the
-   * pipeline ran to the end (M17). 'rejected' means every stage completed but
-   * the verdict still asks for changes after the one automatic fix pass — the
-   * scheduler turns that into a 'needs-review' task rather than 'completed',
-   * so a night of work can't report eight successes when three were rejected.
+   * Whether the work may be called done, set only when the pipeline ran to the
+   * end (M17; M62: see orchestrator/verification.ts). 'rejected' means every
+   * stage completed but something needs the owner — the scheduler turns that
+   * into a 'needs-review' task rather than 'completed', so a night of work
+   * can't report eight successes when three were not.
    */
   verdict?: 'approved' | 'rejected';
+  /** M62: how far the result was checked; absent for work that writes no code. */
+  level?: VerificationLevel;
+  /** M62: with level 'needs-review', the notification in the owner's words. */
+  notice?: string;
   /**
-   * With verdict 'rejected' (M59): the server's own test run ended broken —
-   * tests that passed before the team started fail now. Lets the queue say
-   * "테스트가 통과하지 않아요" instead of blaming the tech lead.
+   * With verdict 'rejected' (M59): the server's own check ended broken — tests
+   * (or, M62, a type check) that passed before the team started fail now. Lets
+   * the queue say "테스트가 통과하지 않아요" instead of blaming the tech lead.
    */
   testsFailed?: boolean;
   /**
@@ -207,6 +220,8 @@ export interface RunPipelineResult {
  * context.summaryCapFor.
  */
 const CODE_REPORT_MAX_CHARS = 4000;
+/** Read-only stages whose summary carries a verdict line the server reads (M62). */
+const VERDICT_ARTIFACTS: ReadonlySet<ArtifactType> = new Set<ArtifactType>(['review', 'security-review', 'test-result']);
 
 /**
  * How far past its stated tokenBudget a run may go before that number stops
@@ -289,6 +304,9 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     );
   }
 
+  // M62: whatever an earlier pass verified no longer describes this run.
+  deleteVerification(runId);
+
   emit({
     type: 'run-started',
     runId,
@@ -325,6 +343,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
   // folder is fenced off with the owner's own work, not blamed on an agent.
   const fresh = listArtifactsByRun(runId).length === 0 && run.currentStage == null;
   let baselineTests: TestMeasurement | null = null;
+  let baselineTypes: TestMeasurement | null = null;
   if (fresh) {
     const prep = await prepareFreshRun({ runId, cwd: workspacePath, settings: getWorkspaceSettings(projectPath) });
     if (!prep.ok) return failRun(runId, emit, prep.reason);
@@ -335,6 +354,9 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     if (gateOn) {
       baselineTests = await measureFolderTests(gateCtx);
       if (baselineTests.result.status === 'cancelled') return cancelBetweenStages(runId, emit, '테스트를 돌리는 중에 취소했어요');
+      // M62: and its type check, compared on its own.
+      baselineTypes = await measureFolderTypecheck(gateCtx);
+      if (baselineTypes.result.status === 'cancelled') return cancelBetweenStages(runId, emit, '타입 검사를 돌리는 중에 취소했어요');
     }
   }
 
@@ -360,6 +382,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
   if (fresh) setRunBaseSha(runId, headSha);
   const runBase = resolveRunBase(runId, workspacePath, headSha);
   if (baselineTests) recordTestMeasurement(runId, 'baseline', baselineTests, headSha);
+  if (baselineTypes) recordTestMeasurement(runId, 'baseline', baselineTypes, headSha);
   // The folder's own CLAUDE.md (or AGENTS.md), handed to every stage as
   // reference text — neither engine loads it by itself (see context.ts).
   const repoGuide =
@@ -396,14 +419,25 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
   // (and spends whatever 다시 시도 granted for it); a review answers it.
   const noteProduced = (produces: ArtifactType): void => {
     if (produces === 'review') reworkPendingReview = false;
-    if (produces === 'rework' || produces === 'test-fix') {
-      if (produces === 'rework') reworkPendingReview = true;
+    if (produces === 'rework') reworkPendingReview = true;
+    // A finished pass or look spends whatever a retry granted for it.
+    if (
+      produces === 'rework' ||
+      produces === 'test-fix' ||
+      produces === 'review' ||
+      produces === 'security-review' ||
+      produces === 'test-result'
+    ) {
       useRetryPasses(runId, produces);
     }
+    // M62: the engineer pass a retry opened for what the last verification found.
+    if (produces === 'rework') useRetryPasses(runId, 'fix');
   };
 
   // Mutable: a rejected review appends one fix stage (see maybeScheduleRework).
-  const stages: StageDefinition[] = [...preset.stages];
+  // M62: a retry may add an engineer pass and have the judges look again.
+  const stages: StageDefinition[] = withOwnerRetry(preset.stages, artifactsByType, (kind) => hasRetryPass(runId, kind));
+  const judge = () => judgeRun({ runId, cwd: workspacePath, runBase, stages: preset.stages, gateOn });
 
   // One step past the last stage on purpose: the end of the line is a test
   // gate checkpoint too (a small task is one engineer and nothing after it).
@@ -536,6 +570,11 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
       ({ type, producedBy, payload }) => ({ type, producedBy, payload }),
     );
 
+    // M62: what the whole change did to the tests, libraries and secrets —
+    // checked by code, before the lead is asked (or skipped).
+    const changeReport =
+      stageDef.produces === 'review' ? inspectRunChanges(workspacePath, runBase, gitHeadSha(workspacePath)) : null;
+
     // Quota saver: verification stages (QA, security, tech-lead review) each
     // cost a full agentic session (system prompt + tool schemas + exploration
     // turns) even when the diff they would examine is a handful of lines —
@@ -546,20 +585,32 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     {
       const codePayloads = [...artifactsByType]
         .filter(([type]) => CODE_ARTIFACTS.has(type))
-        .map(([, a]) => a.payload as DiffPayload);
+        .map(([, a]) => a.payload as DiffPayload & { turnLimit?: boolean });
       const gateNow = gateOn ? gateState(runId) : null;
-      const skipSummary = autoSkipSummary({
+      const summaryOf = (type: ArtifactType) =>
+        (artifactsByType.get(type)?.payload as { summary?: string } | undefined)?.summary ?? '';
+      // A judge the owner's retry sent back is never skipped: that look is the point.
+      const skipSummary = rerunGranted(runId, stageDef.produces) ? null : autoSkipSummary({
         produces: stageDef.produces,
         hasCode: codePayloads.length > 0,
         changedLines: countChangedLines(codePayloads.map((p) => p.patch ?? '')),
         gate: gateNow ? { verdict: gateNow.verdict, command: gateNow.latest?.command ?? '' } : null,
-        securityConcern: securityFlagged(
-          (artifactsByType.get('security-review')?.payload as { summary?: string } | undefined)?.summary,
-        ),
+        typecheckBroke: gateOn && typecheckState(runId).verdict === 'regressed',
+        // M62: a rework's re-review is never skipped — it answers a rejection.
+        reReview: stageDef.produces === 'review' && artifactsByType.has('rework'),
+        securityConcern: securityFlagged(artifactsByType.get('security-review')?.payload as SummaryPayload),
+        qaFailed: parseQaVerdict(summaryOf('test-result')) === 'failed',
+        // A secret counts too: with a lead looking, a rework can take it out.
+        integrityConcern:
+          changeReport !== null &&
+          (hasIntegrityConcern(changeReport) || changeReport.findings.some((f) => f.kind === 'secret')),
+        changesUnchecked: changeReport?.checked === false,
+        turnLimit: codePayloads.some((p) => p.turnLimit === true),
       });
       if (skipSummary) {
         const artifactId = randomUUID();
-        const payload = { summary: skipSummary };
+        // Marked as the server's own words: an agent's report can open with "자동 승인" too.
+        const payload = { summary: skipSummary, autoSkipped: true };
         const artifact = insertArtifact({
           id: artifactId,
           runId,
@@ -642,16 +693,30 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
       }
     }
     if (gateOn && (stageDef.produces === 'review' || stageDef.produces === 'test-result')) {
-      const gateText = renderTestGateForReviewer(gateState(runId), artifactsByType.has('test-fix'));
+      const gateText = renderTestGateForReviewer(gateState(runId), artifactsByType.has('test-fix'), typecheckState(runId));
       if (gateText) handoff.push(gateText);
     }
     if (stageDef.produces === 'test-fix') {
-      const failing = gateState(runId).latest;
-      if (failing) handoff.push(renderTestFixPrompt(failing, agentCanRunTestCommand(workspacePath, failing.command)));
+      const fixText = renderGateFixPrompt([gateState(runId), typecheckState(runId)], (command) =>
+        agentCanRunTestCommand(workspacePath, command),
+      );
+      if (fixText) handoff.push(fixText);
     }
-    // M61: a second fix pass the owner's 다시 시도 granted builds on the first.
-    if (stageDef.produces === 'rework' && artifactsByType.has('rework')) {
-      handoff.push(renderPriorRework(artifactsByType.get('rework')?.payload as Partial<DiffPayload> | undefined));
+    if (changeReport) {
+      const findings = renderChangeFindingsForReviewer(changeReport);
+      if (findings) handoff.push(findings);
+      else if (!changeReport.checked) {
+        handoff.push('## 자동 검사를 하지 못했어요\n테스트를 지우거나 약하게 만들지 않았는지, 비밀값이 들어가지 않았는지 직접 확인하세요.');
+      }
+    }
+    if (stageDef.produces === 'rework') {
+      // M62: a retry for what the verification found, not for the lead's complaint.
+      if (hasRetryPass(runId, 'fix')) {
+        handoff.push(renderOwnerFix(judge()?.problems.map((p) => p.reason) ?? []));
+      } else if (artifactsByType.has('rework')) {
+        // M61: a second fix pass the owner's 다시 시도 granted builds on the first.
+        handoff.push(renderPriorRework(artifactsByType.get('rework')?.payload as Partial<DiffPayload> | undefined));
+      }
     }
     // A stage that was cut off before continues from its [wip] commit, and its
     // finished diff starts where the first attempt did — not just the last part.
@@ -946,23 +1011,27 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     // 읽겠습니다…" used to fill the whole summary, so the next stage was told
     // what the engineer *started* doing and never what they did.
     const report = result.report || result.text;
+    // M62: a cut report still says its verdict and any 막힘 line.
+    const cut = (max: number) =>
+      keepVerdictLines(report, truncate(report, max), stageDef.produces === 'security-review');
     const payload: unknown =
       CODE_ARTIFACTS.has(stageDef.produces)
         ? ({
-            summary:
-              (report ? truncate(report, CODE_REPORT_MAX_CHARS) : `파일 ${filesChanged.length}개를 고쳤어요`) +
-              softNote,
+            summary: (report ? cut(CODE_REPORT_MAX_CHARS) : `파일 ${filesChanged.length}개를 고쳤어요`) + softNote,
             baseSha,
             commitSha: afterSha,
             filesChanged,
             patch,
-          } satisfies DiffPayload)
+            ...(softStop ? { turnLimit: true } : {}),
+          } satisfies DiffPayload & { turnLimit?: boolean })
         : {
             // Read-only stages (pm/designer/techlead) can't write files, so
             // their TEXT is the whole deliverable — store it at the per-type
             // cap, not the terse default (see context.summaryCapFor).
             summary:
-              truncate(report, summaryCapFor(stageDef.produces)) +
+              (VERDICT_ARTIFACTS.has(stageDef.produces)
+                ? cut(summaryCapFor(stageDef.produces))
+                : truncate(report, summaryCapFor(stageDef.produces))) +
               (filesChanged.length > 0 ? `\n\n(Workspace files touched: ${filesChanged.join(', ')})` : '') +
               softNote,
             // Which commit this stage left behind, for the stage list (M55-⑦).
@@ -1059,19 +1128,35 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
   // pass already had its turn (see testGateCheckpoint), so this is final: the
   // task is not done, whatever the review said.
   const gateFinal = gateOn ? gateState(runId) : null;
-  const testsFailed = gateFinal?.verdict === 'regressed';
+  const typesFinal = gateOn ? typecheckState(runId) : undefined;
+  const testsFailed = gateFinal?.verdict === 'regressed' || typesFinal?.verdict === 'regressed';
+
+  // M62: may this be called done? Everything the server knows about the result,
+  // written down for the owner (no record for work that writes no code).
+  const judged = judge();
+  if (judged) saveVerification(judged.record, judged.retry);
+  const finalReview =
+    (artifactsByType.get('review')?.payload as { summary?: string } | undefined)?.summary ?? '';
+  const reviewRejected = Boolean(finalReview) && verdictNeedsRework(finalReview);
+  const needsReview = judged ? judged.record.level === 'needs-review' : reviewRejected;
 
   // Publish the result as a branch + PR — never straight to the default
-  // branch, and only when the tech lead actually approved (and, M59, the
-  // tests did not end broken). A failure here must not fail the run: the work
-  // is already committed locally, and pushing is a convenience on top.
-  if (testsFailed) {
-    console.log('[pipeline] 서버가 돌린 테스트가 실패해서 PR을 만들지 않았어요');
+  // branch, only when the tech lead actually approved, and (M62) only when
+  // nothing needs the owner. A failure here must not fail the run: the work is
+  // already committed locally, and pushing is a convenience on top.
+  if (needsReview) {
+    console.log('[pipeline] 확인이 필요한 결과라 PR을 만들지 않았어요');
   } else {
     try {
       await publishIfApproved({ runId, task, workspacePath, artifactsByType });
     } catch (err) {
       console.error(`[pipeline] PR 생성 실패 (작업 결과는 로컬에 그대로 있어요): ${errorMessage(err)}`);
+      // M62: an unattended run has nobody reading the log — say on the task why
+      // its PR is missing. Saved before run-completed, so the page picks it up.
+      if (err instanceof SecretBlockedError && judged) {
+        judged.record.items.push({ key: 'secrets', status: 'warn', text: err.message });
+        saveVerification(judged.record, judged.retry);
+      }
     }
   }
 
@@ -1079,31 +1164,27 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
   emit({ type: 'run-completed', runId, status: 'completed', completedAt: new Date().toISOString() });
 
   // Every stage ran — but "ran" and "passed" are different answers, and the
-  // queue used to give only the first one. The rework pass above gets one
-  // attempt at a 반려/조건부 승인; if the verdict still asks for changes after
-  // it, the work is finished but NOT approved, and saying "다 됐어요" would
-  // hide exactly the tasks that need a human. See RunPipelineResult.verdict.
-  const finalReview =
-    (artifactsByType.get('review')?.payload as { summary?: string } | undefined)?.summary ?? '';
-  const reviewRejected = Boolean(finalReview) && verdictNeedsRework(finalReview);
-  const verdict: RunPipelineResult['verdict'] = reviewRejected || testsFailed ? 'rejected' : 'approved';
-  if (testsFailed && gateFinal) {
-    // Tests first: they are the fact; the review is an opinion about the code.
+  // queue used to give only the first one. See RunPipelineResult.verdict.
+  const verdict: RunPipelineResult['verdict'] = needsReview ? 'rejected' : 'approved';
+  if (needsReview) {
+    // The complaint, not the review (see shared/text.verdictGist).
     updateRunLastPauseReason(
       runId,
-      testGateBlockReason(gateFinal, artifactsByType.has('test-fix')) +
-        (reviewRejected ? ` · 팀장도 수정을 요구했어요 — ${verdictGist(finalReview) || truncate(finalReview, 120)}` : ''),
+      judged?.reason || `팀장이 수정을 요구했어요 — ${verdictGist(finalReview) || truncate(finalReview, 180)}`,
     );
-  } else if (reviewRejected) {
-    // The complaint, not the review: the whole thing used to be pasted in and
-    // the actual problem sat past the cut-off (see shared/text.verdictGist).
-    updateRunLastPauseReason(runId, `팀장이 수정을 요구했어요 — ${verdictGist(finalReview) || truncate(finalReview, 180)}`);
   }
 
   // M56 ⑥: the "after" screenshot (approved or not). Bounded and never fails the run.
   await maybeCaptureRunScreen({ runId, kind: 'after', cwd: workspacePath, settings: getWorkspaceSettings(projectPath) });
 
-  return { runId, status: 'completed', verdict, ...(testsFailed ? { testsFailed: true } : {}) };
+  return {
+    runId,
+    status: 'completed',
+    verdict,
+    ...(testsFailed ? { testsFailed: true } : {}),
+    ...(judged ? { level: judged.record.level } : {}),
+    ...(judged?.notice ? { notice: judged.notice } : {}),
+  };
 }
 
 /**

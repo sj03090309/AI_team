@@ -22,6 +22,7 @@ import type {
   CaptureKind,
   PutWorkspaceSettingsBody,
   RunCapture,
+  RunVerification,
   UsageYieldSettings,
   TestGateRecord,
   WorkspaceSettingsView,
@@ -85,6 +86,19 @@ export async function getRun(id: string): Promise<Run | undefined> {
   if (res.status === 404) return undefined;
   if (!res.ok) throw new Error(`Failed to fetch run "${id}" (HTTP ${res.status})`);
   return (await res.json()) as Run;
+}
+
+/**
+ * GET /api/runs/:runId/verification — what was checked before the task was
+ * called done (M62). null for a run without a record, and on a 404. Any other
+ * failure throws, so a screen that already has the record keeps it.
+ */
+export async function getVerification(runId: string): Promise<RunVerification | null> {
+  const res = await fetch(`${API_BASE}/runs/${encodeURIComponent(runId)}/verification`);
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`Failed to fetch verification for run "${runId}" (HTTP ${res.status})`);
+  const body = (await res.json()) as { verification?: RunVerification | null };
+  return body.verification ?? null;
 }
 
 /** GET /api/runs/:id/artifacts */

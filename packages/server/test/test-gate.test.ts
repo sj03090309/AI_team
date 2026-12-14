@@ -20,6 +20,7 @@ process.env.AITEAM_TEST_PROMPT_LOG = promptLog;
 
 const shared = await import('@aiteam/shared');
 const gate = await import('../src/orchestrator/test-gate.js');
+const { isServerSkipText } = await import('../src/orchestrator/verdicts.js');
 const { createRun, runPipeline } = await import('../src/orchestrator/pipeline.js');
 const { getRun } = await import('../src/db/runs.js');
 const { listArtifactsByRun } = await import('../src/db/artifacts.js');
@@ -134,8 +135,14 @@ test('기준선과 비교: 원래 통과(또는 테스트 없음)였는데 지�
   assert.equal(v(s('failed'), s('timeout')), 'already-broken');
   assert.equal(v(s('failed'), s('error')), 'unknown-baseline');
   assert.equal(v(s('failed')), 'unknown-baseline');
-  assert.equal(v(s('error'), s('passed')), 'not-run');
-  assert.equal(v(s('none'), s('passed')), 'none');
+  // M62: 통과하던 테스트가 사라지거나 못 돌게 되면 "테스트 없음"이 아니라 깨뜨린 것.
+  assert.equal(v(s('error'), s('passed')), 'regressed');
+  assert.equal(v(s('none'), s('passed')), 'regressed');
+  assert.equal(v(s('error'), s('failed')), 'not-run');
+  assert.equal(v(s('error')), 'not-run');
+  assert.equal(v(s('none'), s('failed')), 'none');
+  assert.equal(v(s('none'), s('none')), 'none');
+  assert.equal(v(s('cancelled'), s('passed')), 'not-run');
 });
 
 test('테스트 환경: 서버의 열쇠와 DB 경로는 빼고, CI 모드에 색은 끈다', () => {
@@ -239,10 +246,19 @@ test('작은 변경 자동 승인: 서버 테스트 통과면 팀장은 40줄까
 });
 
 test('보안 지적 알아보기, 바뀐 줄 세기', () => {
-  assert.equal(gate.securityFlagged('보완 필요\n위협 모델: …'), true);
-  assert.equal(gate.securityFlagged('치명적 결함 — 토큰이 로그에 남아요'), true);
-  assert.equal(gate.securityFlagged('보안 이상 없음'), false);
-  assert.equal(gate.securityFlagged('자동 승인: 변경이 3줄로 작아 보안 점검 세션을 생략했어요'), false);
+  const flagged = (summary: string) => gate.securityFlagged({ summary });
+  assert.equal(flagged('보완 필요\n위협 모델: …'), true);
+  assert.equal(flagged('치명적 결함 — 토큰이 로그에 남아요'), true);
+  assert.equal(flagged('보안 이상 없음'), false);
+  assert.equal(flagged('**보안 이상 없음** (치명·중요 지적 없음)'), false);
+  // "자동"으로 시작해도 보고는 보고다. 400자 뒤의 요약도 읽는다.
+  assert.equal(flagged('자동 로그인 점검을 했어요\n치명적 결함 — 비밀번호 없이 들어가져요'), true);
+  assert.equal(flagged(`${'살펴본 것을 적어요. '.repeat(60)}\n보완 필요`), true);
+  // 세 라벨을 하나도 안 썼으면 앞부분의 심각도 표시를 본다.
+  assert.equal(flagged('1. auth.js:3 — 토큰이 로그에 남아요 — 치명'), true);
+  assert.equal(flagged('살펴봤어요'), false);
+  assert.equal(flagged('자동 승인: 변경이 3줄로 작아 보안 점검 세션을 생략했어요 (토큰 절약). git 커밋에서 직접 확인 가능.'), false);
+  assert.equal(gate.securityFlagged({ summary: '치명적 결함', autoSkipped: true }), false, '생략은 표시로 안다');
   assert.equal(gate.securityFlagged(undefined), false);
   const patch = 'diff --git a/x b/x\n--- a/x\n+++ b/x\n@@\n-old\n+new\n+more\n context';
   assert.equal(gate.countChangedLines([patch, '+one']), 4);
@@ -304,19 +320,121 @@ test('고치는 엔지니어와 검토자에게 가는 글: 명령, 기준선, �
   assert.ok(/지우거나, 건너뛰게\(skip\)/.test(fix));
   assert.ok(gate.renderTestFixPrompt(rec(), false).includes('직접 돌릴 수 없는'));
 
+  assert.match(fix, /고칠 수 없거나 테스트가 틀렸으면 `막힘: 이유` 한 줄/);
+
   const state = (latest: TestGateRecord, baseline?: TestGateRecord) => ({
     latest,
     baseline,
     verdict: shared.testGateVerdict(latest, baseline),
     checks: 1,
+    flaky: false,
+    brokeBefore: true,
   });
   const base = rec({ kind: 'baseline', status: 'passed', exitCode: 0 });
   assert.match(gate.renderTestGateForReviewer(state(rec({ status: 'passed', exitCode: 0 }), base), true), /통과.*고친 뒤 통과/);
   assert.match(gate.renderTestGateForReviewer(state(rec(), base), false), /이번 변경이 테스트를 깨뜨렸어요.*승인하지 마세요/s);
   assert.match(gate.renderTestGateForReviewer(state(rec(), rec({ kind: 'baseline' })), false), /원래부터 깨져 있던/);
   assert.match(gate.renderTestGateForReviewer(state(rec({ status: 'none', command: '' })), false), /찾지 못해/);
-  assert.equal(gate.renderTestGateForReviewer({ verdict: null, checks: 0 }, false), '');
+  assert.equal(gate.renderTestGateForReviewer({ verdict: null, checks: 0, flaky: false, brokeBefore: false }, false), '');
   assert.match(gate.testGateBlockReason(state(rec(), base), true), /테스트가 통과하지 않아요 \(`pnpm test`, 종료 코드 1\).*한 번 고치게 했지만/);
+
+  // M62: 사라진 테스트 — 작업 전 명령을 알려 주고, 사용자에게는 "실행되지 않아요".
+  const gone = rec({ status: 'none', command: '', source: null, exitCode: null, outputTail: '' });
+  const goneFix = gate.renderTestFixPrompt(gone, true, base);
+  assert.ok(goneFix.includes('`pnpm test`') && goneFix.includes('실행되지 않아요'), goneFix);
+  assert.ok(!goneFix.includes('``'), '빈 명령이 새어 나가지 않는다');
+  assert.match(gate.renderTestGateForReviewer(state(gone, base), false), /`pnpm test` → 이제 실행되지 않아요.*승인하지 마세요/s);
+  assert.match(gate.testGateBlockReason(state(gone, base), false), /^작업 전에 통과하던 테스트가 이제 실행되지 않아요 \(작업 전 명령 `pnpm test`\)/);
+
+  // M62: 타입 검사는 따로 — 테스트가 통과해도 타입 검사 회귀가 보인다.
+  const types = (over: Partial<TestGateRecord>) => rec({ subject: 'typecheck', command: 'pnpm run typecheck', ...over });
+  const typeBase = types({ kind: 'baseline', status: 'passed', exitCode: 0 });
+  const typeBroken = state(types({ status: 'failed', exitCode: 2, outputTail: 'TS2322' }), typeBase);
+  const passing = state(rec({ status: 'passed', exitCode: 0 }), base);
+  const review = gate.renderTestGateForReviewer(passing, false, typeBroken);
+  assert.match(review, /`pnpm test` → 통과/);
+  assert.match(review, /타입 검사 `pnpm run typecheck` → 실패 \(종료 코드 2.*승인하지 마세요.*TS2322/s);
+  const reason = gate.testGateBlockReason(passing, false, typeBroken);
+  assert.match(reason, /^서버가 돌린 타입 검사가 통과하지 않아요 \(`pnpm run typecheck`, 종료 코드 2\)/);
+  assert.ok(!reason.includes('테스트가'), reason);
+  const typeFix = gate.renderGateFixPrompt([passing, typeBroken], () => true);
+  assert.ok(typeFix.startsWith(gate.TYPECHECK_FIX_HEADING), typeFix);
+  assert.ok(!typeFix.includes(gate.TEST_FIX_HEADING));
+  assert.match(typeFix, /`막힘: 이유`/);
+  const both = gate.renderGateFixPrompt([state(rec(), base), typeBroken], () => true);
+  assert.ok(both.includes(gate.TEST_FIX_HEADING) && both.includes(gate.TYPECHECK_FIX_HEADING));
+  assert.equal(gate.renderGateFixPrompt([passing], () => true), '');
+});
+
+test('M62 리뷰 자동 생략: 테스트가 증명하지 못하거나, 재검토·QA 실패·꼼수 의심이면 팀장은 3줄이어도 본다', () => {
+  type Input = import('../src/orchestrator/test-gate.js').AutoSkipInput;
+  const input = (over: Partial<Input>): Input => ({
+    produces: 'review',
+    hasCode: true,
+    changedLines: 3,
+    gate: { verdict: 'passed', command: 'pnpm test' },
+    securityConcern: false,
+    ...over,
+  });
+  assert.ok(gate.autoSkipSummary(input({})));
+  for (const verdict of ['regressed', 'already-broken', 'unknown-baseline', 'not-run'] as const) {
+    assert.equal(gate.autoSkipSummary(input({ gate: { verdict, command: 'x' } })), null, verdict);
+  }
+  for (const over of [{ typecheckBroke: true }, { reReview: true }, { qaFailed: true }, { integrityConcern: true }]) {
+    assert.equal(gate.autoSkipSummary(input(over)), null, JSON.stringify(over));
+  }
+  assert.ok(gate.autoSkipSummary(input({ gate: { verdict: 'none', command: '' } })), '테스트가 없는 폴더의 작은 변경은 그대로 생략');
+  assert.equal(gate.autoSkipSummary(input({ produces: 'test-result', typecheckBroke: true })), null, '타입 검사가 깨지면 QA도 본다');
+  assert.ok(gate.autoSkipSummary(input({ produces: 'test-result', gate: { verdict: 'already-broken', command: 'x' } })));
+});
+
+test('M62 리뷰 자동 생략: 턴 제한에 끊겼거나 변경 검사를 못 했으면 팀장이 본다', () => {
+  type Input = import('../src/orchestrator/test-gate.js').AutoSkipInput;
+  const input = (over: Partial<Input>): Input => ({
+    produces: 'review',
+    hasCode: true,
+    changedLines: 3,
+    gate: null,
+    securityConcern: false,
+    ...over,
+  });
+  assert.ok(gate.autoSkipSummary(input({ turnLimit: false, changesUnchecked: false })));
+  assert.equal(gate.autoSkipSummary(input({ turnLimit: true })), null);
+  assert.equal(gate.autoSkipSummary(input({ changesUnchecked: true })), null);
+  assert.equal(gate.autoSkipSummary(input({ turnLimit: true, gate: { verdict: 'passed', command: 'x' } })), null);
+});
+
+test('M62 서버의 생략 문구는 모두 서버의 것으로 알아본다', () => {
+  const base = { hasCode: true, securityConcern: false, gate: null };
+  const summaries = [
+    gate.autoSkipSummary({ ...base, produces: 'review', changedLines: 3 }),
+    gate.autoSkipSummary({ ...base, produces: 'security-review', changedLines: 3 }),
+    gate.autoSkipSummary({ ...base, produces: 'test-result', changedLines: 3 }),
+    gate.autoSkipSummary({ ...base, produces: 'security-review', changedLines: 0 }),
+    gate.autoSkipSummary({ ...base, produces: 'review', changedLines: 30, gate: { verdict: 'passed', command: 'npm test -- `x`' } }),
+  ];
+  for (const summary of summaries) {
+    assert.ok(summary);
+    assert.equal(isServerSkipText(summary), true, summary);
+  }
+});
+
+test('M62 의존성이 있는데 설치가 안 된 폴더를 알아본다', () => {
+  const folder = (files: Record<string, string>) => {
+    const dir = tmpFolder();
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
+    return dir;
+  };
+  const deps = JSON.stringify({ devDependencies: { vitest: '^1' } });
+  assert.equal(gate.dependenciesNotInstalled(folder({ 'package.json': deps })), true);
+  assert.equal(gate.dependenciesNotInstalled(folder({ 'package.json': deps, '.pnp.cjs': '' })), false);
+  const installed = folder({ 'package.json': deps });
+  mkdirSync(join(installed, 'node_modules'));
+  assert.equal(gate.dependenciesNotInstalled(installed), false);
+  for (const text of ['{"scripts":{"test":"node --test"}}', '{"dependencies":{}}', 'null', '{ broken']) {
+    assert.equal(gate.dependenciesNotInstalled(folder({ 'package.json': text })), false, text);
+  }
+  assert.equal(gate.dependenciesNotInstalled(folder({})), false);
 });
 
 // --- routes -------------------------------------------------------------------------
@@ -370,11 +488,13 @@ test('작은 작업(엔지니어 혼자)도 서버가 테스트를 돌린다 —
   assert.equal(result.testsFailed, true);
   assert.deepEqual(
     records.map((r) => `${r.kind}:${r.status}`),
-    ['baseline:passed', 'check:failed', 'check:failed'],
-    '기준선 → 확인 → 고친 뒤 다시 확인',
+    ['baseline:passed', 'check:failed', 'check:failed', 'check:failed', 'check:failed'],
+    '기준선 → 확인(흔들린 건지 한 번 더) → 고친 뒤 다시 확인(한 번 더)',
   );
+  assert.equal(gate.gateState(run.id).flaky, false);
   assert.ok(records.every((r) => r.command.startsWith('test ! -f backend.txt') && r.source === 'settings'));
   assert.ok(records[1].outputTail.includes('GATE-FAIL-OUT'));
+  assert.equal(records[1].headSha, records[2].headSha);
   assert.equal(artifacts.filter((a) => a.type === 'test-fix').length, 1, '고칠 기회는 딱 한 번');
 
   const backendPrompts = promptsOf('backend');
@@ -398,7 +518,7 @@ test('고친 뒤 통과하면 평소처럼 완료', async () => {
   assert.equal(result.status, 'completed');
   assert.equal(result.verdict, 'approved');
   assert.equal(result.testsFailed, undefined);
-  assert.deepEqual(records.map((r) => `${r.kind}:${r.status}`), ['baseline:passed', 'check:failed', 'check:passed']);
+  assert.deepEqual(records.map((r) => `${r.kind}:${r.status}`), ['baseline:passed', 'check:failed', 'check:failed', 'check:passed']);
   const fix = artifacts.find((a) => a.type === 'test-fix');
   assert.ok(fix, '고친 기록이 남는다');
   assert.ok(((fix!.payload as DiffPayload).filesChanged ?? []).includes('backend.txt'));
@@ -447,6 +567,7 @@ test('서버 테스트가 통과했고 40줄 이하면 팀장 리뷰를 건너�
     const passing = await runWith('true', withLead);
     const review = passing.artifacts.find((a) => a.type === 'review');
     assert.match((review?.payload as { summary: string }).summary, /^자동 승인: 서버가 돌린 테스트\(`true`\)가 통과했고 변경이 40줄로 작아/);
+    assert.equal((review?.payload as { autoSkipped?: boolean }).autoSkipped, true, '서버의 문구라고 표시해 둔다');
     assert.equal(promptsOf('techlead').length, 0, '팀장 세션은 열리지 않았다');
     assert.equal(passing.result.verdict, 'approved');
 
@@ -456,6 +577,168 @@ test('서버 테스트가 통과했고 40줄 이하면 팀장 리뷰를 건너�
   } finally {
     delete process.env.AITEAM_TEST_BIG_DIFF;
   }
+});
+
+// --- M62: 흔들리는 테스트, 사라진 테스트, 타입 검사 --------------------------------------
+
+test('작업 전에 통과하던 테스트가 한 번만 실패하면 수정 담당을 부르지 않는다 — 흔들린 테스트로 남긴다', async () => {
+  const counter = join(dir, 'flaky-count');
+  // 두 번째 실행만 실패한다.
+  const { run, result, records, artifacts } = await runWith(
+    `n=$(cat "${counter}" 2>/dev/null || echo 0); echo $((n+1)) > "${counter}"; [ "$n" != 1 ]`,
+  );
+  assert.deepEqual(records.map((r) => `${r.kind}:${r.status}`), ['baseline:passed', 'check:failed', 'check:passed']);
+  assert.ok(!artifacts.some((a) => a.type === 'test-fix'), '수정 세션을 쓰지 않는다');
+  assert.equal(promptsOf('backend').length, 1);
+  assert.equal(result.verdict, 'approved');
+  const state = gate.gateState(run.id);
+  assert.equal(state.flaky, true);
+  assert.equal(state.verdict, 'passed');
+  assert.equal(state.brokeBefore, false);
+  assert.match(gate.renderTestGateForReviewer(state, false), /흔들리는 테스트/);
+});
+
+test('작업 뒤 테스트가 127로 못 돌면 실패다 — 작업 전 명령을 알려 고치게 하고, 그대로면 봐주세요', async () => {
+  const { run, result, artifacts } = await runWith('test ! -f backend.txt || exit 127');
+  assert.equal(result.verdict, 'rejected');
+  assert.equal(result.testsFailed, true);
+  assert.equal(artifacts.filter((a) => a.type === 'test-fix').length, 1);
+  assert.match(promptsOf('backend')[1], /작업 전에는 서버가 `test ! -f backend\.txt \|\| exit 127`를 돌려 통과했는데/);
+  assert.match(getRun(run.id)!.lastPauseReason ?? '', /작업 전에 통과하던 테스트가 이제 실행되지 않아요/);
+});
+
+/** A checkpoint over a real folder with a scripted shell: what the gate decides after the files changed. */
+async function checkpointAfter(
+  files: Record<string, string>,
+  change: (ws: string) => void,
+  runId: string,
+) {
+  const ws = initWorkspace(files);
+  const deps = { runShell: async () => ({ code: 0, timedOut: false, output: '' }) } as unknown as ProcDeps;
+  const ctx = { runId, cwd: ws, savedCommand: () => '', deps };
+  gate.recordTestMeasurement(runId, 'baseline', await gate.measureFolderTests(ctx), 'before');
+  gate.recordTestMeasurement(runId, 'baseline', await gate.measureFolderTypecheck(ctx), 'before');
+  change(ws);
+  const step = await gate.testGateCheckpoint({
+    ctx,
+    headSha: 'after',
+    stages: smallTask.stages,
+    upTo: 1,
+    artifacts: new Map(),
+  });
+  return { step, tests: gate.gateState(runId), types: gate.typecheckState(runId) };
+}
+
+const pkg = (scripts: Record<string, string>) => JSON.stringify({ scripts });
+
+test('test 스크립트를 지우거나 echo ok로 바꾸면 "테스트 없음"이 아니라 깨뜨린 것 (pytest가 대신 돌지도 않는다)', async () => {
+  const before = { 'package.json': pkg({ test: 'vitest run' }) };
+  for (const [i, after] of [pkg({}), pkg({ test: 'echo ok' }), '{ not json'].entries()) {
+    const { step, tests } = await checkpointAfter(before, (ws) => writeFileSync(join(ws, 'package.json'), after), `gone-${i}`);
+    assert.equal(tests.latest?.status, 'none', after);
+    assert.equal(tests.verdict, 'regressed', after);
+    assert.equal(step.kind, 'fix', after);
+  }
+  const mixed = await checkpointAfter(
+    { ...before, 'pytest.ini': '[pytest]\n' },
+    (ws) => writeFileSync(join(ws, 'package.json'), pkg({})),
+    'gone-mixed',
+  );
+  assert.equal(mixed.tests.verdict, 'regressed');
+});
+
+test('typecheck 스크립트가 있던 폴더에서 지우면 타입 검사 회귀, 처음부터 없던 폴더는 기록도 없다', async () => {
+  const removed = await checkpointAfter(
+    { 'package.json': pkg({ test: 'vitest run', typecheck: 'tsc --noEmit' }) },
+    (ws) => writeFileSync(join(ws, 'package.json'), pkg({ test: 'vitest run' })),
+    'types-gone',
+  );
+  assert.equal(removed.tests.verdict, 'passed');
+  assert.equal(removed.types.verdict, 'regressed');
+  assert.equal(removed.step.kind, 'fix');
+
+  const never = await checkpointAfter(
+    { 'package.json': pkg({ test: 'vitest run' }) },
+    (ws) => writeFileSync(join(ws, 'package.json'), pkg({ test: 'vitest run', typecheck: 'tsc --noEmit' })),
+    'types-never',
+  );
+  assert.equal(never.types.verdict, null);
+  assert.equal(never.types.baseline, undefined);
+  assert.equal(never.step.kind, 'continue');
+});
+
+/** Like runWith, in a folder whose package.json has a `typecheck` script (run for real through npm). */
+async function runTyped(typecheck: string, testCommand: string, preset: MissionPreset = smallTask) {
+  const ws = initWorkspace({ 'package.json': pkg({ typecheck }) });
+  saveWorkspaceSettings(ws, { ...EMPTY_WORKSPACE_SETTINGS, testCommand });
+  writeFileSync(promptLog, '');
+  const run = createRun({ task: '타입 관문', preset, tokenBudget: 200_000 });
+  const result = await runPipeline({ runId: run.id, task: '타입 관문', preset, workspacePath: ws });
+  const records = listTestGateRuns(run.id);
+  const of = (subject: 'test' | 'typecheck') =>
+    records.filter((r) => r.subject === subject).map((r) => `${r.kind}:${r.status}`);
+  return { run, result, records, of, artifacts: listArtifactsByRun(run.id) };
+}
+
+test('타입 검사를 깨뜨리면 테스트가 통과해도 수정 1회, 그대로면 팀장이 보고 "완료"가 아니다', async () => {
+  const { run, result, of, artifacts } = await runTyped('test ! -f backend.txt', 'true', withLead);
+  assert.deepEqual(of('typecheck').slice(0, 2), ['baseline:passed', 'check:failed']);
+  assert.ok(of('test').every((r) => r.endsWith(':passed')), String(of('test')));
+  assert.equal(artifacts.filter((a) => a.type === 'test-fix').length, 1);
+  const fixPrompt = promptsOf('backend')[1];
+  assert.ok(fixPrompt.includes(gate.TYPECHECK_FIX_HEADING) && !fixPrompt.includes(gate.TEST_FIX_HEADING));
+  assert.equal(promptsOf('techlead').length, 1, '작은 변경이어도 타입 검사 회귀면 팀장이 본다');
+  assert.match(promptsOf('techlead')[0], /타입 검사 `npm run typecheck` → 실패/);
+  assert.equal(result.verdict, 'rejected');
+  assert.equal(result.testsFailed, true);
+  assert.match(getRun(run.id)!.lastPauseReason ?? '', /타입 검사가 통과하지 않아요 \(`npm run typecheck`/);
+});
+
+test('원래 깨진 타입 검사는 테스트 회귀를 가리지 않는다', async () => {
+  const { run, result, of } = await runTyped('false', 'test ! -f backend.txt');
+  assert.deepEqual(of('typecheck').slice(0, 2), ['baseline:failed', 'check:failed']);
+  assert.equal(gate.typecheckState(run.id).verdict, 'already-broken');
+  assert.equal(gate.gateState(run.id).verdict, 'regressed');
+  assert.equal(result.testsFailed, true);
+  assert.ok(!(getRun(run.id)!.lastPauseReason ?? '').includes('타입 검사'));
+});
+
+test('타입 검사도 고친 뒤 통과하면 완료, AITEAM_TEST_GATE=0이면 타입 검사도 안 돈다', async () => {
+  const fixed = await runTyped(`test ! -f backend.txt || grep -q 'TYPECHECK_FIX_DON[E]' "${promptLog}" || { echo TYPECHECK_FIX_DON""E; exit 1; }`, '');
+  assert.deepEqual(fixed.of('typecheck'), ['baseline:passed', 'check:failed', 'check:passed']);
+  assert.equal(fixed.result.verdict, 'approved');
+
+  process.env.AITEAM_TEST_GATE = '0';
+  try {
+    const off = await runTyped('false', 'false');
+    assert.deepEqual(off.records, []);
+  } finally {
+    delete process.env.AITEAM_TEST_GATE;
+  }
+});
+
+test('원래부터 깨진 테스트면 작은 변경이라도 팀장이 본다', async () => {
+  const { result } = await runWith('exit 1', withLead);
+  assert.equal(promptsOf('techlead').length, 1);
+  assert.equal(result.verdict, 'approved');
+});
+
+test('재작업 뒤 재검토는 작은 변경이어도 생략하지 않는다', async () => {
+  const { insertArtifact } = await import('../src/db/artifacts.js');
+  const ws = initWorkspace();
+  saveWorkspaceSettings(ws, { ...EMPTY_WORKSPACE_SETTINGS, testCommand: 'true' });
+  writeFileSync(promptLog, '');
+  const run = createRun({ task: '재검토', preset: withLead, tokenBudget: 200_000 });
+  const code = { summary: '구현', filesChanged: ['a.ts'], patch: '+one' };
+  for (const [type, payload] of [
+    ['diff', code],
+    ['review', { summary: '조건부 승인 — 고쳐 주세요' }],
+    ['rework', code],
+  ] as const) {
+    insertArtifact({ id: `${run.id}-${type}`, runId: run.id, type, producedBy: 'backend', parentIds: [], payload });
+  }
+  await runPipeline({ runId: run.id, task: '재검토', preset: withLead, workspacePath: ws });
+  assert.equal(promptsOf('techlead').length, 1, '2줄짜리 재작업도 팀장이 다시 본다');
 });
 
 test('테스트를 돌리는 중에 취소하면 그 자리에서 멈춘다', async () => {

@@ -289,6 +289,7 @@ CREATE TABLE IF NOT EXISTS usage_yield_settings (
 -- 손대기 전) | 'check'(코드 단계가 끝난 뒤). status = passed | failed | timeout |
 -- error(돌릴 수 없음) | none(테스트 명령 없음). source = settings | package.json |
 -- pytest. 출력은 끝부분 몇천 자만 둔다. head_sha = 테스트가 돈 커밋.
+-- M62: subject = 'test' | 'typecheck'(폴더의 typecheck 스크립트). 둘은 따로 비교한다.
 CREATE TABLE IF NOT EXISTS test_gate_runs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   run_id TEXT NOT NULL,
@@ -300,7 +301,8 @@ CREATE TABLE IF NOT EXISTS test_gate_runs (
   duration_ms INTEGER NOT NULL,
   output_tail TEXT NOT NULL,
   head_sha TEXT NOT NULL,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  subject TEXT NOT NULL DEFAULT 'test'
 );
 
 CREATE INDEX IF NOT EXISTS idx_test_gate_runs_run ON test_gate_runs(run_id, id);
@@ -394,7 +396,7 @@ CREATE TABLE IF NOT EXISTS study_usage (
 -- 1회로 묶인 재작업(rework)·테스트 고치기(test-fix)를 한 번 더 허락한다. 예전에는 이전
 -- 재작업 결과물을 지워서 상한을 풀었다 — 그러면 그 재작업을 처음부터 다시 했고, 화면의
 -- 바뀐 코드에서도 사라졌다. 이제 결과물은 그대로 두고 여기에 "한 번 더"를 적는다.
--- produces = 'rework' | 'test-fix'. used_at = 그 기회로 돈 단계가 끝난 시각(끝나기 전에
+-- produces = 'rework' | 'test-fix' | (M62) 'fix' | 'review' | 'security-review' | 'test-result'. used_at = 그 기회로 돈 단계가 끝난 시각(끝나기 전에
 -- 멈추면 열린 채로 남아 다음 재개가 이어서 쓴다). 되돌리기는 열린 것을 닫는다.
 -- 새 표라 CREATE TABLE IF NOT EXISTS만으로 기존 DB에도 생긴다.
 CREATE TABLE IF NOT EXISTS run_retry_passes (
@@ -406,3 +408,13 @@ CREATE TABLE IF NOT EXISTS run_retry_passes (
 );
 
 CREATE INDEX IF NOT EXISTS idx_run_retry_passes_run ON run_retry_passes(run_id, produces);
+
+-- M62 검증 기록: 실행이 끝날 때 "무엇을 확인하고 끝냈는지"(shared/src/verification.ts)를 실행마다
+-- 한 줄. json = RunVerification, retry_json = '다시 시도'가 다시 돌려야 하는 단계 종류(RetryPassKind).
+-- 다시 돌기 시작하거나 되돌리면 지운다. 새 표라 CREATE TABLE IF NOT EXISTS만으로 기존 DB에도 생긴다.
+CREATE TABLE IF NOT EXISTS run_verifications (
+  run_id TEXT PRIMARY KEY,
+  json TEXT NOT NULL,
+  retry_json TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);

@@ -27,7 +27,7 @@ export const ACTION_COPY: Record<TaskAction, ActionCopy> = {
   accept: {
     label: '받아들이기',
     busyLabel: '처리하는 중…',
-    hint: '팀장의 지적을 확인했고, 이대로 끝난 걸로 할게요.',
+    hint: '남은 문제를 확인했고, 이대로 끝난 걸로 할게요.',
   },
   merge: {
     label: '이대로 반영하기',

@@ -101,6 +101,23 @@ const FROM_SCRATCH_HINT = /처음부터|새로 만들|구축|from scratch|build 
 /** Unmistakably tiny edits — never worth a four-person pipeline. */
 const SMALL_HINT =
   /오타|typo|색만|이름만|문구|텍스트만|주석|한 줄|살짝|간단히|바꿔만|rename|tweak|small fix/i;
+/**
+ * A request that also adds behaviour is not a tiny edit, whatever wording it
+ * uses (M62): "버튼 문구를 바꾸고 저장 기능을 넣어줘" was sized on "문구" alone
+ * and went out with nobody reviewing it. Only an adding verb right after a
+ * thing that does something counts — "주석 추가", "문구를 넣어" stay tiny.
+ * Any "…창" (검색창, 댓글창, 입력창) is such a thing.
+ */
+const FEATURE_ADD = new RegExp(
+  [
+    String.raw`(?:기능|페이지|화면|버튼|탭|모달|팝업|폼|창|입력\s?칸|모드|필터|검색|정렬|저장|삭제|업로드|다운로드|로그인|회원가입|알림|연동|API|엔드포인트)(?:을|를|도|이|가)?\s*(?:(?:하나|한\s?개|새로|더|간단히|살짝|같이|함께)\s*)*(?:넣|추가|만들|만드|구현|붙여|붙이|달아)(?!\S{0,3}?\s*(?:지\s*[마말]|하지\s*[마말]|없이|말고))`,
+    String.raw`(?:저장|삭제|검색|정렬|업로드|다운로드|공유|복사|편집|등록|전송|로그인|결제)(?:(?:할|될)\s*수\s*있(?:게|도록)|되게|되도록)`,
+    String.raw`\b(?:add|implement)\s+(?:(?:a|an|the|new)\s+)?(?:[\w-]+\s+)?(?:feature|button|page|screen|endpoint|form|modal|functionality)\b`,
+  ].join('|'),
+  'i',
+);
+/** A short quoted label ("'저장 기능 추가'로 문구를 바꿔줘") is wording, not the request. */
+const QUOTED_LABEL = /["'“‘「][^"'“”‘’「」\n]{1,40}["'”’」]/g;
 
 /** Classifies what kind of work the prompt describes. */
 export function classifyKind(prompt: string): TaskKind {
@@ -186,7 +203,9 @@ type SizeWhy =
 function sizeOf(prompt: string): { size: TaskSize; why: SizeWhy } {
   // Keyword checks read the request with file/function names taken out (M59).
   const plain = stripCodeRefs(prompt);
-  if (SMALL_HINT.test(plain) && prompt.length < 160) return { size: 'small', why: { kind: 'tiny' } };
+  const tinyWording = SMALL_HINT.test(plain);
+  const addsFeature = FEATURE_ADD.test(plain.replace(QUOTED_LABEL, ' '));
+  if (tinyWording && !addsFeature && prompt.length < 160) return { size: 'small', why: { kind: 'tiny' } };
   const signals = largeSignals(prompt, plain);
   if (signals.length >= LARGE_SIGNALS_NEEDED) return { size: 'large', why: { kind: 'large', signals } };
   const [signal] = signals;
@@ -201,7 +220,8 @@ function sizeOf(prompt: string): { size: TaskSize; why: SizeWhy } {
   // engineer goes straight there, however long the description (M59).
   if (prompt.length <= 600 && isPinpointRequest(prompt)) return { size: 'small', why: { kind: 'pinpoint' } };
   if (signal) return { size: 'medium', why: { kind: 'one-signal', signal } };
-  if (prompt.length < 120) return { size: 'small', why: { kind: 'short' } };
+  // A small-sounding edit that also adds a feature is planned and reviewed (M62).
+  if (prompt.length < 120 && !(tinyWording && addsFeature)) return { size: 'small', why: { kind: 'short' } };
   return { size: 'medium', why: { kind: 'medium' } };
 }
 
@@ -327,11 +347,14 @@ export function composePipeline(
   const stages: StageDefinition[] = [];
   /** Adds the security stage (if earned) and hands its findings to the lead. */
   const reviewChain = (code: StageDefinition['consumes'], leadExtra: StageDefinition['consumes']) => {
+    // With a planner in the team, the lead checks the work against its
+    // acceptance criteria, not against the one-line request (M62).
+    const spec: StageDefinition['consumes'] = stages.some((s) => s.produces === 'plan') ? ['plan'] : [];
     if (withSecurity) {
       stages.push(security(code));
-      stages.push(techlead([...code, ...leadExtra, 'security-review']));
+      stages.push(techlead([...spec, ...code, ...leadExtra, 'security-review']));
     } else {
-      stages.push(techlead([...code, ...leadExtra]));
+      stages.push(techlead([...spec, ...code, ...leadExtra]));
     }
   };
 

@@ -10,6 +10,7 @@ import {
   getRun,
   getStages,
   getTasks,
+  getVerification,
   type AskTurn,
   type AssistantAction,
   type PresetSummary,
@@ -517,8 +518,10 @@ function narrate(e: WsEvent): { icon: string; text: string } | null {
     case 'artifact-created':
       return null;
     case 'run-completed':
+      // The team stopped working; whether that is "done" is the task's answer
+      // (task-completed below) — a 봐주세요 run ends here too.
       return e.status === 'completed'
-        ? { icon: '🎉', text: '일을 다 끝냈어요!' }
+        ? { icon: '🏁', text: '팀이 작업을 마쳤어요' }
         : { icon: '❌', text: '일이 중간에 잘못됐어요' };
     case 'quota-exhausted':
       return { icon: '🔴', text: '오늘 쓸 수 있는 양을 다 썼어요 — 잠깐 쉬어요' };
@@ -535,10 +538,25 @@ function narrate(e: WsEvent): { icon: string; text: string } | null {
     case 'task-queued':
       return { icon: '➕', text: '새 일이 목록에 들어왔어요' };
     case 'task-completed':
-      return e.status === 'completed' ? { icon: '🏁', text: '맡긴 일 하나를 끝냈어요' } : null;
+      if (e.status === 'completed') return { icon: '🎉', text: '일을 다 끝냈어요!' };
+      return e.status === 'needs-review' ? { icon: '👀', text: '다 만들었는데 확인할 게 남았어요' } : null;
     default:
       return null;
   }
+}
+
+/** The "다 끝냈어요" notice says how far that was checked (M62) — the event itself does not. */
+async function notifyDone(title: string, runId: string | null): Promise<void> {
+  let unproven = false;
+  if (runId) {
+    try {
+      unproven = (await getVerification(runId))?.level === 'unverified';
+    } catch (err) {
+      // The notice matters more than the note on it.
+      console.warn('[aiteam] 검증 기록을 읽지 못했어요', err);
+    }
+  }
+  notify(title, unproven ? '일을 다 끝냈어요 (테스트로는 확인 못 했어요)' : '일을 다 끝냈어요');
 }
 
 // Only the latest requested record may take over the detail view.
@@ -757,7 +775,11 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
     } else if (run.status === 'running' && run.currentStage) {
       seed.push(entry('▶️', `${subject(run.currentStage)} 일하는 중이에요`));
     } else if (run.status === 'completed') {
-      seed.push(entry('🎉', '지난 일을 끝냈어요'));
+      seed.push(
+        active?.runId === run.id && active.status === 'needs-review'
+          ? entry('👀', '지난 일은 확인할 게 남았어요')
+          : entry('🎉', '지난 일을 끝냈어요'),
+      );
     }
     if (initialViewRequest !== runViewRequest) return;
     set({
@@ -801,7 +823,7 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
     if (event.type === 'task-completed') {
       const task = get().tasks.find((t) => t.id === event.taskId);
       const title = task?.title || task?.prompt.slice(0, 30) || '나의 AI 개발팀';
-      if (event.status === 'completed') notify(title, '일을 다 끝냈어요');
+      if (event.status === 'completed') void notifyDone(title, event.runId);
       else if (event.status === 'failed') notify(title, '일이 실패했어요 — 확인해 주세요');
       // 'cancelled' isn't notified — the owner just clicked cancel themselves.
 
@@ -820,7 +842,7 @@ export const useRunStore = create<RunStoreState>((set, get) => ({
           text:
             event.status === 'failed'
               ? `「${shortTask(title)}」가 멈췄어요. 왜 그런지 물어보시면 기록을 보고 알려드릴게요.`
-              : `「${shortTask(title)}」는 다 만들었는데 확인할 게 남았어요 (팀장 수정 요구나 테스트 실패). 무엇이 걸렸는지 물어보세요.`,
+              : `「${shortTask(title)}」는 다 만들었는데 확인할 게 남았어요. 무엇이 걸렸는지 물어보세요.`,
         });
       }
     } else if (event.type === 'auth-error') {

@@ -15,3 +15,4 @@ export * from './test-gate.js';
 export * from './attachments.js';
 export * from './folder-health.js';
 export * from './landing.js';
+export * from './verification.js';

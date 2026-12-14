@@ -99,6 +99,7 @@ function runMigrationsWithBackup(database: Database.Database): void {
   if (needsQuotaUsageReadingMigration(database)) pending.push(migrateQuotaAddUsageReading);
   if (needsSteerNotesLiveMigration(database)) pending.push(migrateSteerNotesAddLive);
   if (needsResumeNotesSessionMigration(database)) pending.push(migrateResumeNotesAddSession);
+  if (needsTestGateSubjectMigration(database)) pending.push(migrateTestGateAddSubject);
   // After migrateTasksAddIsolation: the backfill reads isolated/worktree_path.
   if (needsTasksLandingMigration(database)) pending.push(migrateTasksAddLanding);
   if (needsScoutLeftoverCleanup(database)) pending.push(dismissScoutLeftovers);
@@ -283,6 +284,20 @@ function migrateResumeNotesAddSession(database: Database.Database): void {
 function needsResumeNotesSessionMigration(database: Database.Database): boolean {
   const columns = database.prepare('PRAGMA table_info(stage_resume_notes)').all() as Array<{ name: string }>;
   return columns.length > 0 && !columns.some((c) => c.name === 'session_id');
+}
+
+/**
+ * M62: `test_gate_runs.subject` — the folder's type check is now recorded next
+ * to its tests. Every older row is a test run, which is what the default says.
+ */
+function migrateTestGateAddSubject(database: Database.Database): void {
+  if (!needsTestGateSubjectMigration(database)) return;
+  database.exec("ALTER TABLE test_gate_runs ADD COLUMN subject TEXT NOT NULL DEFAULT 'test'");
+}
+
+function needsTestGateSubjectMigration(database: Database.Database): boolean {
+  const columns = database.prepare('PRAGMA table_info(test_gate_runs)').all() as Array<{ name: string }>;
+  return columns.length > 0 && !columns.some((c) => c.name === 'subject');
 }
 
 function needsSteerNotesLiveMigration(database: Database.Database): boolean {

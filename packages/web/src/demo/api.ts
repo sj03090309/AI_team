@@ -29,6 +29,7 @@ import type {
 import type { DemoEngine } from './engine';
 import { type Ctx, cancelTask, windowOf } from './lifecycle';
 import { demoGetUsageYield, demoPutUsageYield } from './usageYield';
+import { demoVerification } from './verification';
 import { demoWarnings, planFor } from './plan';
 import {
   type DemoState,
@@ -891,6 +892,11 @@ const routes: Array<[string, RegExp, Handler]> = [
   // No screenshots in the demo: an empty list keeps the journey free of broken images.
   ['GET', new RegExp(`^/runs/${ID}/captures$`), () => ok({ captures: [] })],
   ['GET', new RegExp(`^/runs/${ID}/test-gate$`), () => ok({ records: [] })],
+  [
+    'GET',
+    new RegExp(`^/runs/${ID}/verification$`),
+    ({ state, params }) => ok({ verification: demoVerification(state, params[0]) }),
+  ],
 ];
 
 function parseBody(body: unknown): Record<string, unknown> {

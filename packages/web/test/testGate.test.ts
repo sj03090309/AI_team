@@ -54,7 +54,7 @@ describe('진행 탭 — 서버가 돌린 테스트 (M59)', () => {
   });
 
   test('고친 뒤 통과면 마지막 결과(통과)가 제목', () => {
-    const view = testGateView([baseline(), rec({ status: 'failed', exitCode: 1 }), rec()])!;
+    const view = testGateView([baseline(), rec({ status: 'failed', exitCode: 1 }), rec({ headSha: 'fixed' })])!;
     assert.equal(view.headline, '테스트 통과');
     assert.equal(view.rows[1].tone, 'danger');
     assert.equal(view.rows[2].tone, 'ok');
@@ -69,7 +69,7 @@ describe('진행 탭 — 서버가 돌린 테스트 (M59)', () => {
   });
 
   test('명령을 못 돌렸으면 그렇게, 시간 초과는 시간 초과로', () => {
-    const notRun = testGateView([baseline(), rec({ status: 'error', exitCode: 127 })])!;
+    const notRun = testGateView([baseline({ status: 'failed', exitCode: 1 }), rec({ status: 'error', exitCode: 127 })])!;
     assert.equal(notRun.headline, '테스트를 돌리지 못했어요');
     assert.equal(notRun.tone, 'muted');
     assert.match(notRun.rows[1].note ?? '', /실행하지 못했어요/);
@@ -83,6 +83,47 @@ describe('진행 탭 — 서버가 돌린 테스트 (M59)', () => {
     assert.equal(view.headline, '테스트 없음');
     assert.deepEqual(view.rows, []);
     assert.match(view.emptyNote ?? '', /폴더 설정에서 테스트 명령을 정할 수 있어요/);
+  });
+
+  test('통과하던 테스트가 사라지거나 못 돌게 되면 빨간색으로 "실행되지 않아요" (M62)', () => {
+    for (const gone of [rec({ status: 'none', command: '', source: null }), rec({ status: 'error', exitCode: 127 })]) {
+      const view = testGateView([baseline(), gone])!;
+      assert.equal(view.headline, '테스트가 이제 실행되지 않아요');
+      assert.equal(view.tone, 'danger');
+      assert.equal(view.rows[1].note, '작업 전에 통과하던 테스트가 이제 실행되지 않아요.');
+      assert.notEqual(view.rows[1].statusText, '테스트 없음');
+    }
+  });
+
+  test('한 번 실패했다가 다시 돌리니 통과: 흔들리는 테스트라고 알려 준다 (M62)', () => {
+    const view = testGateView([baseline(), rec({ status: 'failed', exitCode: 1 }), rec()])!;
+    assert.equal(view.headline, '테스트 통과');
+    assert.equal(view.rows[1].tone, 'warn');
+    assert.match(view.rows[1].note ?? '', /흔들리는 테스트였어요/);
+  });
+
+  test('타입 검사 기록은 테스트 줄과 섞지 않고 따로 (M62)', () => {
+    const types = (over: Partial<TestGateRecord> = {}) =>
+      rec({ subject: 'typecheck', command: 'pnpm run typecheck', ...over });
+    const view = testGateView([
+      baseline(),
+      types({ kind: 'baseline' }),
+      rec(),
+      types({ status: 'failed', exitCode: 2 }),
+    ])!;
+    assert.equal(view.headline, '테스트 통과', '타입 검사 기록이 테스트 제목을 바꾸지 않는다');
+    assert.deepEqual(view.rows.map((r) => [r.label, r.command]), [
+      ['작업 전', 'pnpm test'],
+      ['작업 후', 'pnpm test'],
+    ]);
+    assert.equal(view.typecheck?.headline, '타입 검사 실패');
+    assert.equal(view.typecheck?.tone, 'danger');
+    assert.deepEqual(view.typecheck?.rows.map((r) => r.label), ['작업 전', '작업 후']);
+    assert.equal(testGateView([baseline(), rec()])!.typecheck, null);
+
+    const noTests = testGateView([baseline({ status: 'none', command: '', source: null }), types({ kind: 'baseline' })])!;
+    assert.equal(noTests.headline, '테스트 없음');
+    assert.equal(noTests.typecheck?.headline, '타입 검사 통과');
   });
 
   test('줄은 최근 5개까지', () => {
