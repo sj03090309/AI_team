@@ -230,13 +230,16 @@ export type SecurityLabel = 'clean' | 'flagged';
 
 /** The security engineer's three one-line summaries (.claude/agents/security.md). */
 const SECURITY_LABEL = /보안\s*이상\s*(?:은\s*)?없|보완\s*필요|치명적\s*결함/;
-/** "보안 이상 없음" opening that line, after a "한 줄 요약:" style lead-in if any. */
+/**
+ * "보안 이상 없음" said as the statement itself, wherever it sits in the line —
+ * not "…없음이라고 할 수 없어요" or "…없음은 아닙니다".
+ */
 const SECURITY_CLEAN =
-  /^(?:(?:(?:한\s*줄\s*)?요약|(?:점검|검토)\s*결과|결론|판정|결과)\s*[:：\-–—]\s*)?[\[(「'"“‘]*보안\s*이상\s*(?:은\s*)?없/;
+  /보안\s*이상\s*(?:은\s*)?없(?:음|다|어요|습니다|었어요|었습니다)(?=\s*(?:$|[.,;:!(\[)\]」'"”’·—–-]))/;
 
 function securityLabel(plain: string): SecurityLabel | null {
   if (!SECURITY_LABEL.test(plain)) return null;
-  return SECURITY_CLEAN.test(plain) ? 'clean' : 'flagged';
+  return SECURITY_CLEAN.test(plain) && !/보완\s*필요/.test(plain) ? 'clean' : 'flagged';
 }
 
 /** The first line with one of the labels, anywhere in the report. */

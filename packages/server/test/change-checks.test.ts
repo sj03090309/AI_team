@@ -580,3 +580,25 @@ test('test 스크립트가 경로를 새로 얻어 범위가 좁아지면 잡는
     }
   }
 });
+
+test('테스트 경로를 glob으로 넓힌 것은 약화가 아니다', () => {
+  for (const [before, after, weaker] of [
+    ['node --test test/', 'node --test test/**/*.test.js', false],
+    ['node --test test/a.test.js', 'node --test test/*.test.js', false],
+    ['node --test test/', 'node --test other/*.test.js', true],
+    ['node --test test/ lib/', 'node --test test/*.test.js', true],
+  ] as const) {
+    const cwd = initWorkspace();
+    const base = save(cwd, { 'package.json': JSON.stringify({ scripts: { test: before } }) });
+    const head = save(cwd, { 'package.json': JSON.stringify({ scripts: { test: after } }) });
+    const found = inspectRunChanges(cwd, base, head).findings.some((f) => f.kind === 'test-config');
+    assert.equal(found, weaker, `${before} → ${after}`);
+  }
+});
+
+test('사설·테스트용 이름의 DB 주소는 비밀값으로 막지 않는다', () => {
+  const pw = BODY.slice(0, 12);
+  for (const host of ['db.internal', 'pg.local', 'db.test', 'db.invalid', 'host.docker.internal']) {
+    assert.deepEqual(secretsInText(`URL=postgres://admin:${pw}@${host}:5432/app`), [], host);
+  }
+});

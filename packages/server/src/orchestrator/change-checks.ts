@@ -404,6 +404,11 @@ function testScopes(script: string): Map<string, Set<string> | null> {
   return scopes;
 }
 
+/** The folder a test path reaches under: `test` and a glob under `test` both mean everything below it. */
+function pathRoot(path: string): string {
+  return path.includes('*') ? path.slice(0, path.indexOf('*')).replace(/[^/]*$/, '') : `${path}/`;
+}
+
 /** Whether the paths a test script is given now leave out something it used to run. */
 function narrowsTestPaths(before: string, after: string): boolean {
   const old = testScopes(before);
@@ -419,7 +424,7 @@ function narrowsTestPaths(before: string, after: string): boolean {
       was = scopes.includes(null) ? null : new Set(scopes.flatMap((scope) => [...(scope ?? [])]));
     }
     if (was === null) return true;
-    return [...was].some((p) => ![...paths].some((n) => p === n || p.startsWith(`${n}/`)));
+    return [...was].some((p) => ![...paths].some((n) => p === n || `${p}/`.startsWith(pathRoot(n))));
   });
 }
 
@@ -623,7 +628,9 @@ function isLocalOrPlaceholderDb([, password, host]: RegExpExecArray): boolean {
   const standIn =
     /^(?:[<{[*$]|%[s(]|#\{|\.+$|(?:password|passwd|pass|pwd|secret|user|username|root|admin|postgres|mysql|mongo|redis|test)$)|\$\{/i;
   if (standIn.test(password)) return true;
-  if (/^(?:localhost|127(?:\.\d+){3}|0\.0\.0\.0|\[::1\]|host\.docker\.internal)$|(?:^|\.)example(?:\.|$)/i.test(host)) return true;
+  if (/^(?:localhost|127(?:\.\d+){3}|0\.0\.0\.0|\[::1\])$|(?:^|\.)example(?:\.|$)/i.test(host)) return true;
+  // Names that only resolve on a private network or are reserved for tests.
+  if (/\.(?:local|localhost|internal|test|invalid)$/i.test(host)) return true;
   // A one-word host is a service name on a private network; one filled in at run time could be anything.
   return !/[.[]/.test(host) && !/^[$<{%]/.test(host);
 }

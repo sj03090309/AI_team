@@ -291,3 +291,12 @@ test('가짜 엔진: 팀장 승인·QA 통과가 기본이고, 환경 변수로 
   assert.equal(parseQaVerdict(await fakeReport('qa', { AITEAM_TEST_QA_FAIL: '1' })), 'failed');
   assert.match(parseBlocked(await fakeReport('backend', { AITEAM_TEST_BLOCKED_STAGE: 'backend' })) ?? '', /\[fake\]/);
 });
+
+test('"보안 이상 없음"은 문장 어디에 있어도 문제없음으로 읽는다', () => {
+  for (const line of ['이번 변경은 보안 이상 없음.', '1. 한 줄 요약: 보안 이상 없음', '전체 판정: 보안 이상 없음', '**보안 이상 없음** — 치명적 결함도 없어요']) {
+    assert.equal(parseSecurityLabel(line), 'clean', line);
+  }
+  for (const line of ['보안 이상 없음은 아닙니다 — 보완이 필요해요', '보안 이상 없음이라고 할 수 없어요', '보안 이상 없음. 다만 로그는 보완 필요', '치명적 결함: 인증이 빠졌어요']) {
+    assert.equal(parseSecurityLabel(line), 'flagged', line);
+  }
+});
