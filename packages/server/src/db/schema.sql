@@ -289,6 +289,7 @@ CREATE TABLE IF NOT EXISTS usage_yield_settings (
 -- 손대기 전) | 'check'(코드 단계가 끝난 뒤). status = passed | failed | timeout |
 -- error(돌릴 수 없음) | none(테스트 명령 없음). source = settings | package.json |
 -- pytest. 출력은 끝부분 몇천 자만 둔다. head_sha = 테스트가 돈 커밋.
+-- M62: subject = 'test' | 'typecheck'(폴더의 typecheck 스크립트). 둘은 따로 비교한다.
 CREATE TABLE IF NOT EXISTS test_gate_runs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   run_id TEXT NOT NULL,
@@ -300,7 +301,8 @@ CREATE TABLE IF NOT EXISTS test_gate_runs (
   duration_ms INTEGER NOT NULL,
   output_tail TEXT NOT NULL,
   head_sha TEXT NOT NULL,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  subject TEXT NOT NULL DEFAULT 'test'
 );
 
 CREATE INDEX IF NOT EXISTS idx_test_gate_runs_run ON test_gate_runs(run_id, id);

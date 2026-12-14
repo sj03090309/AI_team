@@ -4,7 +4,7 @@ import { clockMinutes, steerView } from '../../journey/journeyModel';
 import { ActivityLog } from '../../journey/ActivityLog';
 import { StageTimeline } from '../../journey/StageTimeline';
 import { useLoad, type Load } from '../../journey/useLoad';
-import { testGateView, toneColor } from './testGateModel';
+import { testGateView, toneColor, type TestGateRow } from './testGateModel';
 import type { useSteer } from './useSteer';
 
 /**
@@ -67,50 +67,66 @@ function TestGate({ runId, tick }: { runId: string | null; tick: number }) {
             {view.emptyNote}
           </p>
         )}
-        {view.rows.length > 0 && (
-          <ul className="flex flex-col gap-3">
-            {view.rows.map((row) => (
-              <li key={row.id} className="pl-3" style={{ borderLeft: `2px solid ${toneColor(row.tone)}` }}>
-                <p className="flex flex-wrap items-baseline gap-x-2 text-[13px]">
-                  <span style={{ color: 'var(--text-2)' }}>{row.label}</span>
-                  <span className="font-bold" style={{ color: toneColor(row.tone) }}>
-                    {row.statusText}
-                  </span>
-                  {row.duration && (
-                    <span className="nums" style={{ color: 'var(--text-3)' }}>
-                      · {row.duration}
-                    </span>
-                  )}
-                  {row.command && (
-                    <code className="min-w-0 break-all font-mono text-[12px]" style={{ color: 'var(--text-3)' }}>
-                      {row.command}
-                    </code>
-                  )}
-                </p>
-                {row.note && (
-                  <p className="mt-0.5 text-[12.5px] leading-relaxed" style={{ color: 'var(--text-2)' }}>
-                    {row.note}
-                  </p>
-                )}
-                {row.output && (
-                  <details className="mt-1">
-                    <summary className="cursor-pointer text-[12.5px]" style={{ color: 'var(--text-3)' }}>
-                      출력 끝부분 보기
-                    </summary>
-                    <pre
-                      className="mt-1 max-h-[240px] overflow-auto whitespace-pre-wrap break-words px-3 py-2 font-mono text-[12px] leading-relaxed"
-                      style={{ background: 'var(--surface-2)', borderRadius: 'var(--r-sm)', color: 'var(--text-2)' }}
-                    >
-                      {row.output}
-                    </pre>
-                  </details>
-                )}
-              </li>
-            ))}
-          </ul>
+        {view.rows.length > 0 && <GateRows rows={view.rows} />}
+        {view.typecheck && (
+          <>
+            <p className="flex flex-wrap items-baseline justify-between gap-x-2 text-[13px]">
+              <span className="font-bold" style={{ color: 'var(--text-2)' }}>
+                타입 검사
+              </span>
+              <span style={{ color: toneColor(view.typecheck.tone) }}>{view.typecheck.headline}</span>
+            </p>
+            <GateRows rows={view.typecheck.rows} />
+          </>
         )}
       </div>
     </section>
+  );
+}
+
+/** One server check's runs, one line each, the output folded away. */
+function GateRows({ rows }: { rows: TestGateRow[] }) {
+  return (
+    <ul className="flex flex-col gap-3">
+      {rows.map((row) => (
+        <li key={row.id} className="pl-3" style={{ borderLeft: `2px solid ${toneColor(row.tone)}` }}>
+          <p className="flex flex-wrap items-baseline gap-x-2 text-[13px]">
+            <span style={{ color: 'var(--text-2)' }}>{row.label}</span>
+            <span className="font-bold" style={{ color: toneColor(row.tone) }}>
+              {row.statusText}
+            </span>
+            {row.duration && (
+              <span className="nums" style={{ color: 'var(--text-3)' }}>
+                · {row.duration}
+              </span>
+            )}
+            {row.command && (
+              <code className="min-w-0 break-all font-mono text-[12px]" style={{ color: 'var(--text-3)' }}>
+                {row.command}
+              </code>
+            )}
+          </p>
+          {row.note && (
+            <p className="mt-0.5 text-[12.5px] leading-relaxed" style={{ color: 'var(--text-2)' }}>
+              {row.note}
+            </p>
+          )}
+          {row.output && (
+            <details className="mt-1">
+              <summary className="cursor-pointer text-[12.5px]" style={{ color: 'var(--text-3)' }}>
+                출력 끝부분 보기
+              </summary>
+              <pre
+                className="mt-1 max-h-[240px] overflow-auto whitespace-pre-wrap break-words px-3 py-2 font-mono text-[12px] leading-relaxed"
+                style={{ background: 'var(--surface-2)', borderRadius: 'var(--r-sm)', color: 'var(--text-2)' }}
+              >
+                {row.output}
+              </pre>
+            </details>
+          )}
+        </li>
+      ))}
+    </ul>
   );
 }
 

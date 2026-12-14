@@ -85,14 +85,16 @@ import {
   gateState,
   isGateBoundary,
   measureFolderTests,
+  measureFolderTypecheck,
   presetWritesCode,
   recordTestMeasurement,
-  renderTestFixPrompt,
+  renderGateFixPrompt,
   renderTestGateForReviewer,
   securityFlagged,
   testGateBlockReason,
   testGateCheckpoint,
   testGateEnabled,
+  typecheckState,
   type GateContext,
   type TestMeasurement,
 } from './test-gate.js';
@@ -188,9 +190,9 @@ export interface RunPipelineResult {
    */
   verdict?: 'approved' | 'rejected';
   /**
-   * With verdict 'rejected' (M59): the server's own test run ended broken —
-   * tests that passed before the team started fail now. Lets the queue say
-   * "테스트가 통과하지 않아요" instead of blaming the tech lead.
+   * With verdict 'rejected' (M59): the server's own check ended broken — tests
+   * (or, M62, a type check) that passed before the team started fail now. Lets
+   * the queue say "테스트가 통과하지 않아요" instead of blaming the tech lead.
    */
   testsFailed?: boolean;
   /**
@@ -325,6 +327,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
   // folder is fenced off with the owner's own work, not blamed on an agent.
   const fresh = listArtifactsByRun(runId).length === 0 && run.currentStage == null;
   let baselineTests: TestMeasurement | null = null;
+  let baselineTypes: TestMeasurement | null = null;
   if (fresh) {
     const prep = await prepareFreshRun({ runId, cwd: workspacePath, settings: getWorkspaceSettings(projectPath) });
     if (!prep.ok) return failRun(runId, emit, prep.reason);
@@ -335,6 +338,9 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     if (gateOn) {
       baselineTests = await measureFolderTests(gateCtx);
       if (baselineTests.result.status === 'cancelled') return cancelBetweenStages(runId, emit, '테스트를 돌리는 중에 취소했어요');
+      // M62: and its type check, compared on its own.
+      baselineTypes = await measureFolderTypecheck(gateCtx);
+      if (baselineTypes.result.status === 'cancelled') return cancelBetweenStages(runId, emit, '타입 검사를 돌리는 중에 취소했어요');
     }
   }
 
@@ -360,6 +366,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
   if (fresh) setRunBaseSha(runId, headSha);
   const runBase = resolveRunBase(runId, workspacePath, headSha);
   if (baselineTests) recordTestMeasurement(runId, 'baseline', baselineTests, headSha);
+  if (baselineTypes) recordTestMeasurement(runId, 'baseline', baselineTypes, headSha);
   // The folder's own CLAUDE.md (or AGENTS.md), handed to every stage as
   // reference text — neither engine loads it by itself (see context.ts).
   const repoGuide =
@@ -553,6 +560,9 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
         hasCode: codePayloads.length > 0,
         changedLines: countChangedLines(codePayloads.map((p) => p.patch ?? '')),
         gate: gateNow ? { verdict: gateNow.verdict, command: gateNow.latest?.command ?? '' } : null,
+        typecheckBroke: gateOn && typecheckState(runId).verdict === 'regressed',
+        // M62: a rework's re-review is never skipped — it answers a rejection.
+        reReview: stageDef.produces === 'review' && artifactsByType.has('rework'),
         securityConcern: securityFlagged(
           (artifactsByType.get('security-review')?.payload as { summary?: string } | undefined)?.summary,
         ),
@@ -642,12 +652,14 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
       }
     }
     if (gateOn && (stageDef.produces === 'review' || stageDef.produces === 'test-result')) {
-      const gateText = renderTestGateForReviewer(gateState(runId), artifactsByType.has('test-fix'));
+      const gateText = renderTestGateForReviewer(gateState(runId), artifactsByType.has('test-fix'), typecheckState(runId));
       if (gateText) handoff.push(gateText);
     }
     if (stageDef.produces === 'test-fix') {
-      const failing = gateState(runId).latest;
-      if (failing) handoff.push(renderTestFixPrompt(failing, agentCanRunTestCommand(workspacePath, failing.command)));
+      const fixText = renderGateFixPrompt([gateState(runId), typecheckState(runId)], (command) =>
+        agentCanRunTestCommand(workspacePath, command),
+      );
+      if (fixText) handoff.push(fixText);
     }
     // M61: a second fix pass the owner's 다시 시도 granted builds on the first.
     if (stageDef.produces === 'rework' && artifactsByType.has('rework')) {
@@ -1059,14 +1071,15 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
   // pass already had its turn (see testGateCheckpoint), so this is final: the
   // task is not done, whatever the review said.
   const gateFinal = gateOn ? gateState(runId) : null;
-  const testsFailed = gateFinal?.verdict === 'regressed';
+  const typesFinal = gateOn ? typecheckState(runId) : undefined;
+  const testsFailed = gateFinal?.verdict === 'regressed' || typesFinal?.verdict === 'regressed';
 
   // Publish the result as a branch + PR — never straight to the default
   // branch, and only when the tech lead actually approved (and, M59, the
   // tests did not end broken). A failure here must not fail the run: the work
   // is already committed locally, and pushing is a convenience on top.
   if (testsFailed) {
-    console.log('[pipeline] 서버가 돌린 테스트가 실패해서 PR을 만들지 않았어요');
+    console.log('[pipeline] 서버가 돌린 테스트·타입 검사가 실패해서 PR을 만들지 않았어요');
   } else {
     try {
       await publishIfApproved({ runId, task, workspacePath, artifactsByType });
@@ -1091,7 +1104,7 @@ export async function runPipeline(params: RunPipelineParams): Promise<RunPipelin
     // Tests first: they are the fact; the review is an opinion about the code.
     updateRunLastPauseReason(
       runId,
-      testGateBlockReason(gateFinal, artifactsByType.has('test-fix')) +
+      testGateBlockReason(gateFinal, artifactsByType.has('test-fix'), typesFinal) +
         (reviewRejected ? ` · 팀장도 수정을 요구했어요 — ${verdictGist(finalReview) || truncate(finalReview, 120)}` : ''),
     );
   } else if (reviewRejected) {
