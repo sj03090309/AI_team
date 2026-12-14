@@ -188,7 +188,7 @@ function readiness(task: Task): Readiness | ReadinessError {
       status: 409,
       message:
         task.status === 'needs-review'
-          ? '팀장이 고칠 점을 남긴 작업이에요. 먼저 받아들이거나 다시 시도한 뒤에 반영할 수 있어요.'
+          ? '확인이 필요하다고 표시된 작업이에요. 먼저 받아들이거나 다시 시도한 뒤에 반영할 수 있어요.'
           : '끝난 작업만 내 폴더에 반영할 수 있어요.',
     };
   }

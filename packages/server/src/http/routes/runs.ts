@@ -5,6 +5,7 @@ import { config, getGithubToken } from '../../config.js';
 import { listActivityByRun, ACTIVITY_MAX_PER_RUN } from '../../db/activity.js';
 import { listArtifactsByRun } from '../../db/artifacts.js';
 import { listLedgerByRun } from '../../db/ledger.js';
+import { getVerification } from '../../db/verification.js';
 import { findActiveRun, getRun, markRunPrMerged, updateRunStatus } from '../../db/runs.js';
 import { getSteerNote, insertSteerNote, listSteerNotes } from '../../db/steer.js';
 import { deliverSteerNow } from '../../engine/stage-input.js';
@@ -120,6 +121,13 @@ export function registerRunRoutes(app: FastifyInstance): void {
       return reply.code(404).send({ error: `Run "${id}" not found` });
     }
     return run;
+  });
+
+  /** M62: what was checked before the run was called done; null when there is no record. */
+  app.get('/api/runs/:id/verification', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    if (!getRun(id)) return reply.code(404).send({ error: `Run "${id}" not found` });
+    return { verification: getVerification(id) };
   });
 
   app.get('/api/runs/:id/artifacts', async (request) => {

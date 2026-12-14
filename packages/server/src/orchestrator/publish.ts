@@ -1,6 +1,9 @@
 import type { ArtifactType, DiffPayload } from '@aiteam/shared';
 import { getGithubToken } from '../config.js';
 import { updateRunPr } from '../db/runs.js';
+import { getRunBaseSha } from '../db/run-stages.js';
+import { secretsInCommits } from './change-checks.js';
+import { gitHeadSha } from './workspace-git.js';
 import { truncate } from './context.js';
 import { verdictNeedsRework } from './rework.js';
 import { parseReviewVerdict } from './verdicts.js';
@@ -95,11 +98,21 @@ export async function publishRun(params: {
   const token = getGithubToken();
   if (!token) return null;
 
+  // M62: once a secret is pushed it is out. Every commit this would send is
+  // checked, whoever asked for the push — the owner accepting the work included.
+  const secrets = secretsInCommits(workspacePath, getRunBaseSha(runId), commit ?? gitHeadSha(workspacePath));
+  if (secrets === 'found') {
+    throw new Error(
+      '올릴 커밋(앞 작업 것 포함)에 비밀값으로 보이는 내용이 있어 GitHub에는 올리지 않았어요. 그 키는 새로 발급받고, 커밋에서 지운 뒤 직접 올려 주세요.',
+    );
+  }
+  if (secrets === 'unknown') throw new Error('커밋에 비밀값이 없는지 확인하지 못해 GitHub에는 올리지 않았어요.');
+
   const title = task.split('\n')[0].slice(0, 60);
   const branch = branchNameFor(title, runId);
   pushBranch(workspacePath, ref, branch, token, commit);
 
-  const base = await getDefaultBranch(ref, token);
+  const baseBranch = await getDefaultBranch(ref, token);
   const body = [
     '이 PR은 AI 개발팀이 자동으로 만들었어요.',
     '',
@@ -122,7 +135,7 @@ export async function publishRun(params: {
     '_머지는 사람이 확인 후 진행하세요._',
   ].join('\n');
 
-  const pr = await createPullRequest(ref, token, { head: branch, base, title: `[AI팀] ${title}`, body });
+  const pr = await createPullRequest(ref, token, { head: branch, base: baseBranch, title: `[AI팀] ${title}`, body });
   updateRunPr(runId, { number: pr.number, url: pr.url, branch });
   console.log(`[pipeline] PR 생성 완료: ${pr.url}`);
   return pr.url;

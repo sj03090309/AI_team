@@ -700,7 +700,7 @@ export function registerTaskRoutes(app: FastifyInstance): void {
     const task = getTask(id);
     if (!task) return reply.code(404).send({ error: `Task "${id}" not found` });
     if (task.status !== 'needs-review') {
-      return reply.code(400).send({ error: '팀장이 수정을 요구한 일(봐주세요)만 이대로 받아들일 수 있어요' });
+      return reply.code(400).send({ error: '확인이 필요하다고 표시된 일(봐주세요)만 이대로 받아들일 수 있어요' });
     }
 
     const { prUrl, publishError } = await acceptAsIs(task);

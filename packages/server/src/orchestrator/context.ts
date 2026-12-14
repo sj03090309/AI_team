@@ -1,6 +1,7 @@
 import { closeSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
 import { join, relative, isAbsolute } from 'node:path';
 import type { ArtifactType, DiffPayload } from '@aiteam/shared';
+import { keepVerdictLines } from './verdicts.js';
 
 /**
  * A parent artifact handed to an agent as context. This is the ONLY form of
@@ -69,19 +70,17 @@ export function truncate(text: string, maxChars: number = SUMMARY_MAX_CHARS): st
  */
 function summarizeArtifact(artifact: ParentArtifactRef): string {
   const cap = summaryCapFor(artifact.type);
-  switch (artifact.type) {
-    case 'diff': {
-      const payload = artifact.payload as DiffPayload;
-      const files = payload.filesChanged?.length
-        ? `\nFiles changed: ${payload.filesChanged.join(', ')}`
-        : '';
-      return truncate(`${payload.summary ?? ''}${files}`, cap);
-    }
-    default: {
-      const summary = (artifact.payload as { summary?: string } | null)?.summary;
-      return truncate(summary ?? JSON.stringify(artifact.payload), cap);
-    }
+  let full: string;
+  if (artifact.type === 'diff') {
+    const payload = artifact.payload as DiffPayload;
+    const files = payload.filesChanged?.length ? `\nFiles changed: ${payload.filesChanged.join(', ')}` : '';
+    full = `${payload.summary ?? ''}${files}`;
+  } else {
+    full = (artifact.payload as { summary?: string } | null)?.summary ?? JSON.stringify(artifact.payload);
   }
+  // M62: a specification has no verdict to keep; a report's must survive the cut.
+  const short = truncate(full, cap);
+  return artifact.type === 'plan' || artifact.type === 'design' ? short : keepVerdictLines(full, short);
 }
 
 /**

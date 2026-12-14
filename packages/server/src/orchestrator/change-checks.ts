@@ -544,13 +544,15 @@ function patchPath(header: string): string {
   return path.replace(/^b\//, '');
 }
 
-function findSecrets(cwd: string, baseSha: string, headSha: string): ChangeFinding[] {
-  const patch = git(cwd, [
-    '-c', 'core.quotePath=false',
-    'diff', '--no-color', '--no-ext-diff', '--no-textconv', '--no-relative', '--submodule=short',
-    '-M', '-U0', '--inter-hunk-context=0', '--src-prefix=a/', '--dst-prefix=b/',
-    baseSha, headSha, '--', ':(top,exclude,glob)**/node_modules/**',
-  ]);
+/** The diff options the patch reader below relies on; only lines the change added are read. */
+const PATCH_FLAGS = [
+  '--no-color', '--no-ext-diff', '--no-textconv', '--no-relative', '--submodule=short',
+  '-M', '-U0', '--inter-hunk-context=0', '--src-prefix=a/', '--dst-prefix=b/',
+];
+const PATCH_PATHS = ['--', ':(top,exclude,glob)**/node_modules/**'];
+
+/** Which files of a patch gained something that looks like a secret, and what kind. */
+function secretsInPatch(patch: string): Map<string, Set<string>> {
   const byFile = new Map<string, Set<string>>();
   let file = '';
   let added: string[] = [];
@@ -586,11 +588,40 @@ function findSecrets(cwd: string, baseSha: string, headSha: string): ChangeFindi
     }
   }
   flush();
-  return [...byFile].map(([path, labels]) => ({
+  return byFile;
+}
+
+function findSecrets(cwd: string, baseSha: string, headSha: string): ChangeFinding[] {
+  const patch = git(cwd, ['-c', 'core.quotePath=false', 'diff', ...PATCH_FLAGS, baseSha, headSha, ...PATCH_PATHS]);
+  return [...secretsInPatch(patch)].map(([path, labels]) => ({
     kind: 'secret' as const,
     file: path,
     detail: `${path} 파일에 비밀값으로 보이는 내용(${[...labels].join(', ')})이 새로 들어갔어요.`,
   }));
+}
+
+/**
+ * Whether anything a push of `headSha` would send added a secret. Every commit
+ * GitHub does not have yet goes along — one a later commit cleaned up, an
+ * earlier task's, the owner's saved work — so each is read, not just the two
+ * ends of this run. A folder that never fetched from origin says nothing about
+ * what GitHub has; then the run's own commits (from `baseSha`) are read.
+ * 'unknown' = git could not say, which must not be read as clean.
+ */
+export function secretsInCommits(cwd: string, baseSha: string | null, headSha: string): 'found' | 'none' | 'unknown' {
+  try {
+    const fetched = git(cwd, ['for-each-ref', '--count=1', '--format=%(refname)', 'refs/remotes/origin']).trim() !== '';
+    const sent = fetched ? [headSha, '--not', '--remotes=origin'] : baseSha ? [`${baseSha}..${headSha}`] : null;
+    if (!sent) return 'none';
+    const patch = git(cwd, [
+      '-c', 'core.quotePath=false',
+      'log', '--format=', '-p', '--diff-merges=first-parent', ...PATCH_FLAGS, ...sent, ...PATCH_PATHS,
+    ]);
+    return secretsInPatch(patch).size > 0 ? 'found' : 'none';
+  } catch (err) {
+    console.warn(`[change-checks] 커밋 기록의 비밀값을 검사하지 못했어요 (${headSha.slice(0, 7)}): ${shortGitOutput(gitErrorOutput(err))}`);
+    return 'unknown';
+  }
 }
 
 // --- the report ---------------------------------------------------------------------

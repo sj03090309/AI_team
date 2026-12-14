@@ -1,8 +1,9 @@
 import type { ArtifactType, DiffPayload } from '@aiteam/shared';
 import { listArtifactsByRun } from '../db/artifacts.js';
-import { grantRetryPass, type RetryPassKind } from '../db/run-stages.js';
+import { grantRetryPass, hasRetryPass, type RetryPassKind } from '../db/run-stages.js';
+import { getVerificationRetry } from '../db/verification.js';
 import type { StageDefinition } from '../presets/feature-dev.js';
-import { gateState } from './test-gate.js';
+import { buildTestFixStage, serverCheckBroken } from './test-gate.js';
 import { parseReviewVerdict } from './verdicts.js';
 
 /**
@@ -201,7 +202,8 @@ function keepDirectionLast(stages: StageDefinition[], reviewAt: number): void {
  * The owner clicked 다시 시도 on a rejected (봐주세요) run (M61): open one more
  * pass of each capped fix loop that is actually what stands in the way — the
  * rework when the newest review still rejects the fixed code, the test fix
- * when the server's tests still end broken. Nothing is deleted: the previous
+ * when the server's tests or type check still end broken, and (M62) whatever
+ * the last verification says has to run again. Nothing is deleted: the previous
  * pass stays as an artifact and in git, and the new pass continues from it.
  * Returns the kinds granted.
  */
@@ -209,8 +211,63 @@ export function grantOwnerRetry(runId: string): RetryPassKind[] {
   const artifacts = listArtifactsByRun(runId);
   const granted: RetryPassKind[] = [];
   if (reworkPassWanted(artifacts) && grantRetryPass(runId, 'rework')) granted.push('rework');
-  if (artifacts.some((a) => a.type === 'test-fix') && gateState(runId).verdict === 'regressed') {
+  if (artifacts.some((a) => a.type === 'test-fix') && serverCheckBroken(runId)) {
     if (grantRetryPass(runId, 'test-fix')) granted.push('test-fix');
   }
+  for (const kind of getVerificationRetry(runId)) {
+    if (grantRetryPass(runId, kind)) granted.push(kind);
+  }
   return granted;
+}
+
+// --- M62: the passes a verification asks for -----------------------------------------
+
+/** A judge a retry can have look again, and has not yet. */
+export function rerunGranted(runId: string, produces: ArtifactType): boolean {
+  return (
+    (produces === 'review' || produces === 'security-review' || produces === 'test-result') &&
+    hasRetryPass(runId, produces)
+  );
+}
+
+/**
+ * The stage list of a run being retried: the judges it has to hear from again
+ * run despite their artifacts, and a granted engineer pass goes in right after
+ * the last stage that writes code — so the tests and the judges see its work.
+ * A copy of `stages` unchanged when nothing was granted.
+ */
+export function withOwnerRetry(
+  stages: readonly StageDefinition[],
+  artifacts: ReadonlyMap<ArtifactType, { payload: unknown }>,
+  granted: (kind: RetryPassKind) => boolean,
+): StageDefinition[] {
+  const engineer = granted('fix') ? buildTestFixStage(stages, stages.length, artifacts) : null;
+  const fixed = engineer !== null || artifacts.has('rework');
+  const out = stages.map((s): StageDefinition => {
+    const again =
+      (s.produces === 'review' || s.produces === 'security-review' || s.produces === 'test-result') &&
+      granted(s.produces);
+    if (!again) return s;
+    return { ...s, rerun: true, consumes: fixed ? [...new Set<ArtifactType>([...s.consumes, 'rework'])] : s.consumes };
+  });
+  if (!engineer) return out;
+  const seen = (['diff', 'ui-diff', 'rework', 'review', 'security-review', 'test-result'] as const).filter((t) =>
+    artifacts.has(t),
+  );
+  const lastCode = out.map((s) => s.produces === 'diff' || s.produces === 'ui-diff').lastIndexOf(true);
+  out.splice(lastCode + 1, 0, { ...engineer, produces: 'rework', consumes: seen, rerun: true });
+  return out;
+}
+
+export const OWNER_FIX_HEADING = '## 오너가 다시 시도를 눌렀어요 — 아래를 해결해 주세요';
+
+/** What the retry's engineer pass is told: what the last check found. */
+export function renderOwnerFix(reasons: readonly string[]): string {
+  return [
+    OWNER_FIX_HEADING,
+    ...reasons.map((r) => `- ${r.replace(/\s+/g, ' ')}`),
+    '지금 폴더 상태를 먼저 확인하고, 걸린 것만 해결하세요. 이미 된 부분은 다시 만들지 않아요.',
+    '테스트를 지우거나 약하게 만들어 통과시키지 마세요. 비밀값은 코드에서 지우고(값은 환경 변수나 git에 올리지 않는 설정 파일로), 보고에도 그 값을 옮겨 적지 마세요.',
+    '할 수 없거나 걸린 것이 틀렸다고 보면 `막힘: 이유` 한 줄을 남기세요.',
+  ].join('\n');
 }
