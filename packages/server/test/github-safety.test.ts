@@ -94,14 +94,21 @@ test('push가 실패해도 토큰은 오류(화면·로그에 나가는 것)에 
   const token = 'dummy-token-for-tests';
   const cwd = initWorkspace();
   // git rewrites the URL to a folder that isn't there: nothing leaves the machine,
-  // and git's own complaint names the address, token and all.
-  git(cwd, 'config', 'url./nonexistent/.insteadOf', 'https://x-access-token:');
-  assert.throws(
-    () => pushBranch(cwd, { owner: 'o', repo: 'r' }, 'aiteam/x', token),
-    (err: Error) => {
-      assert.match(err.message, /git push 실패.*\*\*\*@github\.com/);
-      assert.ok(!inspect(err, { depth: 5 }).includes(token), '오류의 어느 속성에도 없어야 한다');
-      return true;
-    },
-  );
+  // and git's own complaint names the address, token and all. Set through the
+  // environment — the folder's own config is not read for a push.
+  process.env.GIT_CONFIG_COUNT = '1';
+  process.env.GIT_CONFIG_KEY_0 = 'url./nonexistent/.insteadOf';
+  process.env.GIT_CONFIG_VALUE_0 = 'https://x-access-token:';
+  try {
+    assert.throws(
+      () => pushBranch(cwd, { owner: 'o', repo: 'r' }, 'aiteam/x', token),
+      (err: Error) => {
+        assert.match(err.message, /git push 실패.*\*\*\*@github\.com/);
+        assert.ok(!inspect(err, { depth: 5 }).includes(token), '오류의 어느 속성에도 없어야 한다');
+        return true;
+      },
+    );
+  } finally {
+    delete process.env.GIT_CONFIG_COUNT;
+  }
 });
