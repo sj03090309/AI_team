@@ -1,6 +1,6 @@
 import { config as loadDotenv, parse as parseDotenv } from 'dotenv';
 import { readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ModelIdMap } from '@aiteam/shared';
 
@@ -12,6 +12,21 @@ const serverRoot = join(repoRoot, 'packages', 'server');
 const envFile = join(repoRoot, '.env');
 loadDotenv({ path: envFile });
 loadDotenv();
+
+/** `path` without relative entries (they mean "whatever folder you are in") and without anything under `ownRoot`. */
+export function safeSearchPath(path: string, ownRoot: string): string {
+  const own = (entry: string) => entry === ownRoot || entry.startsWith(ownRoot + sep);
+  const kept = path.split(delimiter).filter((entry) => isAbsolute(entry) && !own(resolve(entry)));
+  // An empty PATH means the current folder again.
+  return kept.join(delimiter) || '/usr/bin:/bin:/usr/sbin:/sbin';
+}
+
+// `pnpm exec`, which starts this server, puts `./node_modules/.bin` and this
+// program's own bin folder in front of PATH, and everything started from here
+// would inherit them: a program started by name inside a project would be the
+// project's own file, outside the sandbox, and a project's `tsc` would be this
+// program's, which the sandbox does not let it read.
+if (process.env.PATH !== undefined) process.env.PATH = safeSearchPath(process.env.PATH, repoRoot);
 
 function requireEnvNumber(name: string, fallback: number): number {
   const raw = process.env[name];
