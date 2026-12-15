@@ -6,7 +6,7 @@
 
 Claude Code·Codex 구독 한도 안에서 도는 로컬 우선(local-first) AI 개발팀 · 한도가 바닥나면 잠들었다가 창이 열리면 하던 곳부터 이어서
 
-![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white) ![Node](https://img.shields.io/badge/Node-20+-339933?logo=nodedotjs&logoColor=white) ![React](https://img.shields.io/badge/React-Vite-61DAFB?logo=react&logoColor=black) ![Fastify](https://img.shields.io/badge/Fastify-SQLite-000000?logo=fastify&logoColor=white) ![Agents](https://img.shields.io/badge/Claude_Code_·_Codex-subscription-D97757) ![Tests](https://img.shields.io/badge/tests-1%2C261_passing-2EAD33) ![Platform](https://img.shields.io/badge/macOS-only-999999?logo=apple&logoColor=white)
+![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white) ![Node](https://img.shields.io/badge/Node-20+-339933?logo=nodedotjs&logoColor=white) ![React](https://img.shields.io/badge/React-Vite-61DAFB?logo=react&logoColor=black) ![Fastify](https://img.shields.io/badge/Fastify-SQLite-000000?logo=fastify&logoColor=white) ![Tests](https://img.shields.io/badge/tests-1%2C261_passing-2EAD33) ![Platform](https://img.shields.io/badge/macOS-only-999999?logo=apple&logoColor=white)
 
 [동작](#동작) · [체험해 보기](#체험해-보기) · [화면](#화면) · [구조](#구조) · [풀었던 문제](#풀었던-문제) · [검증](#검증) · [시작하기](#시작하기) · [상세 설명서](docs/GUIDE.md)
 
@@ -47,16 +47,10 @@ Claude Code·Codex 구독 한도 안에서 도는 로컬 우선(local-first) AI 
 
 ```mermaid
 flowchart LR
-    A["작업 입력"] --> B{"크기·종류 판정"}
-    B --> C["팀 조립<br/>기획 → 디자인 → 서버 → 화면<br/>→ 테스트 → 팀장 → 대표"]
-    C --> D["단계 실행"]
-    D --> E["git 커밋<br/>(체크포인트)"]
-    D --> F["대시보드<br/>진행 · 대화 · 바뀐 코드"]
-    E --> G{"한도 소진?"}
-    G -->|예| H["수면 → 창이 열리면 재개"]
-    G -->|아니오| I["다음 단계"]
-    H --> I
-    I --> J["완료 + 작업 브랜치·PR"]
+    A["작업 입력"] --> B{"크기<br/>판정"} --> C["팀 조립"] --> D["단계 실행<br/>+ 커밋"]
+    D --> E["완료<br/>+ PR"]
+    D -.->|한도 소진| S["수면 후<br/>재개"]
+    S -.-> D
 ```
 
 | 입력한 작업 | 자동 배정 |
