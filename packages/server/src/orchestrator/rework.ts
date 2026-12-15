@@ -3,6 +3,7 @@ import { listArtifactsByRun } from '../db/artifacts.js';
 import { grantRetryPass, hasRetryPass, type RetryPassKind } from '../db/run-stages.js';
 import { getVerificationRetry } from '../db/verification.js';
 import type { StageDefinition } from '../presets/feature-dev.js';
+import { findCodeRefs, layersOfFiles } from '../presets/signals.js';
 import { buildTestFixStage, serverCheckBroken } from './test-gate.js';
 import { parseReviewVerdict } from './verdicts.js';
 
@@ -15,6 +16,43 @@ import { parseReviewVerdict } from './verdicts.js';
  */
 export function verdictNeedsRework(reviewText: string): boolean {
   return parseReviewVerdict(reviewText) === 'needs-changes';
+}
+
+/** A numbered finding, the shape the tech lead is told to write (techlead.md). */
+const NUMBERED_FINDING = /^[\s#>*_-]*\d+[.)]\s/;
+
+/**
+ * Whether a rejection is clearly about the screen engineer's work only: every
+ * numbered finding names a file, and every file the review names anywhere was
+ * changed by the screen stage and not by the server stage. Anything less —
+ * no file, a file nobody changed, a shared one, a cut-off report — is not
+ * clear enough, and the fix stays where it always went.
+ */
+function findingsAreUiOnly(review: string, uiFiles: readonly string[], serverFiles: readonly string[]): boolean {
+  // Cut short (see context.truncate): a server finding may be in the lost part.
+  if (/…\s*$/m.test(review)) return false;
+
+  // The pipeline's own note about what the reviewing session wrote is not a finding.
+  const said = review.replace(/^\(Workspace files touched: .*$/m, '');
+  const findings: string[] = [];
+  let open = false;
+  for (const line of said.split(/\r?\n/)) {
+    if (NUMBERED_FINDING.test(line)) {
+      findings.push(line);
+      open = true;
+    } else if (line.trim() === '' || /^\s*-\s*\[/.test(line)) open = false;
+    else if (open) findings[findings.length - 1] += `\n${line}`;
+  }
+  if (findings.length === 0 || findings.some((f) => findCodeRefs(f).files.length === 0)) return false;
+
+  return findCodeRefs(said).files.every((ref) => {
+    const path = ref.replace(/^\.\//, '');
+    // A bare "index.ts" or "app.js" could be either side's.
+    if (!path.includes('/') && !layersOfFiles([path])?.ui) return false;
+    const named = (f: string) =>
+      f === path || f.endsWith(`/${path}`) || (path.startsWith('/') && path.endsWith(`/${f}`));
+    return uiFiles.some(named) && !serverFiles.some(named);
+  });
 }
 
 /**
@@ -50,8 +88,15 @@ export function maybeScheduleRework(
   // At most one fix pass per invocation, whatever was granted.
   if (stages.some((s) => s.produces === 'rework')) return;
 
+  const summary = (payload as { summary?: string } | null)?.summary ?? '';
+  const changed = (type: ArtifactType): string[] =>
+    (artifactsByType.get(type) as { payload?: Partial<DiffPayload> } | undefined)?.payload?.filesChanged ?? [];
+  const uiStage = stages.find((s) => s.produces === 'ui-diff');
+  // With both engineers in the run, screen-only findings go to the screen one.
   const codeStage =
-    stages.find((s) => s.produces === 'diff') ?? stages.find((s) => s.produces === 'ui-diff');
+    (findingsAreUiOnly(summary, changed('ui-diff'), changed('diff')) ? uiStage : undefined) ??
+    stages.find((s) => s.produces === 'diff') ??
+    uiStage;
   if (!codeStage) return;
   // The reviewer has to exist to be asked again; without it the fix would
   // land with nobody confirming it.
@@ -68,7 +113,7 @@ export function maybeScheduleRework(
     return;
   }
   if (hadRework && !loop.extraPass) return;
-  if (!verdictNeedsRework((payload as { summary?: string } | null)?.summary ?? '')) return;
+  if (!verdictNeedsRework(summary)) return;
 
   const consumes: ArtifactType[] = ['review'];
   if (artifactsByType.has('diff')) consumes.push('diff');

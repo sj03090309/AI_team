@@ -130,3 +130,72 @@ test('재작업 배정: 아직 안 돈 CEO만 맨 뒤로 옮기고, 이미 지�
     ['pm', 'backend', 'ceo', 'techlead', 'backend', 'techlead'],
   );
 });
+
+test('풀스택 반려가 화면 파일만 짚으면 화면 담당이 고친다', async () => {
+  process.env.AITEAM_TEST_STAGE_FILES = JSON.stringify({
+    backend: { 'todos.ts': 'export const todos: string[] = [];\n' },
+    frontend: { 'TodoList.tsx': 'export const TodoList = () => null;\n' },
+  });
+  process.env.AITEAM_TEST_STAGE_REPORT = JSON.stringify({
+    techlead: '판정: 조건부 승인\n핵심 근거: 빈 목록 화면이 없어요\n1. TodoList.tsx:1 — 목록이 비면 흰 화면이에요 (중요)',
+  });
+  try {
+    const preset = composePipeline('fullstack', 'medium');
+    const task = '할 일 목록 화면과 API를 추가해줘';
+    const run = createRun({ task, preset, tokenBudget: 200_000 });
+    await runPipeline({ runId: run.id, task, preset, workspacePath: initWorkspace(), engine: 'claude' });
+
+    assert.deepEqual(
+      listLedgerByRun(run.id).map((r) => r.agent),
+      ['pm', 'backend', 'frontend', 'techlead', 'frontend', 'techlead'],
+    );
+    assert.equal(listArtifactsByRun(run.id).find((a) => a.type === 'rework')?.producedBy, 'frontend');
+  } finally {
+    delete process.env.AITEAM_TEST_STAGE_FILES;
+    delete process.env.AITEAM_TEST_STAGE_REPORT;
+  }
+});
+
+test('재작업 배정: 화면 쪽이 확실할 때만 화면 담당, 애매하면 서버 담당', () => {
+  const S = (stage: string, produces: ArtifactType): StageDefinition => ({
+    stage,
+    consumes: [],
+    produces,
+    permissionMode: 'plan',
+    maxTurns: 1,
+  });
+  const changed = (...filesChanged: string[]) => ({ payload: { filesChanged } });
+  const artifacts = new Map<ArtifactType, unknown>([
+    ['diff', changed('server/index.ts', 'server/api.ts', 'shared/types.ts')],
+    ['ui-diff', changed('web/src/App.tsx', 'web/src/index.ts', 'web/src/api.ts', 'shared/types.ts', 'public/app.js')],
+  ]);
+  const fixer = (findings: string) => {
+    const stages = [S('backend', 'diff'), S('frontend', 'ui-diff'), S('techlead', 'review')];
+    maybeScheduleRework(stages, artifacts, stages[2], { summary: `판정: 반려\n핵심 근거: 고칠 곳\n${findings}` });
+    return stages.find((s) => s.produces === 'rework')?.stage;
+  };
+
+  for (const ui of [
+    '1. `web/src/App.tsx:12` — 버튼이 안 눌려요 (치명)',
+    '1. App.tsx:12 — 빈 화면\n2. **중요** ./public/app.js:3 — 두 번 눌림',
+    '### 1. 제목\n   web/src/api.ts:4 — 오류를 삼켜요',
+    '1. /tmp/work/web/src/App.tsx:1 — 흰 화면\n\n- [교훈:frontend] 빈 상태를 확인해라',
+  ]) {
+    assert.equal(fixer(ui), 'frontend', ui);
+  }
+  for (const unsure of [
+    '',
+    '버튼이 안 눌려요',
+    'web/src/App.tsx 를 확인하세요',
+    '1. server/api.ts:3 — 500 오류',
+    '1. web/src/App.tsx:1 — 빈 화면\n2. server/api.ts:3 — 500 오류',
+    '1. web/src/App.tsx:1 — 빈 화면\n2. 삭제 API가 없어요',
+    '1. web/src/App.tsx:1 — server/api.ts 응답과 모양이 달라요',
+    '1. shared/types.ts:1 — 둘 다 바꾼 파일',
+    '1. index.ts:1 — 어느 쪽인지 모를 이름',
+    '1. web/src/Missing.tsx:1 — 아무도 안 바꾼 파일',
+    '1. web/src/App.tsx:1 — 뒤가 잘린 보고…',
+  ]) {
+    assert.equal(fixer(unsure), 'backend', unsure);
+  }
+});
