@@ -123,7 +123,7 @@ packages/
   server/   Fastify + SQLite + 스케줄러 + 파이프라인 오케스트레이터
     router/ 팀 조립        orchestrator/ 단계 실행·검증·병합
     scheduler/ 한도 대기·재개   security/ 허용리스트·격리·비밀값 차단
-    assistant/ 비서        briefing/ 브리핑        git/ 워크트리·커밋
+    assistant/ 비서        health/ 폴더 건강검진        git/ 워크트리·커밋
   web/      React + Vite + Zustand (3단 대시보드 · 사무실 · 데모 모드)
 scripts/    aiteam CLI, launchd 서비스 설치, git 훅
 .claude/agents/   팀원 페르소나 — 프롬프트를 고치면 팀의 성격이 바뀝니다
