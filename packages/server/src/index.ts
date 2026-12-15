@@ -13,6 +13,7 @@ import { registerHttpRoutes } from './http/routes.js';
 import { registerSecurityHeaders } from './http/security-headers.js';
 import { repairDoubleCountedLessons } from './owner/lessons.js';
 import { startScheduler } from './scheduler/index.js';
+import { hardenDataModes } from './security/file-modes.js';
 import { registerClient } from './ws/hub.js';
 
 /**
@@ -95,6 +96,9 @@ app
     // Snapshot the database now that it is open and migrated, then daily.
     // Everything this tool remembers lives in that one file (see db/backup.ts).
     startBackupSchedule();
+    // Once the DB and the boot backup exist: make .env and the data folder
+    // private to this account (see security/file-modes.ts).
+    hardenDataModes(config.dbPath);
     // After the boot backup, so the copy holds the data as it was before.
     const repaired = repairDoubleCountedLessons();
     if (repaired > 0) console.log(`[lessons] 두 번 세어졌던 교훈 ${repaired}건의 반복 횟수를 바로잡았어요`);

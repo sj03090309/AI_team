@@ -48,6 +48,14 @@ function hostnameOf(hostHeader: string): string {
  * - `Host` must be a localhost name, which is what stops DNS rebinding: an
  *   attacker domain re-pointed at 127.0.0.1 still sends `Host: attacker.com`.
  *
+ * - `Sec-Fetch-Site`/`Sec-Fetch-Mode`: a cross-origin `<img src>` or `<script src>`
+ *   GET carries no Origin at all, so the check above never sees it. Browsers do
+ *   label it, though (and page scripts cannot forge these headers): a request
+ *   from another site that is not a top-level navigation is somebody else's page
+ *   reading or poking this API. A plain navigation (address bar, a link click)
+ *   is let through so the dashboard can still be opened from a link elsewhere.
+ *   `same-origin`, `none` and a missing header (curl) pass.
+ *
  * Opting into AITEAM_ALLOW_LAN turns this off along with the loopback guard —
  * once the dashboard is deliberately served to other devices, its own origin
  * is no longer a localhost name.
@@ -60,6 +68,12 @@ export function registerOriginGuard(app: FastifyInstance): void {
     if (!host || !isLocalHostname(hostnameOf(host))) {
       request.log.warn({ host, url: request.url }, 'blocked request with non-local Host header');
       return reply.code(403).send({ error: '잘못된 접속 주소예요 (localhost로 열어주세요)' });
+    }
+
+    const site = request.headers['sec-fetch-site'];
+    if ((site === 'cross-site' || site === 'same-site') && request.headers['sec-fetch-mode'] !== 'navigate') {
+      request.log.warn({ site, url: request.url }, 'blocked cross-site subresource request');
+      return reply.code(403).send({ error: '다른 사이트에서 온 요청은 처리하지 않아요' });
     }
 
     // The dashboard is the only page that may call this API, and it calls from

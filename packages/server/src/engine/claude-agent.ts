@@ -302,16 +302,31 @@ export function guardBashCommand(cwd: string, command: string): string | null {
     }
   }
 
+  // find can run or write things the allowlist never saw: -exec/-execdir/-ok/
+  // -okdir start any program, -delete removes, -fprint* / -fls write files.
+  if (head === 'find') {
+    const bad = tokens.find((t) => FIND_DANGEROUS_ACTIONS.has(t));
+    if (bad) return `find ${bad} is not permitted — it can run or write outside the allowlist`;
+  }
+
+  // awk's system() runs any shell command (getline/pipes need `|`, `<` — already
+  // refused above as shell metacharacters).
+  if (head === 'awk' && /system\s*\(/.test(command)) {
+    return 'awk system() is not permitted — it runs arbitrary shell commands';
+  }
+
   // Any token that looks like a path (absolute, ~, or containing ..) must
   // resolve inside the workspace. Relative names like "install" resolve
-  // inside cwd and pass untouched.
-  for (const t of tokens.slice(1)) {
-    if (t.startsWith('-') || t === '') continue;
+  // inside cwd and pass untouched. An option's attached value counts too
+  // (`--output=/etc/x`, `-o/home/me/x`, `-I../x`).
+  for (const raw of tokens.slice(1)) {
+    const t = optionValue(raw);
+    if (t === '') continue;
     const looksPathy = t.startsWith('/') || t.startsWith('~') || t.includes('..');
     if (!looksPathy) continue;
     const expanded = t.startsWith('~') ? join(homedir(), t.slice(1).replace(/^\//, '')) : t;
     if (!isInsideWorkspace(cwd, expanded)) {
-      return `path is outside the workspace: ${t}`;
+      return `path is outside the workspace: ${raw}`;
     }
   }
 
@@ -338,6 +353,28 @@ export function guardBashCommand(cwd: string, command: string): string | null {
   }
 
   return null;
+}
+
+/** find actions that execute programs or write/delete files. */
+const FIND_DANGEROUS_ACTIONS = new Set([
+  '-exec', '-execdir', '-ok', '-okdir', '-delete', '-fprint', '-fprint0', '-fprintf', '-fls',
+]);
+
+/**
+ * The part of a token the path check should look at. A plain argument is
+ * itself; an option contributes only a value attached to it: whatever follows
+ * `=` (`--out=/x`) or, for a short option, the text after the letter (`-o/x`,
+ * `-I../x`). A bare flag (`-rf`, `--force`) has none, so returns ''.
+ */
+function optionValue(t: string): string {
+  if (!t.startsWith('-')) return t;
+  if (t.startsWith('--')) {
+    const eq = t.indexOf('=');
+    return eq === -1 ? '' : t.slice(eq + 1);
+  }
+  const attached = t.slice(2);
+  const eq = attached.indexOf('=');
+  return eq === -1 ? attached : attached.slice(eq + 1);
 }
 
 /** True when `p` resolves to something at or beneath `root`. */

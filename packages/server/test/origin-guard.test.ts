@@ -68,6 +68,39 @@ test('Origin이 없는 요청은 막지 않는다 (curl·같은 출처 GET — �
   assert.equal(res.statusCode, 200);
 });
 
+test('Sec-Fetch: 다른 사이트의 <img>·<script> 같은 하위 요청은 Origin이 없어도 거부한다', async () => {
+  const cases: Array<Record<string, string>> = [
+    { 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'cors' },
+    { 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'no-cors' },
+    { 'sec-fetch-site': 'same-site', 'sec-fetch-mode': 'no-cors' },
+  ];
+  for (const fetchHeaders of cases) {
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/tasks',
+      headers: { host: 'localhost:8787', ...fetchHeaders },
+    });
+    assert.equal(res.statusCode, 403, JSON.stringify(fetchHeaders));
+  }
+});
+
+test('Sec-Fetch: 주소창·링크 이동(navigate), 같은 출처, 헤더 없음(curl)은 통과한다', async () => {
+  const cases: Array<Record<string, string>> = [
+    { 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate' },
+    { 'sec-fetch-site': 'same-origin', 'sec-fetch-mode': 'cors' },
+    { 'sec-fetch-site': 'none', 'sec-fetch-mode': 'navigate' },
+    {},
+  ];
+  for (const fetchHeaders of cases) {
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/tasks',
+      headers: { host: 'localhost:8787', ...fetchHeaders },
+    });
+    assert.equal(res.statusCode, 200, JSON.stringify(fetchHeaders));
+  }
+});
+
 test('DNS 리바인딩: 127.0.0.1로 재지정된 공격자 도메인은 Host에서 걸린다', async () => {
   const res = await app.inject({
     method: 'GET',

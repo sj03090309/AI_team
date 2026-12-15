@@ -10,6 +10,21 @@ allowBuilds:
 # Scoped per consumer so each stays on its own major line — a bare
 # ">=3.1.4" would let ajv jump to fast-uri 4.x and break it.
 overrides:
-  ajv>fast-uri: '^3.1.4'
-  '@fastify/ajv-compiler>fast-uri': '^3.1.4'
-  fast-json-stringify>fast-uri: '^4.1.1'
+  ajv>fast-uri: '^3.1.9'
+  '@fastify/ajv-compiler>fast-uri': '^3.1.9'
+  fast-json-stringify>fast-uri: '^4.2.3'
+  '@fastify/fast-json-stringify-compiler>fast-uri': '^4.2.3'
+  # claude-agent-sdk가 끌고 오는 MCP SDK와 그 하위 패키지 (같은 메이저 안에서만 올림)
+  '@modelcontextprotocol/sdk': '>=1.32.0 <2'
+  hono: '>=4.13.16 <5'
+  '@hono/node-server': '>=1.19.18 <2'
+  qs: '>=6.16.1 <7'
+  ip-address: '>=10.7.4 <11'
+  body-parser: '>=2.4.0 <3'
+  proxy-addr: '>=2.0.8 <3'
+  cross-spawn: '>=7.1.1 <8'
+  # 개발 도구(concurrently, vite, tailwind) 쪽
+  shell-quote: '>=1.11.0 <2'
+  browserslist: '>=4.28.7 <5'
+  baseline-browser-mapping: '>=2.11.0 <3'
+  postcss-selector-parser: '>=6.1.5 <7'

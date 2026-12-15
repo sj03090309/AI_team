@@ -574,6 +574,9 @@ aiteam doctor
   `rm -rf $HOME`, `python3 -c "..."` 같은 우회는 회귀 테스트로 막아둠.
   JS/Python/Go 외에 Ruby/Java/Docker/Make 스택도 자기 테스트를 돌릴 수 있고,
   docker의 호스트 권한 상승 플래그(`--privileged` 등)는 별도로 거부
+  `find -exec`·`-delete`, `awk`의 `system()`, 옵션에 붙여 쓴 작업 폴더 밖 경로
+  (`--output=/etc/x`, `-o/경로`)도 거부합니다. 이 목록은 1차 방어선이고, 진짜 경계는
+  아래 macOS 샌드박스입니다
 - **비밀값 접근 차단** — `.env`, `id_rsa`, 자격증명처럼 보이는 파일은 에이전트의
   파일 도구와 명령이 거부하고, 실수로 스테이징돼도 커밋 직전에 걸러져
   디스크엔 남되 git 이력엔 들어가지 않음
@@ -622,6 +625,11 @@ aiteam doctor
   CORS 프리플라이트도 없이 그냥 실행되던 구멍이라, `Origin`이 대시보드 자신의 주소가
   아니면(같은 컴퓨터의 다른 포트 포함) 거부하고 `Host`도 localhost 계열인지
   확인합니다(DNS 리바인딩 차단)
+  `<img src>`처럼 `Origin`이 아예 안 붙는 단순 GET은 브라우저가 붙이는
+  `Sec-Fetch-Site`가 `cross-site`·`same-site`이면(주소창 이동 제외) 거부합니다
+- **저장 파일 권한** — 켤 때마다 `.env`와 DB·백업·첨부·캡처를 내 계정만 읽도록
+  (파일 600, 폴더 700) 조입니다. `DB_PATH`를 다른 곳으로 옮긴 경우 그 폴더는 건드리지
+  않고 DB 파일만 조입니다
 - **보안 헤더** — CSP(외부 스크립트·eval 전면 차단), `X-Frame-Options: DENY`
   + `frame-ancestors 'none'`으로 클릭재킹 방지(숨긴 iframe 위에서 '결과물
   삭제'를 누르게 만드는 공격), `nosniff`, `no-referrer`

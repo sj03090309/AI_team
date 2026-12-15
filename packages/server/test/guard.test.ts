@@ -134,3 +134,40 @@ test('looksLikeSecretPath: 자격증명처럼 보이는 파일 판별', () => {
     assert.equal(looksLikeSecretPath(p), false, `비밀값이 아닌데 막히면 안 됨: ${p}`);
   }
 });
+
+test('옵션에 붙은 경로도 작업폴더 경계 검사를 받는다', () => {
+  deny('sort --output=/etc/x file.txt');
+  deny('cp --target-directory=/tmp a.txt');
+  deny('sort -o/home/me/x file.txt');
+  deny('git --git-dir=/other/.git status');
+  deny('tsc -I../x');
+  deny('sort --output=~/x file.txt');
+  deny('sort --output=../x file.txt');
+  deny('make -DPATH=/etc/x');
+  allow('tsc -I./src');
+  allow('make --out=dist/x');
+  allow('tsc --config=./a.json');
+  allow('sort -o out.txt in.txt');
+  allow('sort --output=out.txt in.txt');
+  allow('git -C . status');
+  allow('git --git-dir=.git status');
+  allow('rm -rf dist');
+  allow('ls -la');
+});
+
+test('find: 실행/쓰기 액션은 거부', () => {
+  for (const a of ['-exec rm {} +', '-execdir rm {} +', '-ok rm {} +', '-okdir rm {} +', '-delete',
+    '-fprint out.txt', '-fprint0 out.txt', '-fprintf out.txt x', '-fls out.txt']) {
+    deny(`find . ${a}`);
+  }
+  allow("find . -name '*.ts'");
+  allow('find . -type f -name foo.ts');
+  allow('find src -maxdepth 2');
+});
+
+test('awk: system() 거부, 기존 $ 거부는 그대로', () => {
+  deny('awk BEGIN{system("rm -rf x")}');
+  deny('awk BEGIN{system ("touch x")}');
+  deny("awk '{print $1}'"); // $ 는 메타문자
+  allow('awk BEGIN{print_1} file.txt');
+});
