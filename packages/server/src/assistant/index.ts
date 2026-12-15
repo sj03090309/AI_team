@@ -745,7 +745,7 @@ export async function askAssistant(message: string, history: AskTurn[]): Promise
     result.usage.cacheWriteTokens;
   bookAssistantSpend(spent);
 
-  if (result.rateLimit && result.rateLimit.status !== 'allowed') {
+  if (result.rateLimit?.status === 'rejected') {
     return { text: '방금 사용량 한도에 걸렸어요. 조금 뒤에 다시 물어봐 주세요.', actions: [], offline: true };
   }
   if (result.isError || !result.text.trim()) {

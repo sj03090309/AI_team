@@ -922,7 +922,8 @@ async function runStages(params: RunPipelineParams): Promise<RunPipelineResult> 
 
     // Rate limit: pause, resumable later. Still checkpoint whatever partial
     // work exists so nothing sits uncommitted.
-    if (result.rateLimit && result.rateLimit.status !== 'allowed') {
+    // Only a rejection: 'allowed_warning' is a request that went through.
+    if (result.rateLimit?.status === 'rejected') {
       checkpointInterruptedStage({
         ...interrupted,
         message: `[wip] ${stageDef.stage} (paused: rate limited)`,

@@ -412,6 +412,89 @@ test('크레딧으로 넘어가려 하면 바로 멈추고 한도 걸림으로 �
   assert.equal(listSteerNotes(params.runId).find((x) => x.id === note.id)?.consumedAt, null, '다음 단계가 받는다');
 });
 
+// --- a limit warning is not a limit ------------------------------------------------
+
+const limitEvent = (status: string, over: Record<string, unknown> = {}): SDKMessage =>
+  ({
+    type: 'rate_limit_event',
+    rate_limit_info: { status, resetsAt: 1_900_000_000, ...over },
+  }) as unknown as SDKMessage;
+
+const limitMessage = (): SDKMessage =>
+  ({ ...(assistant("You've hit your session limit") as object), error: 'rate_limit' }) as unknown as SDKMessage;
+
+/** Plays one stage: the given messages in order, then the end of the stream. */
+async function play(...messages: Array<SDKMessage | Error>) {
+  const s = new FakeSession();
+  const { params } = stageParams();
+  const running = runClaudeStage(params, s.deps);
+  await s.waitReceived(1);
+  for (const m of messages) s.emit(m);
+  s.end();
+  return running;
+}
+
+test('거절 뒤에 경고가 와도 거절은 남는다', async () => {
+  const r = await play(limitEvent('rejected'), limitEvent('allowed_warning', { resetsAt: 1_900_500_000 }), result());
+  assert.deepEqual(r.rateLimit, { status: 'rejected', resetsAt: 1_900_000_000 });
+});
+
+test('거절 뒤에 다시 allowed가 오면 걸린 것이 아니다', async () => {
+  const r = await play(limitEvent('rejected'), limitEvent('allowed'), result());
+  assert.equal(r.rateLimit?.status, 'allowed');
+});
+
+test('경고만 받고 성공하면 경고 그대로 — 걸림이 아니다', async () => {
+  const r = await play(limitEvent('allowed_warning'), result());
+  assert.equal(r.isError, false);
+  assert.equal(r.rateLimit?.status, 'allowed_warning');
+});
+
+test('경고 뒤에 한도 에러로 끝나면 거절이다 — api_error_status 429, rate_limit 오류, 오류 문구', async () => {
+  const endings: SDKMessage[][] = [
+    [result({ is_error: true, api_error_status: 429 })],
+    [limitMessage(), result({ is_error: true })],
+    [result({ subtype: 'error_during_execution', is_error: true, errors: ['API Error: 429 rate_limit_error'] })],
+  ];
+  for (const ending of endings) {
+    const r = await play(limitEvent('allowed_warning'), ...ending);
+    assert.deepEqual(r.rateLimit, { status: 'rejected', resetsAt: null });
+  }
+});
+
+test('한도 에러를 던지며 끝나도 거절이다 — 마지막 이벤트가 경고였거나 allowed였어도', async () => {
+  const warned = await play(limitEvent('allowed_warning'), new Error('API Error: 429 rate limit'));
+  assert.deepEqual(warned.rateLimit, { status: 'rejected', resetsAt: null });
+  const silent = await play(limitEvent('allowed_warning'), limitMessage(), new Error('Claude Code process exited with code 1'));
+  assert.deepEqual(silent.rateLimit, { status: 'rejected', resetsAt: null });
+  // 거절 이벤트가 아닌 것의 리셋 시각은 쓰지 않는다 — 시각 없이 backoff로 다시 본다.
+  const allowed = await play(limitEvent('allowed'), new Error('API Error: 429 rate limit'));
+  assert.deepEqual(allowed.rateLimit, { status: 'rejected', resetsAt: null });
+});
+
+test('경고가 있었어도 한도와 상관없는 에러는 거절로 바꾸지 않는다', async () => {
+  const r = await play(
+    limitEvent('allowed_warning'),
+    result({ subtype: 'error_during_execution', is_error: true, errors: ['tool crashed'] }),
+  );
+  assert.equal(r.isError, true);
+  assert.equal(r.rateLimit?.status, 'allowed_warning');
+});
+
+test('크레딧 차단 뒤에 온 이벤트는 거절을 풀지 못한다', async () => {
+  const s = new FakeSession();
+  s.onInterrupt = () => {};
+  const { params } = stageParams();
+  const running = runClaudeStage(params, s.deps);
+  await s.waitReceived(1);
+  s.emit(limitEvent('allowed', { isUsingOverage: true }));
+  s.emit(limitEvent('allowed', { resetsAt: 1_900_500_000 }));
+  s.emit(result({ subtype: 'error_during_execution', is_error: true, errors: ['interrupted'] }));
+  s.end();
+  const r = await running;
+  assert.deepEqual(r.rateLimit, { status: 'rejected', resetsAt: 1_900_000_000 });
+});
+
 test('SDK가 401을 던지면 로그인 문제로 분류하고, 그 전에 끝난 턴의 사용량은 남긴다', async () => {
   const s = new FakeSession();
   const { params } = stageParams();

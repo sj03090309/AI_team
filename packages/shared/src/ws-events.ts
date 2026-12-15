@@ -157,7 +157,7 @@ export const quotaUpdatedEventSchema = z.object({
 });
 export type QuotaUpdatedEvent = z.infer<typeof quotaUpdatedEventSchema>;
 
-/** Emitted the moment a stage reports a rate limit (status !== 'allowed'), before the scheduler computes sleepUntil. */
+/** Emitted the moment a stage reports a rate limit (status 'rejected'), before the scheduler computes sleepUntil. */
 export const quotaExhaustedEventSchema = z.object({
   type: z.literal('quota-exhausted'),
   taskId: z.string().nullable(),

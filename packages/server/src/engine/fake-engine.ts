@@ -25,6 +25,7 @@ import { liveSteerDeliverer, openLiveSteer, StageInput } from './stage-input.js'
  * - AITEAM_TEST_STAGE_REPORT={"stage":"text"}  that stage reports exactly this
  * - AITEAM_TEST_STAGE_FILES={"stage":{"path":"text"|null}}  that stage also writes (null: deletes) these
  * - AITEAM_TEST_TURN_LIMIT_STAGE=<stage>  that stage runs out of turns
+ * - AITEAM_TEST_WARN_STAGE=<stage>        that stage succeeds with a limit warning
  */
 export async function runFakeAgentStage(params: RunAgentStageParams): Promise<RunAgentStageResult> {
   const liveLines = await fakeLiveWindow(params);
@@ -286,7 +287,7 @@ function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
       report: cannedAssistant,
       usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 },
       totalCostUsd: 0,
-      rateLimit: { status: 'allowed', resetsAt: null },
+      rateLimit: okSignal(params.stage),
       authError: false,
       isError: false,
       cancelled: false,
@@ -413,7 +414,7 @@ function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
     report,
     usage,
     totalCostUsd: 0,
-    rateLimit: { status: 'allowed', resetsAt: null },
+    rateLimit: okSignal(params.stage),
     authError: false,
     isError: turnLimit,
     cancelled: false,
@@ -421,6 +422,11 @@ function fakeRunAgentStage(params: RunAgentStageParams): RunAgentStageResult {
     maxTurnsReached: turnLimit,
     errorDetail: null,
   };
+}
+
+/** What a stage that got through reports: allowed, or a warning (the request passed all the same). */
+function okSignal(stage: string): RunAgentStageResult['rateLimit'] {
+  return { status: process.env.AITEAM_TEST_WARN_STAGE === stage ? 'allowed_warning' : 'allowed', resetsAt: null };
 }
 
 /** This stage's entry in a JSON-object test variable. */

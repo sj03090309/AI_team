@@ -129,8 +129,10 @@ export interface RunAgentStageResult {
   /**
    * Most recent rate_limit_info observed during the session, or null if the
    * SDK never emitted a rate_limit_event. This is a faithful report of what
-   * was seen — the caller decides whether `status !== 'allowed'` means "must
-   * pause" (see orchestrator/pipeline.ts).
+   * was seen. Only 'rejected' means "must pause" ('allowed_warning' is a
+   * request that went through): a warning never replaces an earlier rejection,
+   * and a stage that failed on the limit is reported as 'rejected' even when
+   * the last event was only a warning.
    */
   rateLimit: RateLimitSignal | null;
   /**
@@ -509,6 +511,8 @@ export function runEnvironmentNote(opts: { liveNotes?: boolean; askWait?: number
 }
 
 const AUTH_ERROR_CODES = new Set(['authentication_failed', 'oauth_org_not_allowed']);
+/** What an error says when the usage limit is what stopped the session. */
+const RATE_ERROR_RE = /\b429\b|rate[ _-]?limit|quota|usage limit|hit your (\w+ )?limit/i;
 
 type SDKResultMsg = Extract<SDKMessage, { type: 'result' }>;
 
@@ -773,6 +777,19 @@ async function runClaudeSession(
   let errorDetail: string | null = null;
   /** Set once we interrupt a session to stop it from spending overage credits. */
   let overageInterrupted = false;
+  /** Whether the latest assistant message was the usage limit's refusal. */
+  let limitRefused = false;
+  /**
+   * The signal for a stage that failed on the limit. The reset time is kept
+   * only from an event near or at the limit — an 'allowed' one says nothing
+   * about when to try again, so the scheduler backs off instead.
+   */
+  const limitRejection = (): RateLimitSignal => ({
+    status: 'rejected',
+    // A warning's reset time is its window's (often the weekly one), not this
+    // rejection's — a busy-server 429 would sleep for days. Without one: backoff.
+    resetsAt: rateLimit?.status === 'rejected' ? rateLimit.resetsAt : null,
+  });
 
   // M59: the session's input. The stage prompt is its first message; owner
   // notes follow while it works. Closed as soon as a turn ends with nothing
@@ -904,6 +921,7 @@ async function runClaudeSession(
         closeLive();
       }
       if (message.type === 'assistant') {
+        limitRefused = message.error === 'rate_limit';
         if (message.error) {
           errorDetail = errorDetail ?? `assistant error: ${message.error}`;
           if (AUTH_ERROR_CODES.has(message.error)) {
@@ -947,6 +965,9 @@ async function runClaudeSession(
           }
           continue;
         }
+        // The credit stop is final, and a warning does not undo a rejection:
+        // the pipeline pauses only on 'rejected', so it must not be overwritten.
+        if (overageInterrupted || (info.status === 'allowed_warning' && rateLimit?.status === 'rejected')) continue;
         rateLimit = {
           status: info.status,
           resetsAt: info.resetsAt ?? null,
@@ -976,7 +997,7 @@ async function runClaudeSession(
     // whole queue overnight. Verified against a real invalid-token run.
     const msg = err instanceof Error ? err.message : String(err);
     const isAuth = /\b401\b|\b403\b|authenticat|unauthor|oauth|invalid[_ -]?api[_ -]?key|token is invalid/i.test(msg);
-    const isRate = /\b429\b|rate[ _-]?limit|quota|usage limit/i.test(msg);
+    const isRate = limitRefused || RATE_ERROR_RE.test(msg);
     // the SDK reports the turn cap by throwing too, not only via result.subtype
     const isMaxTurns = /maximum number of turns/i.test(msg);
     const isTransient = !isAuth && !isRate && !isMaxTurns && isTransientMessage(msg);
@@ -994,7 +1015,7 @@ async function runClaudeSession(
       // Turns that finished before the throw still spent what they spent.
       usage: sumUsage(results),
       totalCostUsd: results.at(-1)?.total_cost_usd ?? 0,
-      rateLimit: isRate ? (rateLimit ?? { status: 'rejected', resetsAt: null }) : rateLimit,
+      rateLimit: isRate ? limitRejection() : rateLimit,
       authError: authError || isAuth,
       isError: true,
       cancelled,
@@ -1051,12 +1072,22 @@ async function runClaudeSession(
   const cancelled = isCancelled(runId);
   unregisterSession(runId);
 
+  // Ended in an error because of the limit: a rejection, whatever the last event said.
+  const failedOnLimit =
+    resultMessage.is_error &&
+    !authError &&
+    resultMessage.subtype !== 'error_max_turns' &&
+    (limitRefused ||
+      (resultMessage.subtype === 'success'
+        ? resultMessage.api_error_status === 429
+        : resultMessage.errors.some((e) => RATE_ERROR_RE.test(e))));
+
   return finish({
     ...assembleStageText(textParts, finalResult),
     usage: sumUsage(results),
     // Cumulative across turns already — the latest result carries the running total.
     totalCostUsd: resultMessage.total_cost_usd,
-    rateLimit,
+    rateLimit: failedOnLimit ? limitRejection() : rateLimit,
     authError,
     isError: resultMessage.is_error || cancelled,
     cancelled,
