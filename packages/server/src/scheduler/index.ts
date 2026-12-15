@@ -847,6 +847,16 @@ function taskLabel(task: Task): string {
  * stages it already finished (git-committed) before the limit hit.
  */
 function handlePause(task: Task, runId: string, result: RunPipelineResult): void {
+  // The engine already sleeps (a sibling run put it there) and this pause brings
+  // no reset time of its own: nothing new was learned. Leave the wake time and
+  // whose sleep it is as they are — this task just waits for the same wake.
+  if (!result.resetsAt && getQuotaState(task.engine).sleeping) {
+    updateTask(task.id, { status: 'paused' });
+    emitTaskUpdated(task.id, 'paused');
+    console.log(`[scheduler] paused: ${result.reason ?? 'rate limited'} — the engine is already sleeping`);
+    return;
+  }
+
   const now = Date.now();
   let sleepUntilMs: number;
   let usedFallback: boolean;
