@@ -261,6 +261,107 @@ test('명령을 아예 못 돌리면(127) 깨졌다고 하지 않는다 — 제�
   assert.equal(added, 0);
 });
 
+// --- not installed is not broken ----------------------------------------------------------------
+
+const DEPS = JSON.stringify({ name: 'x', private: true, devDependencies: { tsx: '^4.0.0' } });
+const NOT_INSTALLED = '패키지가 설치되지 않아 검사를 못 돌렸어요';
+/** A test script that prints these lines and fails the way `pnpm -r` does (exit 1, not 127). */
+const failing = (...lines: string[]) => `cat <<'OUT'\n${lines.join('\n')}\nOUT\nexit 1\n`;
+
+/** A committed folder tested with `sh test.sh`; node_modules (when asked) is ignored by git. */
+function installProject(files: Record<string, string>, installed = false): string {
+  const ws = project({ '.gitignore': 'node_modules/\n', ...files });
+  if (installed) mkdirSync(join(ws, 'node_modules'));
+  saveWorkspaceSettings(ws, { ...EMPTY_WORKSPACE_SETTINGS, testCommand: 'sh test.sh' });
+  workedIn(ws);
+  return ws;
+}
+
+test('패키지가 설치되지 않아 테스트·타입 검사를 못 돌리면 깨졌다고 하지 않는다 — 제안 없이 "검사 못 함"', async () => {
+  const ws = installProject({
+    'package.json': JSON.stringify({
+      name: 'x',
+      private: true,
+      scripts: { typecheck: 'sh tc.sh' },
+      devDependencies: { typescript: '^5.0.0' },
+    }),
+    'test.sh': failing(
+      'packages/web test$ tsx --test test/*.test.ts',
+      'packages/web test: sh: tsx: command not found',
+      'packages/web test: spawn ENOENT',
+      '[WARN]  Local package.json exists, but node_modules missing, did you mean to install?',
+      '[ELIFECYCLE] Test failed.',
+    ),
+    // A real shell's message, turned into exit 1.
+    'tc.sh': "sh -c 'no-such-tsc-xyz' || exit 1\n",
+  });
+  const { record, added } = await check(ws);
+  assert.deepEqual(
+    record.checks.map((c) => [c.kind, c.status, c.exitCode]),
+    [
+      ['test', 'error', 1],
+      ['typecheck', 'error', 1],
+    ],
+  );
+  assert.equal(record.status, 'error');
+  assert.equal(record.note, NOT_INSTALLED);
+  assert.equal(added, 0);
+  assert.equal(healthItems(ws).length, 0);
+});
+
+test('타입 검사만 통과하고 테스트는 미설치로 못 돌렸으면 "통과"로 보이지 않는다', async () => {
+  const ws = installProject({
+    'package.json': JSON.stringify({
+      name: 'x',
+      private: true,
+      scripts: { typecheck: 'sh tc.sh' },
+      devDependencies: { tsx: '^4.0.0' },
+    }),
+    'test.sh': failing('sh: tsx: command not found'),
+    'tc.sh': 'exit 0\n',
+  });
+  const { record, added } = await check(ws);
+  assert.deepEqual(record.checks.map((c) => c.status), ['error', 'passed']);
+  assert.equal(record.status, 'error');
+  assert.equal(added, 0);
+});
+
+test('워크스페이스: 루트에 자기 패키지가 없거나, 한 패키지만 설치가 안 된 경우도 "검사 못 함"', async () => {
+  const bare = installProject({
+    'package.json': JSON.stringify({ name: 'x', private: true }),
+    'pnpm-workspace.yaml': 'packages:\n  - packages/*\n',
+    'test.sh': failing('packages/web test: sh: tsx: command not found'),
+  });
+  assert.equal((await check(bare)).record.status, 'error');
+
+  const partial = installProject({ 'package.json': DEPS, 'test.sh': 'exit 0\n' }, true);
+  mkdirSync(join(partial, 'packages', 'web'), { recursive: true });
+  writeFileSync(join(partial, 'packages', 'web', 'package.json'), DEPS);
+  writeFileSync(join(partial, 'test.sh'), failing('packages/web test: sh: 1: tsx: not found'));
+  commitAll(partial, 'add web');
+  assert.equal((await check(partial)).record.status, 'error');
+  assert.equal(healthItems(bare).length + healthItems(partial).length, 0);
+});
+
+test('진짜 실패는 놓치지 않는다: 설치된 폴더의 "command not found"·없는 패키지, 미설치 폴더의 파일 import 오타·단정 실패', async () => {
+  const cases: Array<[string, boolean, string]> = [
+    ['설치됨 + 출력에 command not found', true, failing('sh: tsx: command not found', 'FAIL 안내 문구가 달라요')],
+    ['설치됨 + 없는 패키지 이름', true, failing("Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'zodd'")],
+    ['미설치 + 도구 문제 아닌 실패', false, failing('FAIL 더하기: 2 + 2 = 5')],
+    ['미설치 + 문장 속 command not found', false, failing('FAIL expected "command not found" in the help text')],
+    ['미설치 + 단정 실패', false, failing('sh: tsx: command not found', 'AssertionError [ERR_ASSERTION]: 0 !== 1')],
+    // A real MODULE_NOT_FOUND from node: the project's own file, mistyped.
+    ['미설치 + 파일 import 오타', false, 'node -e "require(\'./utlis\')" || exit 1\n'],
+  ];
+  for (const [label, installed, script] of cases) {
+    const ws = installProject({ 'package.json': DEPS, 'test.sh': script }, installed);
+    const { record, added } = await check(ws);
+    assert.equal(record.status, 'broken', label);
+    assert.equal(record.note, '', label);
+    assert.equal(added, 1, label);
+  }
+});
+
 test('오너가 "안 할래요" 한 실패는 계속 깨져 있어도 다시 안 올리고, 한 번 통과한 뒤 또 깨지면 새로 올린다', async () => {
   const ws = shellProject('exit 1\n');
   await check(ws);

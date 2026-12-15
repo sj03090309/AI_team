@@ -25,6 +25,7 @@ import { getWorkspaceSettings } from '../db/workspace-settings.js';
 import { runGit } from '../git/exec.js';
 import { outputTail, type ProcDeps } from '../orchestrator/owner-commands.js';
 import {
+  dependenciesNotInstalled,
   detectTestCommand,
   detectTypecheckCommand,
   realFolderReader,
@@ -66,6 +67,7 @@ export const HEALTH_RETRY_MS = 60 * 60_000;
 /** How often a running check looks for work queued in its folder. */
 const WATCH_MS = 2_000;
 const FOLDER_GONE = '검진하는 사이 폴더가 없어졌어요';
+const NOT_INSTALLED = '패키지가 설치되지 않아 검사를 못 돌렸어요';
 /** How much of the failing output goes into the suggestion (it becomes the task's prompt). */
 const DETAIL_OUTPUT_CHARS = 2_500;
 /** Background `git status` must never sit forever on a stuck repository. */
@@ -252,6 +254,36 @@ export function healthCommands(dir: string, fs: FolderReader = realFolderReader)
   return out;
 }
 
+// --- did it really run? --------------------------------------------------------------------
+
+/**
+ * Output that says a tool or package was not there: the shell's own "not
+ * found", an unresolved *package* name (never a path — a mistyped import of the
+ * project's own file is a real failure), pnpm's install hint.
+ */
+const MISSING_OUTPUT: readonly RegExp[] = [
+  /(?:^|[\s/])(?:ba)?sh: (?:(?:line )?\d+: )?[^\s:/]+: (?:command )?not found[ \t]*$/m,
+  /Cannot find (?:module|package) ['"](?![./#]|file:)[^'"]+['"]/,
+  /node_modules missing, did you mean to install\?/,
+];
+
+/**
+ * A failed run that only failed because packages are not installed. Takes both:
+ * the output says something is missing AND the folder really has no install —
+ * either alone can be a real failure. An assertion that failed did run.
+ */
+function failedForMissingInstall(dir: string, output: string, fs: FolderReader = realFolderReader): boolean {
+  if (/\bAssertionError\b|\bERR_ASSERTION\b/.test(output)) return false;
+  if (!MISSING_OUTPUT.some((re) => re.test(output))) return false;
+  if (dependenciesNotInstalled(dir, fs)) return true;
+  // A workspace root may list no packages of its own.
+  const isWorkspaceRoot =
+    fs.exists(join(dir, 'pnpm-workspace.yaml')) || /"workspaces"\s*:/.test(fs.readText(join(dir, 'package.json')) ?? '');
+  if (isWorkspaceRoot && !fs.exists(join(dir, 'node_modules')) && !fs.exists(join(dir, '.pnp.cjs'))) return true;
+  // One workspace package left uninstalled: `pnpm -r` starts its lines with that package's folder.
+  return [...output.matchAll(/^(\S+) \S+?(?:\$|:) /gm)].some(([, sub]) => dependenciesNotInstalled(join(dir, sub), fs));
+}
+
 // --- the suggestion ------------------------------------------------------------------------
 
 export function healthSuggestionTitle(path: string, kind: FolderHealthKind): string {
@@ -394,6 +426,7 @@ export async function checkFolderHealth(path: string, opts: HealthCheckOptions =
   watcher.unref?.();
 
   const checks: FolderHealthCheck[] = [];
+  let notInstalled = false;
   try {
     for (const cmd of healthCommands(path, opts.reader)) {
       if (abort.signal.aborted) break;
@@ -404,10 +437,13 @@ export async function checkFolderHealth(path: string, opts: HealthCheckOptions =
         signal: abort.signal,
       });
       if (r.status === 'cancelled') break;
+      // Not installed is "could not check", like the shell's 127 — never "broken".
+      const missing = r.status === 'failed' && failedForMissingInstall(path, r.outputTail, opts.reader);
+      if (missing) notInstalled = true;
       checks.push({
         kind: cmd.kind,
         command: cmd.command,
-        status: r.status,
+        status: missing ? 'error' : r.status,
         exitCode: r.exitCode,
         durationMs: r.durationMs,
         outputTail: r.outputTail,
@@ -438,6 +474,7 @@ export async function checkFolderHealth(path: string, opts: HealthCheckOptions =
   if (!existsSync(path)) return { kind: 'skipped', reason: FOLDER_GONE };
 
   const notes: string[] = [];
+  if (notInstalled) notes.push(NOT_INSTALLED);
   if (after && after.tracked > 0) notes.push('검사하면서 파일이 바뀌었어요');
   if (after && after.untracked > 0) notes.push('검사하면서 새 파일이 생겼어요');
 
@@ -446,7 +483,8 @@ export async function checkFolderHealth(path: string, opts: HealthCheckOptions =
   const record = saveFolderHealth(
     path,
     {
-      status: folderHealthStatusOf(checks),
+      // A check that never ran for lack of an install must not read as "passed".
+      status: notInstalled && folderHealthStatusOf(checks) === 'passed' ? 'error' : folderHealthStatusOf(checks),
       checkedAt: (opts.now?.() ?? new Date()).toISOString(),
       headSha: pre.headSha,
       note: notes.join(' · '),
